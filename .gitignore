@@ -1,0 +1,5 @@
+.DS_Store
+*.pptx
+dist/
+logs/*.json
+sim/pf_out/

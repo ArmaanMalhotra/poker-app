@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Practice Table: No-Limit Hold'em</title>
+  <meta name="description" content="Practice No-Limit Hold'em (3 to 10 players) against AI players with real personalities: beginner, intermediate, advanced and elite tables, plus a tournament mode.">
+  <meta property="og:title" content="Practice Table: No-Limit Hold'em">
+  <meta property="og:description" content="Play No-Limit Hold'em against human-like AI players. Day and tournament modes, learner mode, no sign-up.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>&#9824;&#65039;</text></svg>">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">&spades; Practice Table <span class="sub" id="brandSub">No-Limit Hold'em</span></div>
+    <div class="scores">
+      <div class="score"><span class="lbl">Mode</span><span id="modeBadge" class="val badge">&ndash;</span></div>
+      <div class="score"><span class="lbl" id="todayLbl">Today</span><span id="todayPL" class="val">$0</span></div>
+      <div class="score"><span class="lbl">All-time net</span><span id="netTotal" class="val">$0</span></div>
+      <div class="score"><span class="lbl">Hand</span><span id="handNo" class="val">0</span></div>
+    </div>
+    <div class="topbtns">
+      <button id="btnLearn" class="ghost" title="Learner mode (L)">Learn</button>
+      <button id="btnPause" class="ghost" title="Pause / resume the table (P)">&#10074;&#10074; Pause</button>
+      <button id="btnSettings" class="ghost">Settings</button>
+      <button id="btnEndDay" class="warn">End day</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside id="learn" class="learn hidden"></aside>
+    <section class="tablewrap">
+      <div id="table" class="table">
+        <div class="felt">
+          <div id="board" class="board"></div>
+          <div id="pot" class="pot"></div>
+          <div id="centerMsg" class="centermsg"></div>
+        </div>
+        <!-- seats injected by ui.js -->
+      </div>
+
+      <div id="controls" class="controls">
+        <div class="handinfo">
+          <span id="handStrength" class="strength"></span>
+          <span id="toCallInfo" class="tocall"></span>
+        </div>
+        <div class="actions">
+          <button id="btnFold" class="act fold">Fold <kbd>F</kbd></button>
+          <button id="btnCall" class="act call">Check <kbd>C</kbd></button>
+          <button id="btnRaise" class="act raise">Raise <kbd>R</kbd></button>
+        </div>
+        <div class="sizing">
+          <div class="presets">
+            <button data-p="min">Min</button>
+            <button data-p="0.5">&frac12; pot</button>
+            <button data-p="0.75">&frac34; pot</button>
+            <button data-p="1">Pot</button>
+            <button data-p="allin">All-in</button>
+          </div>
+          <div class="slider">
+            <input id="raiseSlider" type="range" min="0" max="1000" step="1">
+            <input id="raiseInput" type="number" min="0" step="25">
+            <span id="raiseBB" class="bb"></span>
+          </div>
+        </div>
+        <div class="preacts">
+          <label><input type="checkbox" id="preCheckFold"> Check/Fold</label>
+          <label><input type="checkbox" id="preCallAny"> Call any</label>
+        </div>
+      </div>
+    </section>
+
+    <aside class="side">
+      <div class="panel">
+        <h3>Action log</h3>
+        <div id="log" class="log"></div>
+      </div>
+      <div class="panel small hidden" id="tourPanel">
+        <h3>Tournament</h3>
+        <div id="tourInfo" class="tourinfo"></div>
+      </div>
+      <div class="panel small" id="chipPanel">
+        <h3>Chip counts</h3>
+        <div id="chipBars" class="chipbars"></div>
+      </div>
+      <div class="panel small">
+        <h3>Last hand</h3>
+        <div id="lastHand" class="lasthand">&ndash;</div>
+      </div>
+      <details class="panel small prevhands" id="prevPanel">
+        <summary><h3>Previous hands <span id="prevCount" class="muted"></span></h3></summary>
+        <div id="prevHands" class="prevlist"><span class="muted">No completed hands yet.</span></div>
+      </details>
+    </aside>
+  </main>
+
+  <!-- modals -->
+  <div id="modal" class="modal hidden"><div class="modalbox" id="modalBox"></div></div>
+
+  <script src="js/core/rng.js"></script>
+  <script src="js/core/cards.js"></script>
+  <script src="js/core/evaluator.js"></script>
+  <script src="js/core/equity.js"></script>
+  <script src="js/core/engine.js"></script>
+  <script src="js/tourney.js"></script>
+  <script src="js/ai/preflop_data.js"></script>
+  <script src="js/ai/ranges.js"></script>
+  <script src="js/ai/opponentModel.js"></script>
+  <script src="js/ai/psyche.js"></script>
+  <script src="js/ai/tourneyPsyche.js"></script>
+  <script src="js/ai/archetypes.js"></script>
+  <script src="js/ai/leaks.js"></script>
+  <script src="js/ai/timing.js"></script>
+  <script src="js/ai/chat.js"></script>
+  <script src="js/ai/brain.js"></script>
+  <script src="js/ai/solver.js"></script>
+  <script src="js/ai/elite_preflop.js"></script>
+  <script src="js/ai/elite.js"></script>
+  <script src="js/game.js"></script>
+  <script src="js/learn.js"></script>
+  <script src="js/storage.js"></script>
+  <script src="js/ui.js"></script>
+</body>
+</html>
