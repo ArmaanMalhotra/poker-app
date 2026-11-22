@@ -135,6 +135,7 @@
     var other = chart(ante, effBB, key(alt, upto));
     if (A === null || A >= B) return base ? base.probs(cls) : (other ? other.probs(cls) : null);
     var wR = harmonic(A, B, x);              // weight on the "standard raise" branch
+    if (P.EliteDiag && cls === 0) (P.EliteDiag.pfmap = P.EliteDiag.pfmap || []).push({ hand: state.hand.id, upto: upto, x: x, A: A, B: B, wR: wR, t: tk.t, seat: tk.seat, effBB: effBB, to: tk.to / bb, cur: tk.cur / bb, pot: potBefore, rTo: rAct ? rAct.to : null, jamTo: jamTo, facing: (tk.facing || 0) / bb, key: key(toks, j) });
     var pr = tk.t === 'r' ? base : other, pa = tk.t === 'a' ? base : other;
     if (!pr && !pa) return null;
     if (!pr) return pa.probs(cls); if (!pa) return pr.probs(cls);
@@ -281,6 +282,7 @@
     var must = [-1, -1];
     var hole = h.holes[actor];
     must[me] = C.comboIndex(hole[0], hole[1]);
+    if (P.EliteDiag) P.EliteDiag.kind = 'decide';
     var spec = {
       board: h.board.slice(), pot: L.pot, bets: [h.p[oi[0]].bet, h.p[oi[1]].bet], stacks: [st.seats[oi[0]].stack, st.seats[oi[1]].stack],
       toAct: me, lastRaise: h.lastRaise, raises: h.raises, checked: me === 1 && L.toCall === 0 && streetChecked(h, oi[0]),
@@ -343,6 +345,7 @@
     var st = game.state, h = st.hand, L = En.legal(st), two = hu(h), hb = handBeliefs(game);
     if (!two || !hb.b) return null;
     var oi = oopIp(h, two), me = oi[0] === actor ? 0 : 1;
+    if (P.EliteDiag) P.EliteDiag.kind = 'obs';
     var spec = {
       board: h.board.slice(), pot: L.pot, bets: [h.p[oi[0]].bet, h.p[oi[1]].bet], stacks: [st.seats[oi[0]].stack, st.seats[oi[1]].stack],
       toAct: me, lastRaise: h.lastRaise, raises: h.raises, checked: me === 1 && L.toCall === 0 && streetChecked(h, oi[0]),
@@ -396,15 +399,15 @@
     var hole = h.holes[seat], cls = C.classOf(hole[0], hole[1]), ante = st.ante > 0;
     var effBB = effStack(st, seat) / bb;
     // extra early seat at a 6+ handed table: not on the 5-max tree -> reads engine (fallback)
-    if (extraSeats(h).indexOf(seat) >= 0) { notes.push('early seat outside the 5-max chart'); return null; }
+    if (extraSeats(h).indexOf(seat) >= 0) { notes.push('early seat outside the 5-max chart'); tag('pre:fallback:early-seat'); return null; }
     var toks = pfHistory(st);
-    if (!toks) return null; // an extra early seat entered the pot: off the solved tree
+    if (!toks) { tag('pre:fallback:extra-seat-entered'); return null; } // an extra early seat entered the pot: off the solved tree
     var facingAllIn = L.toCall > 0 && (L.toCall >= L.stack || !L.canRaise && othersAllIn(h, seat));
-    if (facingAllIn || lastAggAllIn(h)) return allInCall(bot, game, cls, notes) || null;
+    if (facingAllIn || lastAggAllIn(h)) { var aic = allInCall(bot, game, cls, notes) || null; tag(aic ? 'pre:allin-call' : 'pre:fallback:allin-noranges'); return aic; }
     var pr = pfStrategyAt(st, toks, toks.length, cls, effBB, ante);
     var limpers = toks.filter(function (t) { return t.limp; }).length;
-    if (!pr && seat === h.bbSeat && L.toCall === 0 && limpers) pr = (chart(ante, effBB, 'fffc') || { probs: function () { return null; } }).probs(cls);
-    if (!pr) return null; // off the solved tree (odd lines): caller falls back to the reads engine
+    if (!pr && seat === h.bbSeat && L.toCall === 0 && limpers) { pr = (chart(ante, effBB, 'fffc') || { probs: function () { return null; } }).probs(cls); tag('pre:chart:bb-vs-limp'); }
+    if (!pr) { tag('pre:fallback:off-tree'); return null; } // off the solved tree (odd lines): caller falls back to the reads engine
     if (limpers && L.toCall > 0 && h.raises === 0) { pr.f += pr.c; pr.c = 0; } // never over-limp
     if (limpers) notes.push(limpers + ' limper' + (limpers > 1 ? 's' : '') + ' treated as dead money');
     // archetype lean (small): pressure players widen raises a touch, balanced by keeping value hands
@@ -419,7 +422,8 @@
       return true;
     });
     var tot = 0; keys.forEach(function (t) { tot += pr[t] || 0; });
-    if (tot <= 0) return null;
+    if (tot <= 0) { tag('pre:fallback:no-legal-mass'); return null; }
+    if (P.EliteDiag && !P.EliteDiag.path) tag(limpers ? 'pre:chart:limpers' : 'pre:chart');
     var probs = keys.map(function (t) { return (pr[t] || 0) / tot; });
     var t = keys[sample(probs, rng)];
     notes.push('chart ' + Math.round(effBB) + 'bb');
@@ -557,13 +561,14 @@
 
   function postflopDecide(bot, game, rng, notes) {
     var st = game.state, h = st.hand, L = En.legal(st), two = hu(h);
-    if (!two) return null;
+    if (!two) { tag('post:fallback:multiway'); return null; }
     var sc = scale(game);
     var sol = solveFor(game, bot.seat, Math.round(CONFIG.iters * sc), CONFIG.msBudget * sc, bot);
-    if (!sol) return null;
+    if (!sol) { tag('post:fallback:no-beliefs'); return null; }
     var hole = h.holes[bot.seat], combo = C.comboIndex(hole[0], hole[1]);
     var probs = sol.rootProbs(combo);
-    if (!probs) return null;
+    if (!probs) { tag('post:fallback:combo-pruned'); return null; }
+    tag('post:solver');
     var acts = sol.tree.root.acts, mods = gearMods(bot), lean = (bot.p.aggTilt || 0) + (mods.aggr - 1);
     if (lean) {
       probs = probs.map(function (p, a) { var k = acts[a].kind; return (k === 'bet' || k === 'raise' || k === 'allin') ? p * (1 + lean) : p; });
@@ -598,9 +603,15 @@
     return d;
   }
 
+  /* dev-only diagnostics (P.EliteDiag, default undefined): records which path produced each decision.
+     Only writes to the diag object; never touches game state or any RNG. */
+  function tag(path) { var D = P.EliteDiag; if (D) D.path = path; }
   function decide(bot, game) {
     var st = game.state, h = st.hand, rng = game.aiRng, notes = [];
+    var D = P.EliteDiag;
+    if (D) { D.path = null; D.pfx = null; }
     var res = h.street === 0 ? preflopDecide(bot, game, rng, notes) : postflopDecide(bot, game, rng, notes);
+    if (D && D.onDecision) D.onDecision({ bot: bot, game: game, path: D.path || (h.street === 0 ? 'pre:fallback:other' : 'post:fallback:other'), res: res, pfx: D.pfx, notes: notes });
     if (!res) return fallback(bot, game);
     var L = En.legal(st);
     var think = thinkTime(bot, game, res, rng);

@@ -1,0 +1,147 @@
+# Phase 0: Elite adversary benchmark
+
+How to re-run everything: `sim/bench/run_all.sh`. It runs 31 matchups as 4 parallel jsc processes and takes about 50 minutes of wall time (193 process-minutes). For a quick smoke run, use `SCALE_BLOCKS=0.1 sim/bench/run_all.sh`. The outputs are `sim/bench/out/<job>.json` (one JSON line each), `results.jsonl`, `table.md` and `provenance.txt`. The provenance file records the md5 of elite.js, solver.js, game.js, the engine and the bench files. elite.js and solver.js had the same hash before and after this run (015f3cd1… / 4a4dd1eb…).
+
+To run a single matchup: `jsc sim/bench/dup.js -- opp=<advanced|intermediate|s:KIND|lbr:SET> n=<2|6> depth=<bb> hands=<deals per block> blocks=<B> seed=1 scale=0.35`. AIVAT sanity test: `jsc sim/bench/test_aivat.js -- n=2|6 hands=4000 [depth=100]`.
+
+Files (all in `sim/bench/`): `lib.js` (seating, duplicate deals, AIVAT-lite), `dup.js` (harness), `scripted.js` (weak-human bots), `lbr.js` (Local Best Response), `test_aivat.js`, `report.py`, `run_all.sh`. **No changes were made to js/game.js or to any other game file.** A seat whose bot object carries a `bench` field is driven by `bench.act(game, seat)` instead of `game.decideBot()`. Every action still goes through `game.apply()`, so the engine, the HUD stats and Elite's range tracking all see it. Underneath each scripted or LBR seat is a placeholder Intermediate 'tag' bot, so Elite treats it as an exploitable non-elite player.
+
+## Method
+
+**Cash play and duplicate deals.** Blinds are 25/50, with no ante. Every stack is reset to the chosen depth (20bb or 100bb) before every hand. A *block* is `hands` deals. The deck for deal k of block b is a fixed function of (seed, b, k), and so is the button seat, which is forced through `state.btnPos/sbPos/bbPos` and `state.rng`. Each block is replayed n times with the line-up rotated one seat per replay, so the target plays every seat of every deal against the same cards. Each replay uses a fresh `P.Game`, so opponent models start empty and adapt within the block. Blocks were 100 deals heads-up and 50 deals 6-handed. Archetypes are fixed within a block and cycle across blocks. Elite cycles machine/predator/pressurer/ghost/showman. Advanced and Intermediate opponents cycle through their tier's archetypes. 6-handed means Elite plus 5 copies of the opponent type, each copy with its own archetype or seed.
+
+The estimate for one deal is the target's mean net over its n rotations. bb/100 = 100 × the mean over deals. The 95% CI is mean ± 1.96·sd/√deals, treating deals as iid. The JSON also contains block-mean CIs as a robustness check. The "naive" column treats every seat-hand as independent, for comparison.
+
+**AIVAT-lite** (Burch et al. 2018), implemented exactly as follows (`lib.js: aivatCorrections`). The value function is V_i(state) = E[share of the current pots won by seat i at a check-down showdown] − chips seat i has committed. It is computed with every live player's real hole cards (the bench is the evaluator) and with side pots layered exactly. At each chance node (the hole-card deal, flop, turn and river) the control variate E_c[V_i(after c)] − V_i(after actual c) is added.
+- Pots don't change at a chance node, and V is an expectation over the remaining board, so E_c[V_i(after)] = V_i(before). For the hole-card deal, all seats are exchangeable before the deal, so E[V_i] = pot/n − posted_i.
+- Equities on the flop and turn are exact enumerations over the remaining cards, excluding every dealt hole card, folded hands included. Preflop equities use 1500 Monte-Carlo run-outs from an RNG independent of the deck.
+- "dup + all-in EV" keeps only the terms for deals that happen after an all-in (the all-in run-out). That is the standard all-in adjustment.
+- Not implemented: AIVAT's action-node terms for the known policy (Elite does expose its action probabilities). With a check-down V they would probably add variance. A learned value function is the obvious next step.
+
+*Why it is unbiased:* each term has conditional mean zero given the history before that chance node. That holds because the next card is uniform over the undealt cards, with burns marginalised. So the corrected sum has the same expectation as the raw net for *any* V. The MC preflop estimate is itself an unbiased estimate of V and does not depend on the deck. `test_aivat.js` checks this empirically:
+- the corrections across seats sum to 0 every hand (max error 2e-12 chips);
+- the mean correction per seat is within |z| < 1.6 of 0 over 4–6k hands, HU and 6-max, at 20bb and 100bb;
+- the per-hand SD halves, e.g. HU 20bb 5.6 → 2.8 bb, HU 100bb 16.7 → 9.4 bb.
+
+Rounding odd chips is irrelevant to the unbiasedness argument (V uses fractional splits).
+
+**Scripted bots** (`scripted.js`). They read only their own hole cards and public information. All of them share one baseline:
+- **Preflop:** decisions come from the hand's percentile, with open, call and 3-bet thresholds that depend on position.
+- **Postflop:** decisions come from MC equity against random hands, normalised to heads-up. The bot bets 2/3 pot with equity ≥ .75, bets half the time with ≥ .58 when it was the aggressor, c-bets as a bluff 45% heads-up and bluffs 12% elsewhere. Facing a bet it calls when equity exceeds the pot odds + 0.14, and raises 3x with equity ≥ .88.
+
+Leaks:
+- **station:** calls postflop with almost anything and calls preflop raises wide.
+- **overfold:** folds to the preflop raiser's first flop bet unless equity ≥ .8.
+- **minraise:** every bet or raise is a min-raise, and it raises far more often.
+- **jammer:** whenever it enters the pot preflop it moves all-in (top 30% first in, 14% facing a raise).
+- **riverbluff:** bets pot with 70% of its weak river hands.
+- **riverhonest:** never bluffs or bets a medium hand on the river.
+- **sizetell:** bets 1.1 pot when strong and 1/3 pot otherwise.
+- **tilter:** after any single-hand loss of 20bb or more, plays ×1.8 looser preflop, 3-bets ×2.5, bluffs ×3, calls with a 0.1 lower margin and raises lighter for 15 hands. The timer restarts on every new 20bb+ loss.
+- **baseline:** the same baseline with no leak (control).
+
+The tilter's true state is `bench.tilted` / `bench.tiltLeft`. `bench.tiltLog` holds one `{hand, tilted}` per hand, recording the state *during* that hand, for later precision/recall tests. At 20bb a 20bb loss means losing a stack, so the tilter is tilted 41% (HU) to 43% (6-max) of the time. Lower that base rate with a bigger trigger or a shorter window if the tilt-detection test needs one.
+
+**LBR** (`lbr.js`, Lisy & Bowling 2017), heads-up only.
+- **Belief:** LBR keeps a belief over Elite's 1326 combos and applies a Bayes update before every Elite action. Elite's policy probabilities are read directly; nothing is sampled.
+  - **Preflop:** `Elite.decide` is re-run with Elite's hole cards replaced by one representative combo of each of the 169 classes. The main RNG and Elite's caches are saved and restored. `meta.probs` is pooled into fold, passive and aggressive, so sizes are not distinguished.
+  - **Postflop:** LBR reads Elite's own solve for the decision it just made (`lastSolve.rootRangeStrategy`, with Elite's aggression lean re-applied). Combos that the solve pruned get the range-weighted average. Elite always keeps its real hand in its solve, so to avoid leaking the real cards, any combo outside the top maxHands−1 of Elite's own range belief also gets the average.
+- **Decision:** LBR maximises the paper's EV. Fold = 0. A call is checked down. For a raise, Elite folds per its policy and otherwise calls and checks down. Elite's fold probability for each combo comes from a hypothetical: the game is cloned (state, tracker and Elite hand beliefs), LBR's raise is applied through Elite's real preAct/postAct observation hooks, including its observation solve, and Elite then solves the node in the clone. In the clone Elite holds LBR's most likely combo, never its real one.
+- **Equity:** exact on the turn and river, 150 shared run-outs on the flop, and the class-vs-class table preflop.
+- **Action sets:** postflop `fcpa` {fold, call, pot, all-in} and `fchpa` (+ half pot). As in the paper's cheaper variants, preflop is {fold, call}. `+j` also allows a preflop all-in.
+
+## Results
+
+All numbers are Elite's bb/100 (positive = Elite wins) with 95% CIs, scale = 0.35 (Elite trialScale). "CI width vs raw" = AIVAT half-width ÷ raw duplicate half-width. Run on 22 Nov 2026, 4 processes, 14:52–15:42.
+
+| table | depth | opponent | deals | Elite seat-hands | raw duplicate bb/100 | dup + all-in EV | dup + AIVAT-lite | naive (no dup) | CI width vs raw | hands/s |
+|---|---|---|---|---|---|---|---|---|---|---|
+| HU | 20bb | lbr:fchpa | 800 | 1600 | +19.6 ± 33.2 | +13.4 ± 24.4 | **+14.4 ± 22.2** | +19.6 ± 42.6 | 0.67 | 1.7 |
+| HU | 20bb | lbr:fcpa | 1600 | 3200 | +14.5 ± 23.6 | +17.6 ± 17.2 | **+16.5 ± 15.7** | +14.5 ± 29.7 | 0.67 | 2.4 |
+| HU | 20bb | lbr:fcpa+j | 2000 | 4000 | -4.5 ± 20.3 | +1.6 ± 13.6 | **+0.3 ± 12.4** | -4.5 ± 24.2 | 0.61 | 3.1 |
+| HU | 20bb | advanced | 1600 | 3200 | +19.9 ± 12.8 | +14.8 ± 7.6 | **+11.8 ± 6.3** | +19.9 ± 14.9 | 0.49 | 11.0 |
+| HU | 20bb | intermediate | 1600 | 3200 | +13.5 ± 15.9 | +8.8 ± 10.1 | **+9.7 ± 8.6** | +13.5 ± 18.1 | 0.54 | 11.7 |
+| HU | 20bb | s:baseline | 1400 | 2800 | +10.4 ± 16.2 | +7.6 ± 13.2 | **+6.4 ± 10.8** | +10.4 ± 21.1 | 0.66 | 7.5 |
+| HU | 20bb | s:jammer | 3000 | 6000 | +8.1 ± 9.6 | +10.8 ± 5.9 | **+12.3 ± 5.2** | +8.1 ± 11.3 | 0.55 | 14.7 |
+| HU | 20bb | s:minraise | 1200 | 2400 | +14.6 ± 17.4 | +9.5 ± 13.6 | **+9.5 ± 11.7** | +14.6 ± 21.4 | 0.67 | 7.1 |
+| HU | 20bb | s:overfold | 1400 | 2800 | +8.9 ± 16.1 | +3.3 ± 12.6 | **+5.9 ± 10.4** | +8.9 ± 20.7 | 0.65 | 7.5 |
+| HU | 20bb | s:riverbluff | 1400 | 2800 | -0.3 ± 17.0 | +1.1 ± 13.7 | **+2.2 ± 11.5** | -0.3 ± 21.7 | 0.68 | 7.4 |
+| HU | 20bb | s:riverhonest | 1400 | 2800 | +1.4 ± 16.7 | +2.3 ± 12.9 | **+1.9 ± 10.3** | +1.4 ± 21.4 | 0.62 | 7.5 |
+| HU | 20bb | s:sizetell | 1400 | 2800 | +11.4 ± 15.6 | +14.7 ± 12.0 | **+12.9 ± 10.1** | +11.4 ± 20.2 | 0.65 | 7.5 |
+| HU | 20bb | s:station | 900 | 1800 | +83.5 ± 30.9 | +85.3 ± 25.5 | **+85.3 ± 23.1** | +83.5 ± 42.0 | 0.75 | 4.4 |
+| HU | 20bb | s:tilter | 1400 | 2800 | +6.7 ± 17.8 | +4.7 ± 13.6 | **+5.5 ± 11.0** | +6.7 ± 23.2 | 0.62 | 7.5 |
+| HU | 100bb | lbr:fcpa | 800 | 1600 | +20.0 ± 122.3 | +47.3 ± 92.2 | **+35.1 ± 87.7** | +20.0 ± 138.7 | 0.72 | 1.8 |
+| HU | 100bb | advanced | 1400 | 2800 | +12.7 ± 32.7 | +6.3 ± 25.6 | **+8.6 ± 22.4** | +12.7 ± 38.8 | 0.68 | 8.8 |
+| HU | 100bb | intermediate | 1400 | 2800 | +15.1 ± 44.1 | +18.2 ± 32.5 | **+18.0 ± 28.8** | +15.1 ± 54.9 | 0.65 | 8.2 |
+| HU | 100bb | s:station | 800 | 1600 | +467.9 ± 151.3 | +480.7 ± 122.3 | **+487.8 ± 120.4** | +467.9 ± 179.5 | 0.80 | 3.9 |
+| 6-max | 20bb | advanced | 700 | 4200 | +4.2 ± 11.4 | -0.8 ± 6.5 | **+0.7 ± 5.5** | +4.2 ± 14.7 | 0.48 | 27.4 |
+| 6-max | 20bb | intermediate | 1000 | 6000 | +3.0 ± 10.9 | +11.1 ± 6.2 | **+10.2 ± 5.3** | +3.0 ± 14.0 | 0.48 | 27.6 |
+| 6-max | 20bb | s:baseline | 650 | 3900 | +2.4 ± 12.2 | +6.7 ± 10.2 | **+6.8 ± 8.1** | +2.4 ± 18.1 | 0.66 | 23.9 |
+| 6-max | 20bb | s:jammer | 1500 | 9000 | +14.4 ± 8.9 | +13.3 ± 3.5 | **+13.2 ± 3.4** | +14.4 ± 11.2 | 0.38 | 159.6 |
+| 6-max | 20bb | s:minraise | 550 | 3300 | +6.5 ± 11.7 | +4.6 ± 8.8 | **+7.0 ± 7.4** | +6.5 ± 16.9 | 0.63 | 19.6 |
+| 6-max | 20bb | s:overfold | 650 | 3900 | -3.3 ± 12.3 | +5.5 ± 9.9 | **+6.1 ± 7.9** | -3.3 ± 17.5 | 0.64 | 23.8 |
+| 6-max | 20bb | s:riverbluff | 650 | 3900 | +2.3 ± 12.7 | +6.4 ± 10.2 | **+6.2 ± 8.4** | +2.3 ± 18.1 | 0.66 | 23.2 |
+| 6-max | 20bb | s:riverhonest | 650 | 3900 | +0.8 ± 12.3 | +5.7 ± 10.2 | **+7.4 ± 8.0** | +0.8 ± 18.2 | 0.65 | 23.2 |
+| 6-max | 20bb | s:sizetell | 650 | 3900 | +8.3 ± 11.9 | +8.4 ± 8.6 | **+6.8 ± 7.0** | +8.3 ± 17.3 | 0.59 | 23.9 |
+| 6-max | 20bb | s:station | 900 | 5400 | +82.8 ± 21.1 | +78.8 ± 15.3 | **+79.5 ± 13.1** | +82.8 ± 26.9 | 0.62 | 26.5 |
+| 6-max | 20bb | s:tilter | 650 | 3900 | +8.4 ± 14.1 | +10.6 ± 10.0 | **+9.3 ± 8.2** | +8.4 ± 19.4 | 0.59 | 25.1 |
+| 6-max | 100bb | advanced | 500 | 3000 | +36.7 ± 31.4 | +9.7 ± 25.9 | **+10.4 ± 23.6** | +36.7 ± 40.5 | 0.75 | 20.2 |
+| 6-max | 100bb | intermediate | 600 | 3600 | +16.5 ± 41.2 | +14.4 ± 28.5 | **+15.5 ± 25.4** | +16.5 ± 52.8 | 0.62 | 22.2 |
+
+
+**What the table supports:**
+- **Elite beats Advanced and Intermediate heads-up at 20bb**, by about +12 and +10 bb/100 with AIVAT CIs of ±6 and ±9. Against Advanced the raw duplicate CI already excludes 0. Against Intermediate the raw CI includes 0 and only the AIVAT CI excludes it.
+- **The other results are inconclusive.** At 6-max 20bb vs Advanced (+0.7 ± 5.5), at 100bb (±22–29) and against most scripted leaks (±10–12 HU, ±7–8 6-max), the result is either not distinguishable from 0 or only marginally positive.
+- **Elite crushes the calling station:** +85 (HU 20bb), +488 (HU 100bb), +80 (6-max).
+- **The two river leaks are not being exploited.** Against riverbluff and riverhonest Elite scores about 2 bb/100, well under the no-leak baseline (+6), so it is not visibly cashing in on either.
+- **Elite gains little from the leaks overall.** Against most leaky bots its win rate is about the same as against the no-leak baseline; only station and jammer are clearly better.
+- **LBR:** none of the three LBR variants found a positive exploit at 20bb: fcpa +16.5 ± 15.7, fchpa +14.4 ± 22.2 and fcpa+j +0.3 ± 12.4, all from Elite's side. The preflop-jam variant comes closest (about even). **This proves nothing about Elite's exploitability.** It only means these exploiters failed, and LBR's check-down assumption is crude at 20bb.
+
+The variance reduction ratio is the AIVAT half-width divided by the raw duplicate half-width:
+- 0.38–0.68 at 20bb, so roughly 2–7× fewer hands for the same CI;
+- 0.62–0.80 at 100bb, where post-chance betting dominates and the check-down V explains less of it.
+
+Duplicate alone gives only about 10–25% against naive, because Elite and its opponents play very differently.
+
+## Throughput (for budgeting the gates)
+
+Hands per second per jsc process, with 4 running and other agents sharing the machine, at scale 0.35:
+
+| Matchup | hands/s |
+|---|---|
+| HU 20bb vs Advanced or Intermediate | about 11 |
+| HU 20bb vs scripted bots | 7–7.5 |
+| HU 20bb vs station | 4.4 |
+| HU 20bb vs jammer | 15 |
+| HU 100bb | 8–9 (station 3.9) |
+| 6-max 20bb | 20–28 (jammer 160) |
+| 6-max 100bb | 20–22 |
+| LBR fcpa | 2.4 (20bb), 1.8 (100bb) |
+| LBR fchpa | 1.7 |
+| LBR fcpa+j | 3.1 |
+
+At scale 1 (the browser setting), HU vs Advanced measured 2.75 hands/s, about 4× slower.
+
+**Hands needed for a ±5 bb/100 AIVAT CI**, from the per-deal SDs above:
+
+| Matchup | Deals | Process-hours |
+|---|---|---|
+| HU 20bb vs Advanced | ~2.5k | ~0.13 |
+| A typical scripted bot | ~7k | ~0.5 |
+| 6-max 20bb | ~800–2k | ~0.1–0.15 |
+| LBR fcpa 20bb | ~16k | ~3.7 |
+| HU 100bb | ~30k | ~2 |
+
+## Caveats
+
+- **Elite strength depends on wall-clock time.** Elite's solver stops on a wall-clock budget, and 48% of the 54k postflop solves stopped before their iteration target. Elite's strength therefore depends on CPU load and on scale. The bench used 0.35, the browser uses 1, so the bench Elite is probably weaker than the shipped one. Setting `msmul=` in dup.js raises the budgets. Results are not bit-reproducible for the same reason.
+- **Adaptation is capped by the block length.** Each rotation is a fresh Game, so Elite's opponent modelling only ever sees 100 hands (HU) or 50 hands (6-max). Exploitation over long sessions is under-measured.
+- **The CIs are approximate.** They treat deals as iid. Hands inside a block are correlated through adaptation. The block-mean CIs in the JSON (8–30 blocks) are a noisy check and roughly agree.
+- **AIVAT-lite has no action-node terms.** The check-down value function ignores future betting, so the reduction is modest at 100bb.
+- **LBR approximations:**
+  - The preflop action set is restricted, and preflop range updates pool all raise sizes together.
+  - Elite raising in response to an LBR bet is treated as a call, as in the paper.
+  - The hypothetical Elite response is a fresh solve in a cloned game. Up to the wall-clock budget, that is the same procedure and RNG seed Elite would use for real, but Elite holds a different hole card in the clone, which only affects which combo the solve's pruning keeps.
+  - LBR was not run 6-handed (the method is heads-up).
+- **The scripted bots are hand-tuned heuristics.** Their thresholds were not fitted to real human data. The tilter's base rate is high at 20bb, as noted above.
+- **6-max seating.** Elite's 5-max charts cover the last five seats, so in the 6-max runs one early seat per hand uses the reads-engine fallback. Multiway postflop pots also use the fallback.

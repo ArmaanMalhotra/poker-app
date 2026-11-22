@@ -1,0 +1,18 @@
+RG {"street":1,"potBB":2,"it":24,"shift":0,"hFull":[1176,1176],"acts":["check","bet 50","bet 75","allin 4950"],"rActual":0.0113,"rNoLock":0.0113,"rCapConv":0.0048,"rFull":0.0054,"ms":15434}
+RG {"street":3,"potBB":2,"it":91,"shift":-0.089,"hFull":[1081,1081],"acts":["check","bet 50","bet 75","bet 150","allin 4950"],"rActual":0.0008,"rNoLock":0.0009,"rCapConv":0.0002,"rFull":0.0001,"ms":1190}
+RG {"street":2,"potBB":15,"it":91,"shift":-0.053,"hFull":[1128,1128],"acts":["fold","call 195","raise 585","allin 4760"],"rActual":0.0003,"rNoLock":0.0145,"rCapConv":0.0002,"rFull":0,"ms":3593}
+RG {"street":1,"potBB":30,"it":91,"shift":-0.122,"hFull":[1176,1176],"acts":["fold","call 900","raise 2700","allin 4875"],"rActual":0,"rNoLock":0,"rCapConv":0,"rFull":0.0001,"ms":2096}
+RG {"street":1,"potBB":6,"it":42,"shift":-0.026,"hFull":[1176,1176],"acts":["check","bet 100","bet 225","allin 4875"],"rActual":0.0108,"rNoLock":0.0121,"rCapConv":0.0026,"rFull":0.0061,"ms":8566}
+RG {"street":2,"potBB":5.5,"it":22,"shift":0.01,"hFull":[1128,1128],"acts":["check","bet 140","bet 275","allin 4875"],"rActual":0.056,"rNoLock":0.056,"rCapConv":0.0377,"rFull":0.0286,"ms":15323}
+RG {"street":3,"potBB":22.1,"it":91,"shift":-0.026,"hFull":[1081,1081],"acts":["fold","call 285","raise 855","allin 4735"],"rActual":0.0166,"rNoLock":0.0163,"rCapConv":0.0162,"rFull":0.0102,"ms":418}
+RG {"street":2,"potBB":53.3,"it":91,"shift":0.028,"hFull":[1128,1128],"acts":["fold","call 1600","allin 4480"],"rActual":0.0031,"rNoLock":0.003,"rCapConv":0,"rFull":0.0001,"ms":1313}
+RG {"street":1,"potBB":5.3,"it":20,"shift":-0.059,"hFull":[1176,1176],"acts":["check","bet 85","bet 200","allin 4880"],"rActual":0.0297,"rNoLock":0.0293,"rCapConv":0.0023,"rFull":0.0026,"ms":15935}
+RG {"street":1,"potBB":7,"it":91,"shift":-0.059,"hFull":[1176,1176],"acts":["fold","call 85","raise 255","allin 4880"],"rActual":0.0077,"rNoLock":0.0051,"rCapConv":0.0001,"rFull":0,"ms":3551}
+RG {"street":1,"potBB":7,"it":52,"shift":-0.141,"hFull":[1176,1176],"acts":["check","bet 115","bet 265","allin 4825"],"rActual":0.371,"rNoLock":0.0147,"rCapConv":0,"rFull":0.0006,"ms":7732}
+RG {"street":1,"potBB":31.2,"it":91,"shift":-0.136,"hFull":[1176,1176],"acts":["fold","call 405","raise 1215","allin 4520"],"rActual":0.0047,"rNoLock":0.0317,"rCapConv":0.0004,"rFull":0,"ms":2589}
+RG {"street":1,"potBB":12.7,"it":91,"shift":-0.015,"hFull":[1176,1176],"acts":["fold","call 270","raise 810","allin 4875"],"rActual":0.236,"rNoLock":0.0776,"rCapConv":0.0059,"rFull":0.0003,"ms":2507}
+RG {"street":3,"potBB":32.7,"it":91,"shift":-0.034,"hFull":[1081,1081],"acts":["check","bet 540","bet 1225","bet 2455","allin 4195"],"rActual":0.0176,"rNoLock":0.0124,"rCapConv":0.011,"rFull":0.005,"ms":641}
+RG {"street":1,"potBB":9,"it":23,"shift":-0.153,"hFull":[1176,1176],"acts":["check","bet 150","bet 340","allin 4800"],"rActual":0.1832,"rNoLock":0.2009,"rCapConv":0.0002,"rFull":0.0001,"ms":16439}
+RG {"street":2,"potBB":15,"it":28,"shift":-0.153,"hFull":[1128,1128],"acts":["check","bet 375","bet 750","allin 4650"],"rActual":0.0715,"rNoLock":0.2249,"rCapConv":0.0001,"rFull":0,"ms":11853}
+RG {"street":1,"potBB":114.4,"it":91,"shift":-0.002,"hFull":[1176,1176],"acts":["fold","call 4625"],"rActual":15.1463,"rNoLock":15.1463,"rCapConv":15.1464,"rFull":0,"ms":725}
+DONE

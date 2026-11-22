@@ -1,0 +1,11 @@
+Sun 22 Nov 2026 14:52:34 CST
+MD5 (js/ai/elite.js) = 015f3cd16b054239f71917c8a338b0a6
+MD5 (js/ai/solver.js) = 4a4dd1eb89fbc86eb83336e56fed3ea1
+MD5 (js/game.js) = b8fcb16a168d4850042674aa4d647c52
+MD5 (js/core/engine.js) = 07e5899320112d73340f7c1d544d5f30
+MD5 (sim/bench/dup.js) = 1a8d6d6e9d2638ff71d9e02bb2e5ca6c
+MD5 (sim/bench/lbr.js) = 4966a8eea8a9f11e20056e19a2d88c6a
+MD5 (sim/bench/lib.js) = 40211fa8059319ef3a15b96dfb57af37
+MD5 (sim/bench/scripted.js) = fe4ed3134725c78e5924f660e766f979
+MD5 (sim/bench/test_aivat.js) = 1ce70cb2a6ee91c630b50f9de495772c
+SEED=1 SCALE=0.35 SCALE_BLOCKS=1 PROCS=4

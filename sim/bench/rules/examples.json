@@ -1,0 +1,247 @@
+{
+ "raise_offered_with_no_opponent_able_to_call": {
+  "line": 2,
+  "game": 1,
+  "hand": 2,
+  "first_diff": [
+   "can_raise",
+   {
+    "di": 4,
+    "seat": 2,
+    "street": 0,
+    "engine": true,
+    "pk": false,
+    "pk_reason": "There is no reason to complete, bet, or raise since every ot"
+   }
+  ]
+ },
+ "payout:ante_in_main_pot": {
+  "line": 12,
+  "game": 3,
+  "hand": 4,
+  "first_diff": [
+   "payout",
+   {
+    "order": [
+     5,
+     2
+    ],
+    "engine": [
+     14945,
+     10810
+    ],
+    "pk": [
+     14895,
+     10860
+    ],
+    "cause": "ante_in_main_pot"
+   }
+  ]
+ },
+ "payout:ante_in_main_pot+odd_chip_remainder_to_first": {
+  "line": 47,
+  "game": 12,
+  "hand": 1,
+  "first_diff": [
+   "payout",
+   {
+    "order": [
+     1,
+     2,
+     0
+    ],
+    "engine": [
+     1025,
+     186,
+     7
+    ],
+    "pk": [
+     1028,
+     182,
+     8
+    ],
+    "cause": "ante_in_main_pot+odd_chip_remainder_to_first"
+   }
+  ]
+ },
+ "short_bb_ante_posting_order(blind-first vs ante-first)": {
+  "line": 48,
+  "game": 12,
+  "hand": 2,
+  "first_diff": [
+   "call_amount",
+   {
+    "di": 0,
+    "seat": 1,
+    "street": 0,
+    "engine": 5,
+    "pk": 2
+   }
+  ]
+ },
+ "payout:odd_chip_remainder_to_first": {
+  "line": 159,
+  "game": 33,
+  "hand": 2,
+  "first_diff": [
+   "payout",
+   {
+    "order": [
+     4,
+     5,
+     6,
+     8,
+     1,
+     3
+    ],
+    "engine": [
+     16,
+     170,
+     1,
+     510,
+     483,
+     444
+    ],
+    "pk": [
+     18,
+     170,
+     1,
+     510,
+     481,
+     444
+    ],
+    "cause": "odd_chip_remainder_to_first"
+   }
+  ]
+ },
+ "short_bb_full_bb_to_call": {
+  "line": 160,
+  "game": 33,
+  "hand": 3,
+  "first_diff": [
+   "call_amount",
+   {
+    "di": 0,
+    "seat": 8,
+    "street": 0,
+    "engine": 6,
+    "pk": 3
+   }
+  ]
+ },
+ "decision_offered_when_already_covering_allin_bb": {
+  "line": 163,
+  "game": 33,
+  "hand": 6,
+  "first_diff": [
+   "action_order",
+   {
+    "engine_extra_decisions": 1
+   }
+  ]
+ },
+ "payout:ante_in_main_pot+pot_merge_before_split": {
+  "line": 593,
+  "game": 116,
+  "hand": 1,
+  "first_diff": [
+   "payout",
+   {
+    "order": [
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8,
+     9,
+     0
+    ],
+    "engine": [
+     0,
+     8246,
+     7392,
+     3243,
+     9050,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "pk": [
+     0,
+     8211,
+     7408,
+     3262,
+     9050,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "cause": "ante_in_main_pot+pot_merge_before_split"
+   }
+  ]
+ },
+ "pokerkit_preflop_short_allin_reopens_betting": {
+  "line": 1084,
+  "game": 216,
+  "hand": 1,
+  "first_diff": [
+   "can_raise",
+   {
+    "di": 3,
+    "seat": 1,
+    "street": 0,
+    "engine": false,
+    "pk": true,
+    "pk_reason": null
+   }
+  ]
+ },
+ "payout:pot_merge_before_split": {
+  "line": 2713,
+  "game": 536,
+  "hand": 1,
+  "first_diff": [
+   "payout",
+   {
+    "order": [
+     4,
+     5,
+     6,
+     7,
+     0,
+     1,
+     2,
+     3
+    ],
+    "engine": [
+     0,
+     0,
+     1126,
+     0,
+     576,
+     59,
+     0,
+     0
+    ],
+    "pk": [
+     0,
+     0,
+     1125,
+     0,
+     577,
+     59,
+     0,
+     0
+    ],
+    "cause": "pot_merge_before_split"
+   }
+  ]
+ }
+}

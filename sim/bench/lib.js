@@ -1,0 +1,192 @@
+/* Phase 0 adversary benchmark: shared core (run from the poker/ directory with jsc).
+   load('sim/bench/lib.js') then use BENCH.*
+
+   - loads the game exactly as the simulators do (real js/ai/elite.js and js/ai/solver.js)
+   - seats arbitrary "policies" in a P.Game without touching js/game.js: a seat whose bot carries a `bench`
+     object is driven by bench.act(game, seat) instead of game.decideBot(); every action still goes through
+     game.apply(), so the engine, the opponent-model stats and Elite's own range tracking see it normally.
+     The placeholder bot under a scripted/LBR seat is an Intermediate 'tag' (tier !== 'elite', so Elite treats
+     it as an exploitable non-elite opponent, which is what a human is).
+   - cash-style play: every stack is reset to the chosen depth before every hand
+   - duplicate deals: the button seat and the deck for hand k of block b depend only on (seed, b, k), so each
+     rotation of the line-up replays exactly the same cards to the same seats
+   - AIVAT-lite chance correction (see aivatCorrections) */
+var BENCH = (function () {
+  'use strict';
+  var FILES = ['js/core/rng.js', 'js/core/cards.js', 'js/core/evaluator.js', 'js/core/equity.js', 'js/core/engine.js', 'js/tourney.js', 'js/ai/preflop_data.js',
+    'js/ai/ranges.js', 'js/ai/opponentModel.js', 'js/ai/psyche.js', 'js/ai/tourneyPsyche.js', 'js/ai/archetypes.js', 'js/ai/leaks.js', 'js/ai/timing.js',
+    'js/ai/chat.js', 'js/ai/brain.js', 'js/ai/solver.js', 'js/ai/elite_preflop.js', 'js/ai/elite.js', 'js/game.js'];
+  var P = null;
+  function loadAll() {
+    if (P) return P;
+    FILES.forEach(function (f) { load(f); });
+    P = globalThis.Poker;
+    return P;
+  }
+  var args = {};
+  if (globalThis.arguments) Array.prototype.slice.call(globalThis.arguments).forEach(function (a) { var kv = String(a).split('='); args[kv[0]] = kv.length > 1 ? kv.slice(1).join('=') : '1'; });
+
+  function mix(a, b) { var h = (a ^ Math.imul(b + 0x9e3779b9, 0x85ebca6b)) >>> 0; h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35) >>> 0; h ^= h >>> 16; return h >>> 0; }
+
+  /* ------------------------------------------------------------------ table set-up
+     spec = { seats: [policy, ...] (policy for seat i), seed, depth, scale }
+     policy = { tier: 'elite'|'advanced'|'intermediate'|..., arch: '...' }            -> the game's own bot
+            | { factory: function (P, seat, game) -> bench object, name }            -> bench-driven seat */
+  function makeGame(spec) {
+    var P = loadAll();
+    var tiers = [], archs = [];
+    spec.seats.forEach(function (pol) {
+      if (pol.factory) { tiers.push('intermediate'); archs.push('tag'); } else { tiers.push(pol.tier); archs.push(pol.arch || null); }
+    });
+    var g = new P.Game({ mode: 'sim', seed: spec.seed >>> 0, humanSeat: -1, tiers: tiers, archs: archs, trialScale: spec.scale || 1,
+      sb: 25, bb: 50, startStack: spec.depth * 50 });
+    spec.seats.forEach(function (pol, s) { if (pol.factory) { g.bots[s].bench = pol.factory(P, s, g); g.bots[s].benchName = pol.name; } });
+    return g;
+  }
+
+  /* force the button to seat `btn` for the next hand and reset stacks (cash style) */
+  function prepHand(g, btn, depth, dealSeed) {
+    var st = g.state, N = st.seats.length;
+    for (var s = 0; s < N; s++) { st.seats[s].stack = depth * st.bb; st.seats[s].busted = false; st.seats[s].place = 0; }
+    if (N === 2) { st.bbPos = btn; } // engine: bb = next(bbPos), sb = btn = next(bb)
+    else { st.sbPos = btn; st.bbPos = (btn + 1) % N; } // engine: btn = prevSB, sb = prevBB, bb = next(prevBB)
+    st.rng = dealSeed >>> 0 || 1;
+  }
+
+  /* play one hand; returns the hand object (done) */
+  function playHand(g, hooks) {
+    g.startHand();
+    var h = g.state.hand, guard = 0;
+    while (!h.done && guard++ < 400) {
+      var seat = g.toAct(), bot = g.bots[seat], action;
+      if (bot.bench) action = bot.bench.act(g, seat);
+      else {
+        var t0 = hooks && hooks.timing ? Date.now() : 0;
+        var d = g.decideBot();
+        if (hooks && hooks.timing) hooks.timing(seat, d, Date.now() - t0);
+        if (hooks && hooks.onDecide) hooks.onDecide(seat, d, g);
+        action = d.action;
+      }
+      if (hooks && hooks.beforeApply) hooks.beforeApply(seat, action, g);
+      for (var q in g.bots) if (g.bots[q].bench && g.bots[q].bench.observe) g.bots[q].bench.observe(g, seat, action); // e.g. LBR range updates
+      g.apply(action);
+    }
+    if (!h.done) throw new Error('hand did not finish');
+    for (var s in g.bots) if (g.bots[s].bench && g.bots[s].bench.handEnd) g.bots[s].bench.handEnd(g, +s);
+    g.dayLog.length = 0;
+    return h;
+  }
+
+  /* ------------------------------------------------------------------ AIVAT-lite
+     Value function V_i(state) = E[ share of the current pots won by seat i at a check-down showdown ] - chips seat i has
+     put in, computed with every live player's real hole cards (the bench is the evaluator, it sees all cards).
+     At every chance node (the hole-card deal, flop, turn, river) we add the control variate
+        E_c[ V_i(after c) ] - V_i(after actual c) .
+     With V defined as an expectation over the remaining board, E_c[V_i(after c)] = V_i(just before c) (pots don't change
+     at a chance node), so the term is V_i(before) - V_i(after). For the hole-card deal, before the deal all seats are
+     exchangeable, so E[V_i] = pot/n - posted_i. Each term has conditional mean zero given everything before that chance
+     node (the next card is uniform over the cards not yet dealt to anyone), so the corrected estimate is unbiased for
+     any V; V only decides how much variance is removed. Preflop equities use Monte-Carlo with an RNG independent of the
+     deck (an unbiased estimate of V), flop/turn equities are exact enumerations. All-in luck is removed exactly as a
+     special case (after an all-in V is a martingale and the terms telescope to the all-in EV). */
+  function aivatCorrections(h, mcTrials, rng) {
+    var P = loadAll(), E = P.Eval, N = h.p.length;
+    var corr = [], corrA = []; for (var i = 0; i < N; i++) { corr.push(0); corrA.push(0); }
+    var snapLen = h.allinSnapshot ? h.allinSnapshot.board.length : 99;
+    var tot = [], folded = [], inH = [];
+    for (i = 0; i < N; i++) { tot.push(0); folded.push(!h.p[i].inHand); inH.push(h.p[i].inHand); }
+    var dead = new Uint8Array(52);
+    for (i = 0; i < N; i++) if (inH[i]) { dead[h.holes[i][0]] = 1; dead[h.holes[i][1]] = 1; }
+    var acts = h.actions, k, a, board = [], blindsDone = false;
+    // hole-card deal: correction uses pot after blinds/antes
+    function holeTerm() {
+      var live = []; for (var j = 0; j < N; j++) if (inH[j]) live.push(j);
+      var pot = 0; for (j = 0; j < N; j++) pot += tot[j];
+      var V = value(live, []);
+      live.forEach(function (j) { corr[j] += (pot / live.length - tot[j]) - V[j]; });
+    }
+    function value(live, bd) { // V_i for each seat (array), live = non-folded seats
+      var pots = buildPots(live), out = []; for (var j = 0; j < N; j++) out.push(-tot[j]);
+      var share = runoutShares(live, bd, pots);
+      for (j = 0; j < live.length; j++) out[live[j]] += share[j];
+      return out;
+    }
+    function buildPots(live) {
+      var lv = live.map(function (s) { return tot[s]; }).filter(function (v, q, arr) { return arr.indexOf(v) === q; }).sort(function (x, y) { return x - y; });
+      var pots = [], prev = 0;
+      lv.forEach(function (L) {
+        var amt = 0; for (var j = 0; j < N; j++) amt += Math.max(0, Math.min(tot[j], L) - prev);
+        var el = []; for (j = 0; j < live.length; j++) if (tot[live[j]] >= L) el.push(j); // indices into live
+        if (amt > 0) pots.push({ amt: amt, el: el });
+        prev = L;
+      });
+      // folded money above the top live level (cannot happen after returns, kept for safety) goes to the top pot
+      var extra = 0; for (var j2 = 0; j2 < N; j2++) extra += Math.max(0, tot[j2] - prev);
+      if (extra > 0 && pots.length) pots[pots.length - 1].amt += extra;
+      return pots;
+    }
+    function runoutShares(live, bd, pots) {
+      var n = live.length, sh = new Float64Array(n), need = 5 - bd.length, deck = [], j, c;
+      if (n === 1) { var all = 0; pots.forEach(function (p) { all += p.amt; }); sh[0] = all; return sh; }
+      var used = new Uint8Array(52); for (j = 0; j < 52; j++) used[j] = dead[j];
+      bd.forEach(function (x) { used[x] = 1; });
+      for (c = 0; c < 52; c++) if (!used[c]) deck.push(c);
+      var hands = live.map(function (s) { return [h.holes[s][0], h.holes[s][1]].concat(bd).concat(new Array(need)); });
+      var sc = new Float64Array(n), cnt = 0;
+      function score() {
+        for (var q = 0; q < n; q++) sc[q] = E.evaluate(hands[q], 7);
+        for (var pi = 0; pi < pots.length; pi++) {
+          var pt = pots[pi], best = -1, nw = 0, e;
+          for (e = 0; e < pt.el.length; e++) { var v = sc[pt.el[e]]; if (v > best) { best = v; nw = 1; } else if (v === best) nw++; }
+          for (e = 0; e < pt.el.length; e++) if (sc[pt.el[e]] === best) sh[pt.el[e]] += pt.amt / nw;
+        }
+        cnt++;
+      }
+      function setCard(slot, card) { for (var q = 0; q < n; q++) hands[q][2 + bd.length + slot] = card; }
+      if (need === 0) score();
+      else if (need === 1) { for (j = 0; j < deck.length; j++) { setCard(0, deck[j]); score(); } }
+      else if (need === 2) { for (j = 0; j < deck.length; j++) for (var m = j + 1; m < deck.length; m++) { setCard(0, deck[j]); setCard(1, deck[m]); score(); } }
+      else { // Monte-Carlo over the remaining board (independent RNG)
+        var D = deck.length;
+        for (var t = 0; t < mcTrials; t++) {
+          for (var s2 = 0; s2 < need; s2++) { var r = s2 + rng.int(D - s2); var tmp = deck[s2]; deck[s2] = deck[r]; deck[r] = tmp; setCard(s2, deck[s2]); }
+          score();
+        }
+      }
+      for (j = 0; j < n; j++) sh[j] /= cnt;
+      return sh;
+    }
+    for (k = 0; k < acts.length; k++) {
+      a = acts[k];
+      if (a.type === 'deal') {
+        if (!blindsDone) { holeTerm(); blindsDone = true; }
+        var live = []; for (i = 0; i < N; i++) if (inH[i] && !folded[i]) live.push(i);
+        if (live.length >= 2) {
+          var Vb = value(live, board), Va = value(live, a.board);
+          var runout = board.length >= snapLen;
+          live.forEach(function (j) { corr[j] += Vb[j] - Va[j]; if (runout) corrA[j] += Vb[j] - Va[j]; });
+        }
+        board = a.board.slice();
+        continue;
+      }
+      if (a.seat < 0) continue;
+      if (blindsDone === false && a.type !== 'sb' && a.type !== 'bb' && a.type !== 'ante') { holeTerm(); blindsDone = true; }
+      tot[a.seat] += a.add || 0;
+      if (a.type === 'fold') folded[a.seat] = true;
+    }
+    if (!blindsDone) holeTerm(); // (a hand where everyone was all-in from the blinds cannot happen at 20bb+, but be safe)
+    return { all: corr, allin: corrA };
+  }
+
+  /* ------------------------------------------------------------------ statistics */
+  function meanSd(xs) {
+    var n = xs.length, m = 0, v = 0;
+    for (var i = 0; i < n; i++) m += xs[i];
+    m /= Math.max(1, n);
+    for (i = 0; i < n; i++) v += (xs[i] - m) * (xs[i] - m);
+    return { n: n, mean: m, sd: n > 1 ? Math.sqrt(v / (n - 1)) : NaN };
+  }
+  function ci95(xs) { var s = meanSd(xs); var se = s.sd / Math.sqrt(s.n); return { n: s.n, mean: s.mean, se: se, lo: s.mean - 1.96 * se, hi: s.mean + 1.96 * se, sd: s.sd }; }
+
+  return { args: args, loadAll: loadAll, makeGame: makeGame, prepHand: prepHand, playHand: playHand, aivatCorrections: aivatCorrections, meanSd: meanSd, ci95: ci95, mix: mix };
+})();

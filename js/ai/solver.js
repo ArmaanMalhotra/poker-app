@@ -368,8 +368,11 @@
   };
 
   function solve(spec) {
+    var D = P.EliteDiag, t0 = D ? Date.now() : 0;  // dev-only diagnostics hook (off by default; reads the clock only)
     var s = new Solver(spec);
+    var t1 = D ? Date.now() : 0;
     s.run(spec.iters || 200, spec.msBudget);
+    if (D && D.onSolve) D.onSolve(s, spec, { buildMs: t1 - t0, runMs: s.ms, kind: D.kind || '?' });
     return s;
   }
 

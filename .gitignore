@@ -3,3 +3,7 @@
 dist/
 logs/*.json
 sim/pf_out/
+sim/bench/.venv/
+sim/bench/rules/hands.jsonl
+sim/bench/rules/__pycache__/
+sim/bench/sessions/data/
