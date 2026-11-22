@@ -7,3 +7,7 @@ sim/bench/.venv/
 sim/bench/rules/hands.jsonl
 sim/bench/rules/__pycache__/
 sim/bench/sessions/data/
+
+# Raw downloaded hand histories (untrusted; never ship or commit)
+sim/data/phh/
+sim/data/parsed/
