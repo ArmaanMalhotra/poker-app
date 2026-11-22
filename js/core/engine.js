@@ -3,7 +3,9 @@
    re-open action (cumulative short raises do), uncalled bets returned, layered side pots, odd chips to first
    winner left of button, TDA dead-button (BB always advances one live player), heads-up button posts SB.
    Tournament option (opts.tour = {handsPerLevel, levels:[[sb,bb,ante],...]}): blinds rise by hand count and the
-   big blind posts a big-blind ante (dead money: it goes into the pot but not into the BB's live bet).
+   big blind posts a big-blind ante (dead money: blind first, then ante; the ante goes into the main pot, not into the
+   BB's live bet, and is never returned to the BB). A player who already covers every all-in bet with nobody else able
+   to act gets no decision, and no raise is offered when no opponent could call more.
    Day-mode rising blinds (opts.sched, same shape, no payout) use the same level clock.
    Finishing places are recorded for both formats (seat.place; same-hand busts: bigger starting stack places higher).
    Table size: any number of seats (the game uses 3..10). There is no global seat count: every function derives it from
@@ -121,7 +123,21 @@
   function needsAction(h, i) {
     var p = h.p[i];
     if (!p.inHand || p.folded || p.allIn) return false;
+    if (p.bet < h.currentBet && coversAllIns(h, i)) return false;
     return !p.acted || p.bet < h.currentBet;
+  }
+  /* true when every other live player is all-in and none has a bigger bet than seat i. Then a "call" up to
+     currentBet is phantom: e.g. the SB over a short all-in BB (currentBet stays a full BB under TDA 56-B). The
+     extra chips would come straight back as uncalled and a fold would concede a pot already matched, so no
+     decision is offered (as in PokerKit). The full-BB rule still binds anyone who has a real decision. */
+  function coversAllIns(h, i) {
+    var N = h.p.length, mine = h.p[i].bet;
+    for (var j = 0; j < N; j++) {
+      var q = h.p[j];
+      if (j === i || !q.inHand || q.folded) continue;
+      if (!q.allIn || q.bet > mine) return false;
+    }
+    return true;
   }
   function nextToAct(state, from) {
     var h = state.hand, N = h.p.length;
@@ -140,10 +156,13 @@
     var toCall = Math.min(h.currentBet - p.bet, s.stack);
     var maxTo = p.bet + s.stack;
     var canRaiseRule = !p.acted || (h.currentBet - p.betFaced) >= h.lastRaise || (p.betFaced === 0 && h.currentBet > 0 && h.street > 0);
-    // others still able to respond?
-    var othersWithChips = 0;
-    for (var j = 0; j < N; j++) if (j !== i && h.p[j].inHand && !h.p[j].folded && !h.p[j].allIn) othersWithChips++;
-    var canRaise = canRaiseRule && maxTo > h.currentBet && othersWithChips > 0;
+    // can any opponent still put in more than the current bet? if not, a raise could never be called
+    var othersCanCall = 0;
+    for (var j = 0; j < N; j++) {
+      var q = h.p[j];
+      if (j !== i && q.inHand && !q.folded && !q.allIn && q.bet + state.seats[j].stack > h.currentBet) othersCanCall++;
+    }
+    var canRaise = canRaiseRule && maxTo > h.currentBet && othersCanCall > 0;
     var minTo = Math.min(h.currentBet + h.lastRaise, maxTo);
     if (h.currentBet === 0) minTo = Math.min(state.bb, maxTo);
     return {
@@ -257,21 +276,32 @@
     finalize(state);
   }
 
+  /* Layered pots. The big-blind ante is dead money (TDA/BARGE big-blind ante): it is taken out of the BB's
+     contribution before layering and added to the main pot, which every live player is eligible for, so it is
+     never returned to the BB as an unmatched layer. Read from the 'ante' action so restored states work too. */
   function buildPots(h) {
-    var lives = [], i, N = h.p.length;
+    var lives = [], i, N = h.p.length, c = [], dead = 0;
+    for (i = 0; i < N; i++) c.push(h.p[i].total);
+    for (i = 0; i < h.actions.length; i++) {
+      var a = h.actions[i];
+      if (a.type === 'ante' && a.add > 0) { c[a.seat] -= a.add; dead += a.add; }
+    }
     for (i = 0; i < N; i++) if (h.p[i].inHand && !h.p[i].folded) lives.push(i);
-    var levels = lives.map(function (s) { return h.p[s].total; }).filter(function (v, k, a) { return a.indexOf(v) === k; }).sort(function (a, b) { return a - b; });
+    var levels = lives.map(function (s) { return c[s]; }).filter(function (v, k, a) { return a.indexOf(v) === k; }).sort(function (a, b) { return a - b; });
     var pots = [], prev = 0;
     for (var l = 0; l < levels.length; l++) {
       var L = levels[l], amt = 0;
-      for (i = 0; i < N; i++) amt += Math.max(0, Math.min(h.p[i].total, L) - Math.min(h.p[i].total, prev));
-      var elig = lives.filter(function (s) { return h.p[s].total >= L; });
+      for (i = 0; i < N; i++) amt += Math.max(0, Math.min(c[i], L) - Math.min(c[i], prev));
+      var elig = lives.filter(function (s) { return c[s] >= L; });
       if (amt > 0) pots.push({ amount: amt, eligible: elig });
       prev = L;
     }
     var extra = 0;
-    for (i = 0; i < N; i++) extra += Math.max(0, h.p[i].total - prev);
+    for (i = 0; i < N; i++) extra += Math.max(0, c[i] - prev);
     if (extra > 0 && pots.length) pots[pots.length - 1].amount += extra;
+    if (dead > 0) {
+      if (pots.length) pots[0].amount += dead; else pots.push({ amount: dead, eligible: lives.slice() });
+    }
     return pots;
   }
 

@@ -173,9 +173,9 @@ def replay(h):
 
 def settle(h, ante_main, odd_first, merge):
     """Independent pot settlement from the engine's final contributions, under three switchable conventions
-    (engine default = all False; PokerKit = all True):
-      ante_main: the BB ante is dead money in the main pot (PokerKit) vs layered as part of the BB's contribution
-                 (engine);
+    (engine default = ante_main only, since the B1 fix; PokerKit = all True):
+      ante_main: the BB ante is dead money in the main pot (PokerKit, and the engine since the B1 fix) vs layered as
+                 part of the BB's contribution (the engine before the fix);
       odd_first: the whole odd-chip remainder of a pot goes to the first winner left of the button (PokerKit) vs one
                  chip each to the winners in clockwise order (engine);
       merge:     PokerKit kills hands that win nothing, then merges adjacent pots whose surviving contenders are the
@@ -232,14 +232,23 @@ FLAGS = ('ante_in_main_pot', 'odd_chip_remainder_to_first', 'pot_merge_before_sp
 
 
 def attribute_payout(h, pk_final_by_seat):
-    """Smallest set of PokerKit conventions that turns the engine's settlement into PokerKit's."""
-    if settle(h, False, False, False) != h['finalStacks']:
+    """Smallest set of PokerKit conventions that turns the engine's settlement into PokerKit's.
+    The engine baseline is ante_main=True (B1 fixed); if the engine still layers the ante (old engine), fall back to
+    that baseline so old hand files are still attributed."""
+    if settle(h, True, False, False) == h['finalStacks']:
+        base = 1
+    elif settle(h, False, False, False) == h['finalStacks']:
+        base = 0
+    else:
         return 'model_mismatch'
     combos = sorted(((a, o, m) for a in (0, 1) for o in (0, 1) for m in (0, 1)), key=sum)
-    for combo in combos[1:]:
+    combos = [c for c in combos if c[0] == 1 or base == 0]
+    for combo in combos:
+        if combo == (base, 0, 0):
+            continue
         f = settle(h, *combo)
         if all(f[x] == v for x, v in pk_final_by_seat.items()):
-            return '+'.join(FLAGS[i] for i in range(3) if combo[i])
+            return '+'.join(FLAGS[i] for i in range(3) if combo[i] and (i or not base)) or 'none'
     return 'unexplained'
 
 

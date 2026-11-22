@@ -155,3 +155,40 @@ This came up 5 times in 10,000 hands (for example line 2689, a 1-chip all-in bet
 - `sim/bench/rules/examples.json`: the first example of each category
 - `sim/bench/rules/hands.jsonl`: 20 MB, git-ignored; regenerate it with the command above
 - `.gitignore` additions: `sim/bench/.venv/`, `sim/bench/rules/hands.jsonl`, `sim/bench/rules/__pycache__/`
+
+## After fix
+
+All three engine issues are fixed in `js/core/engine.js`. Nothing else under `js/` was touched.
+
+- **B1, ante to the main pot.** `buildPots()` takes each seat's posted BB ante (read from the hand's `ante` action, so restored mid-hand states work too) out of its contribution before layering. It then adds the ante to `pots[0]`, which every live player is eligible for. This follows the TDA/BARGE big-blind ante: dead money in the main pot, never an unmatched layer refunded to the BB. Posting order is unchanged: blind first, then ante (C1). Targeted case 3 now matches PokerKit: BTN wins 135 (it was 85).
+- **B2, no pointless raise.** `legal()` offers a raise only if some other live, not-all-in player has `bet + stack > currentBet`, which is PokerKit's test. `currentBet` is the full BB under C2.
+- **B3, no phantom decision.** `needsAction()` skips a player who faces a "call" (`bet < currentBet`) when every other live player is all-in and none has a bigger bet. The full-BB rule (TDA 56-B, C2) is kept, because it sets the price for anyone who has a real decision. Here nobody can act after the SB, so any chips the SB adds beyond the all-in BB's amount come straight back as an uncalled bet. Folding would concede a pot the SB has already matched. Completing to a full BB changes no chip outcome, so no decision is offered, as in PokerKit and dealer practice.
+- **Free checks are unchanged.** The engine still gives the BB its free check when everyone else is all-in. PokerKit itself is inconsistent here: it skips the check in some spots and offers it in others.
+
+**Harness changes:** in `check_pokerkit.py`, the settlement model's engine baseline is now `ante_in_main_pot`. Old hand files fall back to the old baseline.
+
+**Re-run (seed 1, the same commands as above):**
+- **Volume:** 10,000 hands in 2,142 games; 51,726 decisions compared; 9,902 payouts compared. The hand stream differs from the earlier run because the legal sets changed.
+- **Engine-only quirks:** 0 pointless raises replayed (it was 283), and 72 forced checks skipped.
+- **Engine invariants:** "raise offered though no opponent can call more" is **0** (it was 635), and "fold/call offered while already covering every live bet" is **0** (it was 85).
+- **Button and blinds:** 7,858 hands checked, 0 violations.
+- **Hands with any disagreement:** **500** (it was 2,816).
+
+| Root cause | Before | After |
+|---|---|---|
+| B1 payout: ante in main pot (incl. combined) | 1,717 | **0** |
+| B2 raise offered with no opponent able to call | 611 | **0** |
+| B3 decision offered when already covering all-in BB | 31 | **0** |
+| C1 short BB ante posting order | 293 | 230 |
+| C2 full BB to call | 125 | 139 |
+| C3 odd-chip remainder | 18 | 104 |
+| C4 pot merge before split | 6 | 12 |
+| P1 PokerKit pre-flop short all-in reopens | 15 | 15 |
+
+- **C3 grew** because 48 hands that were previously filed under "B1+odd chip" now show up as plain C3, and each main pot now also carries the ante.
+- **The leftover disagreement points are all knock-ons of C1 or C2:** every `action_order`, `action_rejected`, `after_action_diff` and the 9 `unexplained` payout points are inside hands whose root cause is C1 or C2.
+
+**Other checks:**
+- `sim/test_{engine,tourney,rising,tablesize,button,misc}.js` all pass; engine: 13,878 hands, 0 bad.
+- A bot-only chip-conservation run (30 day and tourney games, 1,472 hands, 130 with an ante) found 0 chip errors.
+- `sim/simulate.js days=20 hands=100` runs cleanly.

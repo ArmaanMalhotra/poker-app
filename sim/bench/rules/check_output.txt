@@ -1,32 +1,23 @@
-hands 10000 | decisions compared 49016 | raise points compared 33425 | payouts compared 9801 | engine-only forced checks skipped 358 | pointless raises replayed as calls 283
-coverage: {'ante': 4535, 'bb_cannot_cover_blind_plus_ante': 294, 'dead_button': 859, 'dead_sb': 512, 'heads_up': 4907, 'n=10': 178, 'n=2': 4907, 'n=3': 2548, 'n=4': 895, 'n=5': 545, 'n=6': 327, 'n=7': 245, 'n=8': 182, 'n=9': 173, 'odd_chip': 218, 'short_bb': 309, 'short_sb': 86, 'side_pots': 5303, 'split_pot': 1219}
-TDA button/blind check: games 1938 | hands checked 8062 | heads-up hands checked 4622 | violations {}
-engine-only invariants (decision points): {'raise offered though no opponent can call more': 635, 'fold/call offered while already covering every live bet': 85, 'raise refused: short all-in did not reopen (acted player)': 116, '  ...of which postflop': 7, 'raise allowed after own check, facing an under-minimum all-in bet': 5}
+hands 10000 | decisions compared 51726 | raise points compared 35761 | payouts compared 9902 | engine-only forced checks skipped 72 | pointless raises replayed as calls 0
+coverage: {'ante': 4141, 'bb_cannot_cover_blind_plus_ante': 240, 'dead_button': 970, 'dead_sb': 594, 'heads_up': 4709, 'n=10': 202, 'n=2': 4709, 'n=3': 2563, 'n=4': 955, 'n=5': 544, 'n=6': 386, 'n=7': 261, 'n=8': 180, 'n=9': 200, 'odd_chip': 388, 'short_bb': 287, 'short_sb': 69, 'side_pots': 3617, 'split_pot': 1208}
+TDA button/blind check: games 2142 | hands checked 7858 | heads-up hands checked 4375 | violations {}
+engine-only invariants (decision points): {'raise refused: short all-in did not reopen (acted player)': 150, 'raise allowed after own check, facing an under-minimum all-in bet': 8, '  ...of which postflop': 5}
 
-hands with any disagreement: 2816
+hands with any disagreement: 500
 ROOT CAUSE (first disagreement per hand):
-  payout:ante_in_main_pot                                         1666 hands   e.g. line 12 (game 3 hand 4)
-  raise_offered_with_no_opponent_able_to_call                      611 hands   e.g. line 2 (game 1 hand 2)
-  short_bb_ante_posting_order(blind-first vs ante-first)           293 hands   e.g. line 48 (game 12 hand 2)
-  short_bb_full_bb_to_call                                         125 hands   e.g. line 160 (game 33 hand 3)
-  payout:ante_in_main_pot+odd_chip_remainder_to_first               48 hands   e.g. line 47 (game 12 hand 1)
-  decision_offered_when_already_covering_allin_bb                   31 hands   e.g. line 163 (game 33 hand 6)
-  payout:odd_chip_remainder_to_first                                18 hands   e.g. line 159 (game 33 hand 2)
-  pokerkit_preflop_short_allin_reopens_betting                      15 hands   e.g. line 1084 (game 216 hand 1)
-  payout:pot_merge_before_split                                      6 hands   e.g. line 2713 (game 536 hand 1)
-  payout:ante_in_main_pot+pot_merge_before_split                     3 hands   e.g. line 593 (game 116 hand 1)
+  short_bb_ante_posting_order(blind-first vs ante-first)           230 hands   e.g. line 37 (game 10 hand 4)
+  short_bb_full_bb_to_call                                         139 hands   e.g. line 6 (game 3 hand 1)
+  payout:odd_chip_remainder_to_first                               104 hands   e.g. line 36 (game 10 hand 3)
+  pokerkit_preflop_short_allin_reopens_betting                      15 hands   e.g. line 1440 (game 291 hand 2)
+  payout:pot_merge_before_split                                     12 hands   e.g. line 1688 (game 343 hand 3)
 ALL DISAGREEMENT POINTS:
-  payout:ante_in_main_pot                                         1666 points in  1666 hands
-  can_raise_engine_yes                                             627 points in   627 hands
-  call_amount                                                      538 points in   285 hands
-  min_raise_to                                                     514 points in   233 hands
-  payout:after_action_diff                                         227 points in   227 hands
-  action_order                                                     173 points in   173 hands
-  max_raise_to                                                      87 points in    27 hands
-  payout:ante_in_main_pot+odd_chip_remainder_to_first               48 points in    48 hands
-  can_raise_engine_no                                               43 points in    29 hands
-  action_rejected                                                   26 points in    26 hands
-  payout:odd_chip_remainder_to_first                                18 points in    18 hands
-  payout:pot_merge_before_split                                      6 points in     6 hands
-  payout:ante_in_main_pot+pot_merge_before_split                     3 points in     3 hands
-  payout:unexplained                                                 1 points in     1 hands
+  min_raise_to                                                     630 points in   269 hands
+  call_amount                                                      610 points in   317 hands
+  payout:odd_chip_remainder_to_first                               104 points in   104 hands
+  payout:after_action_diff                                          79 points in    79 hands
+  max_raise_to                                                      62 points in    20 hands
+  action_order                                                      59 points in    59 hands
+  can_raise_engine_no                                               45 points in    30 hands
+  action_rejected                                                   39 points in    39 hands
+  payout:pot_merge_before_split                                     12 points in    12 hands
+  payout:unexplained                                                 9 points in     9 hands
