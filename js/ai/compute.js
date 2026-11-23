@@ -17,6 +17,8 @@
      long (anytime: the average strategy when time runs out), clamped to [floorMs, capMs] after the turn started and
      never past hardMs. The bot then waits out the rest of its think time; meanwhile the observation solves that its
      action will trigger (another Elite's range update) are computed, so applying the action costs nothing.
+   - Flat timing (Phase 2): the bot acts at max(think time, minWait), where minWait is fixed from the plan when the turn
+     starts and every solve of the turn is cut off by then, so the realised delay never reveals how hard the solve was.
    - Fallback: a solve that produced nothing (worker failure) yields an empty result; elite.js then takes its usual
      brain.js fallback for that decision.
    Dev: ?perf=1 logs PERF / PERFOBS lines per Elite decision and LONGTASK lines (PerformanceObserver 'longtask'). */
@@ -34,7 +36,10 @@
     ownFrac: 1 / 1.6,    // decision solve without the bot's hand in its list: share left for the forced re-solve = 0.6/1.6
     sliceMs: 24,         // main-thread fallback: longest run of solver iterations between yields
     workerChunkMs: 60,   // worker: yields this often so cancel messages get through
-    watchdogMs: 900      // a worker answer this late past the hard cap: the worker is dropped for the fallback
+    watchdogMs: 900,     // a worker answer this late past the hard cap: the worker is dropped for the fallback
+    guardMs: 250         // flat timing: every solve of the turn (decision, forced re-solve, observation prefetch) must end by
+                         // span + reserve + guardMs, and the bot never acts before that (dec.minWait), so the realised delay
+                         // is max(think time, a bound fixed when the turn starts): it cannot depend on the hand or the solve
   };
   var Q = location.search || '';
   var qm = /[?&]compute=(worker|slice|off)\b/.exec(Q);
@@ -66,7 +71,8 @@
       } else {
         var R = s.tree.root;
         o.root = { p: R.p, acts: R.acts }; o.st = s.strategy(R, true);
-        if (m.wantEV && s.t > 0) o.ev = s.rootActionEVs();
+        if ((m.wantEV || m.spec.wantEV) && s.t > 0) o.ev = s.rootActionEVs();
+        if (m.spec.wantBR !== undefined && m.spec.wantBR !== null && s.t > 0) o.br = s.brValue(m.spec.wantBR); // Phase 2 budget
       }
       return o;
     }
@@ -139,8 +145,9 @@
   function Remote(r, spec) {
     this.t = r.t; this.ms = r.ms; this.buildMs = r.build; this.H = r.H; this.spec = spec; this.remote = true;
     this.tree = r.three ? { root: null, cur: r.cur } : { root: r.root };
-    this._st = r.st || null; this._ev = r.ev || null;
+    this._st = r.st || null; this._ev = r.ev || null; this._br = r.br !== undefined ? r.br : null;
   }
+  Remote.prototype.brValue = function () { return this._br !== null ? this._br : 0; };
   Remote.prototype.rootProbs = function (combo) {
     var R = this.tree.root, h = this.H[R.p].pos[combo];
     if (h < 0) return null;
@@ -170,7 +177,7 @@
     var o = { t: 0, ms: 0, H: [H0, H0, H0], empty: true, tree: three ? { root: null, cur: null } : { root: { p: 0, acts: [] } },
       rootProbs: function () { return null; }, curProbs: function () { return null; },
       rootRangeStrategy: function () { return { H: H0, A: 0, st: new Float64Array(0), acts: [] }; },
-      rootActionEVs: function () { return []; } };
+      rootActionEVs: function () { return []; }, brValue: function () { return 0; } };
     Object.defineProperty(o, 'forced', { get: function () { return true; }, set: function () {} });
     return o;
   }
@@ -231,7 +238,8 @@
   function fp(spec, three) {
     var s = (three ? '3|' : '2|') + spec.board.join(',') + '|' + spec.pot + '|' + spec.bets.join(',') + '|' + spec.stacks.join(',') + '|' + spec.toAct + '|' +
       (spec.must || []).join(',') + '|' + spec.leaf + '|' + (spec.gadget ? spec.gadget.p : '-') + '|' + (spec.extraTo ? spec.extraTo.join(',') : '') + '|' +
-      (spec.path ? JSON.stringify(spec.path) : '') + '|' + (spec.rng ? spec.rng.s : '') + '|' + (spec.lock ? spec.lock.shift : '');
+      (spec.path ? JSON.stringify(spec.path) : '') + '|' + (spec.rng ? spec.rng.s : '') + '|' + (spec.lock ? spec.lock.shift + JSON.stringify(spec.lock.sh || null) : '') + '|' +
+      (spec.gadget && spec.gadget.pg ? spec.gadget.pg : '') + '|' + (spec.wantBR !== undefined ? spec.wantBR : '');
     var sum = 0;
     spec.ranges.forEach(function (r, q) { if (r) for (var k = q; k < r.length; k += 5) sum += r[k] * (k + 1); });
     return s + '|' + sum;
@@ -275,15 +283,19 @@
     var plan = P.Elite.thinkPlan(bot, game.eliteView(seat));
     var live = liveSeats(h), reserve = live.length === 2 && live.some(function (s) { return s !== seat && isElite(game, s); }) ? CFG.obsReserveMs : 0;
     var span = Math.max(CFG.floorMs, Math.min(CFG.capMs, plan.min * scale - CFG.marginMs) - reserve);
-    var hole = h.holes[seat], ctx = { phase: 'decide', cache: [], solves: [], alive: o && o.alive, end: t0 + span, hard: t0 + CFG.hardMs,
+    var minWait = Math.min(CFG.hardMs, span + reserve + CFG.guardMs); // public: fixed before anything is solved
+    var hole = h.holes[seat], ctx = { phase: 'decide', cache: [], solves: [], alive: o && o.alive, end: t0 + span, hard: t0 + Math.min(CFG.hardMs, span + CFG.guardMs),
       own: hole ? P.Cards.comboIndex(hole[0], hole[1]) : -1 };
     var rt = { seat: seat, plan: plan };
     var r = await drive(ctx, function () { P.EliteRT = rt; try { return game.decideBot(); } finally { P.EliteRT = null; } }, function (c, m) {
       var unforced = !m.three && !(m.spec.must && m.spec.must.some(function (x) { return x >= 0; }));
-      return { iters: CFG.iterMax, deadline: c.end, hard: c.hard, minIt: m.three ? 12 : 9, own: unforced ? c.own : -1, wantEV: false };
+      // Phase 2: a plain solve followed by an exploit solve leaves the rest of the window to it (spec.share)
+      var dl = m.spec.share ? now() + Math.max(0, c.end - now()) * m.spec.share : c.end;
+      return { iters: CFG.iterMax, deadline: dl, hard: c.hard, minIt: m.three ? 12 : 9, own: unforced ? c.own : -1, wantEV: !!m.spec.wantEV };
     });
     if (!r.ok) return null;
     var dec = r.out;
+    if (dec) dec.minWait = minWait;
     if (PERF && dec) console.log('PERF ' + JSON.stringify({ mode: mode, seat: seat, street: h.street, n: game.numPlayers, live: live.length, bb: Math.round(game.startStack / game.bb),
       think: dec.think, plan: plan.min, span: Math.round(span), ms: now() - t0, path: dec.meta && dec.meta.path, solves: ctx.solves }));
     return dec;
@@ -300,7 +312,8 @@
     var r = await drive(ctx, function () { game._elitePre(action); }, function (c, m) {
       var t = now(), dl = t + (m.spec.msBudget || 400);
       if (o && o.hard) dl = Math.min(dl, o.hard);
-      return { iters: m.spec.iters || 200, deadline: dl, hard: Math.max(dl, t + 1500), minIt: m.spec.msBudget ? 9 : 1, own: -1, wantEV: !m.three };
+      var hd = Math.max(dl, t + 1500); if (o && o.hard) hd = Math.min(hd, o.hard); // a bot's turn: never past its fixed bound
+      return { iters: m.spec.iters || 200, deadline: dl, hard: hd, minIt: m.spec.msBudget ? 9 : 1, own: -1, wantEV: !m.three };
     });
     if (!r.ok) return;
     pend = { game: game, hand: h.id, n: h.actions.length, key: JSON.stringify(action), ctx: ctx };

@@ -145,3 +145,114 @@ At scale 1 (the browser setting), HU vs Advanced measured 2.75 hands/s, about 4�
   - LBR was not run 6-handed (the method is heads-up).
 - **The scripted bots are hand-tuned heuristics.** Their thresholds were not fitted to real human data. The tilter's base rate is high at 20bb, as noted above.
 - **6-max seating.** Elite's 5-max charts cover the last five seats, so in the 6-max runs one early seat per hand uses the reads-engine fallback. Multiway postflop pots also use the fallback.
+
+---
+
+# Phase 2 bench
+
+Built 2026-11-23 for the Phase 2 gates (research/phase2_research.md §8.0). Only `sim/bench/` changed (not `sim/bench/diag/`); nothing in `js/` was touched. Every existing `dup.js` option and output field is unchanged, and a run without the new options plays the same as before, except for the tilter's trigger (below).
+
+## How to run
+
+- `sim/bench/gates.sh dry` probes hands/s per matchup class (about 60–75 s per probe, both caps settings), saves the rates in `sim/bench/out/gates/rates.json` and prints the estimated wall time of the quick and full suites on `PROCS` (and on 3/4/6) processes. It schedules longest job first. `gates.sh estimate` re-prints the estimate from the saved rates.
+- `sim/bench/gates.sh quick` is the between-stage check, about 1 hour on 3 processes (21 jobs, caps 0.35).
+- `sim/bench/gates.sh full` is the gate suite: at least `TARGET` (20,000) Elite hands per matchup, 59 jobs, caps 1 (browser-equivalent).
+- `sim/bench/gates.sh validate` checks the long-memory structure (memcheck) and runs the AIVAT unbiasedness tests.
+- `sim/bench/gates.sh report <dir>` rebuilds a table. `gates.sh list quick|full` prints the job lists.
+- Environment: `PROCS` (3), `SEED` (101), `DEPTH` (20), `CAPS` (forces one value for both suites), `TARGET`, `NOEXP` (the exploitation-off switch, default `econf=noExploit:true`), `JSROOT`, `LABEL`, `EXTRA` (extra `dup.js` args for every job).
+- **Outputs:**
+  - each run writes `sim/bench/out/gates/<LABEL>/` (`<job>.json`/`.err`, `jobs.txt`, `provenance.txt`, `table.md`);
+  - the latest table is copied to `sim/bench/out/gates/table.md`;
+  - `gates.py` builds the table from the JSONs.
+- **Frozen baselines:** `JSROOT=<dir>/js` (`dup.js jsroot=`) loads the game modules from a copy of `js/`, so a baseline can run while `js/` is being edited, e.g. `git archive <rev> js | tar -x -C <dir>`. The lazily loaded preflop charts (`js/ai/pf/`) still come from the working tree.
+
+## Long-memory mode
+
+- `hands=` is the session length. A *block* is one deal sequence of `hands` deals. It is replayed n times with the line-up rotated one seat per replay, and every replay is a fresh `P.Game`, i.e. a fresh long session.
+- Within a session, everything persists: Elite's per-bot store and HUD stats, the opponent models (`prof[seat]`, including the Phase 2 `prof.om`), and the scripted bots' own state.
+- Stacks still reset to `depth` every hand (cash style). The button and deck for deal k depend only on (seed, block, k).
+- The gate suite uses HU sessions of 1,000 deals (2,000 Elite hands per block) and 6-max sessions of 500 deals (3,000 per block). Quick uses 400/500 and 300.
+- One seed (101) is used for every job, so all matchups share the same deal sequences. "On" and "off" runs are then paired deal by deal.
+- **`memcheck=1`** verifies the structure and writes `memcheck` into the JSON:
+  - the target sits in seat r in replay r;
+  - every deal has identical hole cards and blinds, and an identical board prefix, in every replay;
+  - Elite's per-opponent hand count (`prof[seat].n`) equals k+1 after hand k, and restarts with every replay;
+  - the scripted state is fresh at the start of each replay.
+  - Per-session end counts are listed too: profile, HUD sample, `om.h` and the scripted bot's hands.
+
+  **Validated** (`sim/bench/out/gates/validate/`, frozen HEAD Elite):
+  - HU vs counter, 2 sessions × 150: 4 seat checks, 300 deal comparisons, 600 count checks, no failures. Each session ends with Elite's count = HUD sample = 150.
+  - 6-max vs tilter, 1 × 40: 6 seat checks, 200 deal comparisons, 1,200 count checks, no failures.
+  - The same check against the in-progress working tree also passes, with `om.h` = 40 after 40 hands.
+
+## New dup.js options (all optional)
+
+| option | meaning |
+|---|---|
+| `sopt=k:v,...` | scripted-bot options: `tiltWin`, `tiltLoss`, `tiltLen`, `tiltold`, `stab`, `switch` |
+| `tgtconf=k:v,...` / `oppconf=k:v,...` | Elite CONFIG overrides (top-level keys) for the target seat only, or for the opponent Elite seats only. The bench wraps `P.Elite.decide/preAct/postAct/afterHand` and swaps the values in for that seat's calls only (`lib.js installSeatConf`). It is installed only when used. Verified: each seat's decide/preAct/postAct/afterHand calls all ran with its own `noExploit` value, and CONFIG was restored after every call. |
+| `opp=eq` | Elite opponent with `noExploit: true` (equilibrium-only), for gate 4c |
+| `curve=B` | bb/100 (dup + AIVAT, and raw) per hand-index bucket [0,B), [B,2B)… within the session, plus seconds per bucket |
+| `memcheck=1` | see above |
+| `ediag=1` | installs `P.EliteDiag` and aggregates everything Elite logs there on the target's decisions: numbers → mean/min/max, strings → counts, log arrays drained in place, records of other seats skipped, `leaks` → top-leak label. Unknown decision-meta fields are aggregated the same way. The reader has no schema; it already reads the exploitation agent's `D.p2` records (`leaks`, `plan`, `conf`, `tilt`, `evGainBB`, budget). |
+| `tiltthr=`, `tiltkey=` | tilt-detection thresholds (0.15, 0.25, 0.4) and a forced score field |
+| `jsroot=<dir>` | load the game from a copy of `js/` |
+
+## New scripted bots (`scripted.js`)
+
+All of them use only their own cards and public information.
+
+| bot | behaviour | measured vs baseline bots, 800 HU / 600 6-max hands |
+|---|---|---|
+| `stabber` | HU SB limps every hand; 6-max limps about 2× its open range; never raises first in and checks its BB. Bets ½ pot with 85% (`stab`) of all hands when checked to in a limped or single-raised pot. | HU VPIP 65%, PFR 2%, bets 88% when checked to |
+| `nit` | opens 0.55× the baseline range, calls and 3-bets half as often, bets only e ≥ .8, bluffs 4%, folds unless e > odds + .22 | HU VPIP 25%; 6-max VPIP 10% |
+| `maniac` | opens 2.2× wider to 3bb and 3-bets 4×. Bets 65% of air and 85% of medium hands at 0.9 pot, raise-bluffs 22%. | HU VPIP 68%, PFR 52%, folds to bets 11% |
+| `counter` | gate 4a; details below | — |
+
+**`counter` in detail:**
+- **First 300 hands of a session (`switch`):** plays exactly like `station`.
+- **Afterwards:** baseline play. Per opponent seat, it tracks fold-to-bet when facing its postflop bets, and river call-down. Each is compared with the minimum-defence reference: fold = bet ÷ pot including the bet.
+  - The counts are decayed by 0.985 per opportunity.
+  - Excess fold ≥ .10 (z ≥ 1, at least 12 opportunities) → **bluff mode**: bets 75% of air and 60% of medium hands at ¾ pot, raise-bluffs 15%.
+  - Excess river call ≥ .12 (z ≥ 1) → **value mode**: no bluffs, bets every e ≥ .6 hand, pot-sized with e ≥ .8.
+  - Neither → **probe**: baseline.
+- It re-evaluates every hand, so it follows Elite's re-adjustment. Hands per mode are in `oppDiag`.
+- In the validation run (frozen Elite) it did switch into bluff mode after 60 station hands, i.e. Elite's fold-to-bet moved.
+
+**Tilter, fixed.**
+- **Trigger:** its net over the last 5 *pots it played* (hands with |net| > 1.5bb) is ≤ −1.5 starting stacks.
+- **When tilted:** for 12 hands it plays the same as before (×1.8 looser, 3-bets ×2.5, bluffs ×3, calls 0.1 lighter, raises lighter).
+- **Why the window counts pots played:** a window of raw hands collapses at 6-max, where the tilter folds most hands. It gave 1.6–5% tilted at 6-max against 9–24% HU for the same thresholds.
+- **Tuning:**
+  - measured against Elite at 20bb (caps 0.35): HU **17.1%** of hands tilted (1,600 hands, 21 episodes) and 6-max **10.6%** (9,000 tilter-hands, 74 episodes);
+  - loss 2.0 gave 4.8% / 7.1%.
+  - The rate depends on the opponents, and gate 5 prints it for every run.
+- `sopt=tiltold:1` restores the Phase 0 rule (41% tilted at 20bb).
+- The true state is still `bench.tilted` / `bench.tiltLog`.
+
+## Gate metrics (`gates.py` → table.md)
+
+1. **Gate 1:** Elite bb/100 (dup + AIVAT, 95% CI over deals) for each scripted bot and tier, HU and 6-max. A matchup passes when the CI excludes 0 on the positive side.
+2. **Gate 2:** on − off per deal, paired on identical deals (same seed, blocks and session length). "Gain over control" subtracts the same paired difference against `s:baseline`.
+3. **Gate 3:** bb/100 per hand-index bucket within a session (`curve`), for the "on" run and for the paired gain (on − off).
+   - **Hands to 80%** = the end of the first bucket whose 3-bucket moving average reaches 80% of the long-run rate (the second half of the session). It is reported only when the long-run rate is significantly > 0.
+   - With ≥ 3 sessions, a session bootstrap gives p10–p90.
+4. **Gate 4:**
+   - (a) counter, over the whole session and over hands ≥ 300, plus on − off paired. FAIL only if Elite is significantly negative, WARN if negative but not significant.
+   - (b) LBR fcpa+j with exploitation on and off.
+   - (c) Elite vs equilibrium-only Elite (`opp=eq`).
+5. **Gate 5:** for every hand, Elite's tilt estimate *before* the hand (read with `BENCH.eliteRead` from Elite's own store) against the tilter's true state *during* the hand.
+   - **Source:** the Phase 2 change-point score `prof.om.cp.score` when present, else `prof.tilt`. Every source found is also scored separately (`tilt.bySource`).
+   - **Reported:** the tilted share, AUC, and precision/recall at 0.15 / 0.25 / 0.4, plus Elite's AIVAT bb/100 in hands with a tilted tilter vs the rest. The earnings are per seat-hand, not duplicate-paired, because the tilt state differs between replays.
+
+## AIVAT-lite with the new bots
+
+Re-checked with `test_aivat.js scripted=… dseed=…`. The new options seat scripted bots and pick the deal seed. All runs are zero-sum to ≤ 4e-12 chips.
+
+| table | depth | bots | hands | z of the mean correction | SD per hand: raw → corrected |
+|---|---|---|---|---|---|
+| HU | 20bb | maniac vs stabber | 20,000 | 0.24 | 8.7 → 6.1 bb |
+| 6-max | 20bb | maniac, stabber, nit, station, tilter, jammer | 8,000 | \|z\| ≤ 1.30 | about −45% |
+| HU | 100bb | counter vs maniac, two independent deal seeds | 30,000 each | 0.35 and −0.29 | 27.6 → 22.5 bb |
+
+A first 100bb run gave z = 2.03 over 10k hands. On 30k hands of the same deal seed it was 1.91, and on two fresh deal seeds 0.35 and −0.29, so the first value was noise.

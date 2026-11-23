@@ -143,7 +143,7 @@ A tournament in progress keeps the structure it started with. Every dial lives i
 
 **Exploitation** is always a capped deviation from equilibrium:
 - **Inside the solver:** a fold-frequency lock (restricted-Nash-response style).
-- **Preflop:** an EV-delta tilt (EV under observed stats minus EV under the prior).
+- **Preflop (Phase 2, `pfx` in `elite.js`):** per-opponent role stats (first in, facing an open, a 3-bet, an all-in, BB vs a limp, ...) compare each observed action with the chart's own probability at that node. A log-odds shift is used only to the extent the observation lies outside a 95% interval around the equilibrium count. Elite then computes exact preflop EVs on the chart's own tree against the modelled ranges and responses, and tilts the chart as π ∝ σ·exp(Δ/λ). Each deviation is charged its worst-case cost (what it loses if the opponent actually plays the equilibrium) against a small budget: a decaying loan plus half of what the model expected to win. This covers call-offs vs jammers, steals vs over-folders, 3-bets vs over-folders, iso-raise sizing over limpers, value-only jams vs stations and limp/min-raise spammers. `CONFIG.pfx.on = false` restores the Stage 2 EV-delta tilt.
 - Both are scaled by each archetype's `exploitWeight` and `adaptHands`.
 
 **Psychology:**
@@ -151,7 +151,7 @@ A tournament in progress keeps the structure it started with. Every dial lives i
 - **Opponent tilt detection:** a VPIP/aggression EWMA spike after a big loss makes it bluff less and call lighter.
 - **Image:** after showing a river bluff it expects more calls.
 - **Deliberate gears:** Pressure Machine runs "hyper"; The Showman switches on a timer, about every 35 hands.
-- **Timing** uses public information only. The Ghost uses one fixed distribution; The Showman plants tells and then reverses them. Chat is sparse.
+- **Timing** carries no information: it is independent of the hand, the action and how hard the decision was (not even street or pot move it). Styles differ only in their random texture: the Ghost is nearly constant, the Showman tanks and snaps theatrically at random. Chat is sparse.
 
 | Archetype | exploitWeight | adaptHands | Style |
 |---|---|---|---|
@@ -159,7 +159,7 @@ A tournament in progress keeps the structure it started with. Every dial lives i
 | The Predator | 0.65 | 30 | Profiles you fast and attacks your biggest leak |
 | Pressure Machine | 0.30 | 60 | Hyper-aggressive but balanced, fast timing |
 | The Ghost | 0.25 | 80 | Fixed timing, consistent sizes, shows nothing |
-| The Showman | 0.40 | 50 | Shows bluffs on purpose, reverses tells, timed gear shifts |
+| The Showman | 0.40 | 50 | Shows bluffs on purpose, theatrical (random) timing, timed gear shifts |
 
 **Tournament:** Elite dials are clockSense 1 and winDrive ~0.9, and it uses the exact bubble factor on all-in calls.
 
@@ -176,7 +176,7 @@ A tournament in progress keeps the structure it started with. Every dial lives i
 
 **Regenerating the preflop charts:**
 - For each depth, run `jsc sim/solve_preflop.js -- stack=20 ante=0 iters=100000000 > sim/pf_out/pf_20_0.json`. An `xargs -P 4` loop does them in parallel.
-- n-max charts: `n=6 iters=120000000` or `n=9 iters=180000000`, writing to `sim/pf_out/n6/` or `n9/`.
+- n-max charts: `n=6 iters=120000000` or `n=9 iters=180000000`, writing to `sim/pf_out/n6/` or `n9/`. The 6-max charts (Phase 2 BB defence) are solved with `oc=1 open=2.2 oop=0.10`: the BB may overcall an open after one cold call, the open is 2.2bb above 45bb, and the out-of-position realisation penalty is 10% (`sim/pf_out/p2/run6.sh`). The 9-max and 5-max charts use the old tree.
 - Then run `python3 sim/build_elite_preflop.py`.
 - Checks: `python3 sim/pf_report.py <file>` summarises a solve, `sim/pf_stats.py <file>` gives self-play stats against the Pluribus targets, and `sim/pf_compare.py a b` compares two solves. `br=<deals>` adds a sampled best-response check.
 

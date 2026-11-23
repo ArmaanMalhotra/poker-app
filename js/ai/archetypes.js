@@ -253,7 +253,7 @@
     },
     showman: {
       tier: 'elite', label: 'The Showman',
-      blurb: 'Uses table image as a weapon: shows bluffs on purpose, plants timing tells and then reverses them, and switches gears just as you adjust.',
+      blurb: 'Uses table image as a weapon: shows bluffs on purpose, tanks and snaps theatrically (at random, so it tells you nothing), and switches gears just as you adjust.',
       loose: [0, 0], aggr: [0.03, 0.02], sticky: [0, 0], bluff: [0.03, 0.02], trap: [0, 0], fear: [0, 0], sizeTell: [0, 0], houseMoney: 0, passiveTilt: false,
       tiltResOverride: [0.98, 0.005], traits: { volatility: [0.06, 0.02] },
       elite: { exploitWeight: [0.4, 0.05], adaptHands: 50, aggTilt: [0, 0.02], timing: 'showman', gearStyle: 'timed', chat: 1.6 },

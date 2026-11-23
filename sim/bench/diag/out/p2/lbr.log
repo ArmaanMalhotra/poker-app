@@ -1,0 +1,2 @@
+_: line 1: 50108 Terminated: 15          $J sim/bench/dup.js -- "$@" > $out.tmp 2> ${out%.json}.err
+_: line 1: 52110 Killed: 9               $J sim/bench/dup.js -- "$@" > $out.tmp 2> ${out%.json}.err

@@ -26,6 +26,11 @@ var M = new Float32Array(169 * 169);
 
 // ---- sizes (in bb)
 var OPEN = S <= 12 ? 2.0 : S <= 25 ? 2.1 : S <= 45 ? 2.3 : 2.5;
+// Phase 2 (BB defence): open=<bb> overrides the open-raise size at depths > 45bb (default 2.5; Pluribus opens 2.0-2.25bb);
+// oc=1 lets the BB overcall a single raise after one cold call (3-way flop; default 0 = at most 2 players in a single-raised
+// pot); oop=<x> is the out-of-position realisation penalty at full SPR (default 0.12, i.e. factor 0.88)
+var OC = +(args.oc || 0), OOP = args.oop !== undefined ? +args.oop : 0.12;
+if (args.open && S > 45) OPEN = +args.open;
 var SB_OPEN = S <= 15 ? 2.5 : 3.0, ISO = S <= 15 ? 3.0 : 3.5;
 var RAISE_CAP = 0.42;
 var KAPPA = +(args.kappa || 1.15), SPRD = +(args.sprd || 3.5); // how strongly realisation tracks equity // non-all-in raises allowed while raise-to < 42% of stack
@@ -82,7 +87,7 @@ function build(s) {
   } else {
     push('f');
     var nm = matched(s, p);
-    var canCall = s.cur >= S ? nm <= 2 : (s.level === 1 ? nm <= 1 : s.vol[p] && nm <= 2);
+    var canCall = s.cur >= S ? nm <= 2 : (s.level === 1 ? nm <= 1 || (OC && p === BBi && nm <= 2) : s.vol[p] && nm <= 2);
     if (canCall) push('c', s.cur);
     if (s.cur < S) {
       var to = 0;
@@ -145,7 +150,7 @@ function util(t, i, cl) {
     var lastPos = -1; pl.forEach(function (x) { if (POST[x] > lastPos) lastPos = POST[x]; });
     var w = 0, mine = 0;
     pl.forEach(function (x, k) {
-      var pos = POST[x] === lastPos ? 1 + 0.07 * d : (1 - 0.12 * d) * mw;
+      var pos = POST[x] === lastPos ? 1 + 0.07 * d : (1 - OOP * d) * mw;
       var R = pos * Math.max(0.3, 1 + d * (KAPPA * (sh[k] - eAvg) + (HF[cl[x]] - 1)));
       var v = sh[k] * R; w += v; if (x === i) mine = v;
     });
@@ -213,6 +218,7 @@ var reach = new Float64Array(NN);
 })(root, 1);
 var DIG = '0123456789abcdefghijklmnopqrstuvwxyz';
 var out = { n: NP, stack: S, ante: ANTE, open: OPEN, sbOpen: SB_OPEN, iso: ISO, iters: ITERS, secs: Math.round(secs), nodes: {} };
+if (OC || OOP !== 0.12) { out.oc = OC; out.oop = OOP; }
 var kept = 0;
 nodes.forEach(function (node) {
   if (reach[node.id] < 0.0004) return;

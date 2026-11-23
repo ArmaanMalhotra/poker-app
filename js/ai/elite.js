@@ -104,7 +104,7 @@
       for (var a = 0; a < A - 1; a++) { var q = DIG.indexOf(s[c * (A - 1) + a]) / 35; pr[c * A + a] = q; left -= q; }
       pr[c * A + A - 1] = Math.max(0, left);
     }
-    cache[ck] = { acts: acts, pr: pr, A: A, open: d.open, sbOpen: d.sbOpen, iso: d.iso };
+    cache[ck] = { acts: acts, pr: pr, A: A, open: d.open, sbOpen: d.sbOpen, iso: d.iso, oop: d.oop !== undefined ? d.oop : 0.12 };
     return cache[ck];
   }
   /* strategy at a tree key for a stack depth: interpolated in log-depth between the two nearest solved depths.
@@ -366,6 +366,184 @@
     three: true, threeLeaf: 'k4', threeHands: 100, threeResid: 10, threeRunouts: 10, threeRivers: 12, threeMsMul: 1.9, threeMinIters: 12,
     iterCap: { decide: { 1: 180, 2: 220, 3: 260 }, obs: { 1: 110, 2: 140, 3: 150 }, decide3: { 1: 30, 2: 60, 3: 260 } }
   };
+  /* ------------------------------------------------------------------ Phase 2: postflop safe exploitation
+     (research/phase2_research.md recommendations 2, 3, 4, 6; the per-opponent model is P.OppModel in opponentModel.js,
+     kept in this bot's own profile of each opponent). With no data every piece is exactly the Stage 2 behaviour.
+     tilt     model -> ranges: after an opponent's action its range is multiplied by (1 - a) sigma_eq + a l, l = the
+              two-parameter value / bluff odds tilt that matches the model's frequency for that spot (and its shown bluff
+              share, else the sizing tell); a = P_max n / (n + s) from the decayed opportunities at the spot
+     gadget   confidence-weighted safe re-solve: with weight pg (same confidence form) the gadget's entering range is the
+              model posterior, with 1 - pg the free worst case (pg = 0: today's Resolve gadget)
+     locks    budgeted spot locks at bluff spots: the opponent's fold frequency facing Elite's bets, per street / bets so
+              far / size bucket, shifted toward the model (shift = confidence x deviation, never a full lock), gated by
+              P(deviation has that sign) >= the archetype's gate, with hysteresis (off only 1 sd below the gate)
+     budget   RWYWE (Ganzfried & Sandholm 2015) with a decaying loan: gifts = the least regret the opponent's observed
+              actions can have cost it given the model's frequency (corrected with the real hand at showdown), plus
+              k0 x stack x 0.99^hands; each exploit decision prices its lock with one BR pass (the opponent's BR value
+              vs the exploit solve minus vs the plain one) and mixes the exploit policy in only up to the allowance
+     pikl     final root policy pi ~ tau exp(Q/lambda), tau = the plain (safe) solve's strategy with a kappa x c share of
+              the exploit solve's, lambda = lam_arch x pot / max(0.05, c) (Jacob et al. 2022)
+     timing   per-opponent elapsed-time likelihood ratios (OppModel.tLR), tie-breaker weight
+     maxSpeed dev flag: no budget, no piKL (the exploit solve is played), P_max 1, s / 3, gate 0.5 */
+  var P2 = CONFIG.p2 = {
+    on: true, tilt: true, gadget: true, locks: true, budget: true, pikl: true, timing: true, maxSpeed: false,
+    exploitFrac: 0.6, epsB: 0.25, epsPot: 0.05, kappa: 0.5, minConf: 0.02, minShift: 0.01, loanDecay: 0.99,
+    arch: { // research §2.4: P_max, s (opportunities to half confidence), lock gate, k0 (x start stack), piKL lambda (pot units)
+      machine: { pmax: 0.35, s: 20, gate: 0.95, k0: 0.05, lam: 0.25 },
+      ghost: { pmax: 0.5, s: 15, gate: 0.9, k0: 0.10, lam: 0.15 },
+      pressurer: { pmax: 0.6, s: 12, gate: 0.9, k0: 0.15, lam: 0.10 },
+      showman: { pmax: 0.7, s: 10, gate: 0.85, k0: 0.15, lam: 0.10 },
+      predator: { pmax: 0.9, s: 6, gate: 0.8, k0: 0.25, lam: 0.05 }
+    }
+  };
+  function p2on() { return P2.on && !CONFIG.noExploit && !!P.OppModel; }
+  function archP(bot) {
+    var a = P2.arch[bot && bot.p && bot.p.arch] || P2.arch.pressurer;
+    return P2.maxSpeed ? { pmax: 1, s: a.s / 3, gate: 0.5, k0: a.k0, lam: a.lam } : a;
+  }
+  function OMof(world, seat) { return P.OppModel.get(prof(world, seat)); }
+  function confOf(ps, ap) { return ps ? ap.pmax * ps.neff / (ps.neff + ap.s) : 0; }
+  function archOf(game, seat) { // archetype-mixture posterior of an opponent from this bot's HUD counts, cached per hand
+    var S = store(game.world()), h = game.state.hand, c = S.archC;
+    if (!c || c.hand !== h.id) c = S.archC = { hand: h.id, v: {} };
+    return c.v[seat] || (c.v[seat] = P.OppModel.archMix(game.world().stats.s[seat]));
+  }
+  function evOf(sol) { return sol._evc || (sol._evc = sol.rootActionEVs()); }
+  function loanOf(game, om, bot) { return archP(bot).k0 * (game.world().startStack || 1000) * Math.pow(P2.loanDecay, om.h); }
+  /* category frequency vector of the actor's root strategy in an observation solve (and the bluff share per category) */
+  function eqVector(sol, L, board) {
+    var OM = P.OppModel, rr = sol.rootRangeStrategy(), Hh = rr.H, A = rr.A, st = rr.st, cats = [], a, x;
+    for (a = 0; a < A; a++) cats.push(OM.catOfTo(rr.acts[a].kind, rr.acts[a].to, L.currentBet, L.pot + L.toCall));
+    var S = P.Equity.comboStrengths(board), river = board.length === 5, eq = [0, 0, 0, 0, 0, 0, 0], bl = [0, 0, 0, 0, 0, 0, 0], tw = 0, be = [];
+    for (x = 0; x < Hh.n; x++) {
+      var w = Hh.w[x]; if (!(w > 0)) continue;
+      tw += w;
+      var cb = Hh.combo[x], isb = (river ? S.made[cb] : S.str[cb]) < OM.CFG.bluffMade;
+      for (a = 0; a < A; a++) { var q = w * st[x * A + a]; eq[cats[a]] += q; if (isb) bl[cats[a]] += q; }
+    }
+    for (a = 0; a < 7; a++) { be.push(eq[a] > 0 ? bl[a] / eq[a] : 0); eq[a] = tw > 0 ? eq[a] / tw : 0; }
+    return { eq: eq, be: be, cats: cats };
+  }
+  /* preAct part (no side effects: also run as a dry run by compute.js): the spot, the equilibrium vector, and every
+     solved hand's regret for the observed action (best root action value - its value) for the budget's gifts */
+  function p2Pre(game, sol, a, L, h, actor) {
+    var nd = P.OppModel.nodeAt(h, h.actions.length, actor), ev = eqVector(sol, L, h.board);
+    var o = { nd: nd, eq: ev.eq, be: ev.be, cat: ev.cats[a], idx: h.actions.length };
+    if (P2.budget) {
+      var E = evOf(sol), Hh = sol.H[sol.tree.root.p], gap = new Float32Array(Hh.n), x, k;
+      if (E && E.length === ev.cats.length) {
+        for (x = 0; x < Hh.n; x++) { var b = -1e18; for (k = 0; k < E.length; k++) if (E[k][x] > b) b = E[k][x]; gap[x] = Math.max(0, b - E[a][x]); }
+        o.gap = gap; o.gw = Float64Array.from(Hh.w); o.gmap = Hh.map;
+      }
+    }
+    return o;
+  }
+  /* postAct part: model -> range (o.mix = the likelihood that replaces sigma_eq), the equilibrium EWMA, gifts */
+  function p2Post(game, hb, pend) {
+    var o = pend.p2, s = pend.actor, h = game.state.hand, OM = P.OppModel, om = OMof(game.world(), s), ap = archP(game.bot);
+    var r = hb.b[s], sig = pend.lik, arch = archOf(game, s), k;
+    var ps = OM.post(om, o.nd, o.eq, arch), alpha = P2.tilt ? confOf(ps, ap) : 0;
+    var S = P.Equity.comboStrengths(h.board), river = h.board.length === 5, isBl = new Uint8Array(NC);
+    for (k = 0; k < NC; k++) isBl[k] = (river ? S.made[k] : S.str[k]) < OM.CFG.bluffMade ? 1 : 0;
+    var tot = 0, fa = 0, fbl = 0;
+    for (k = 0; k < NC; k++) { var q = r[k] * sig[k]; tot += r[k]; fa += q; if (isBl[k]) fbl += q; }
+    var pHere = tot > 0 ? fa / tot : 0, bHere = fa > 0 ? fbl / fa : 0, F = pHere, mix = null, c = o.cat;
+    o.alpha = alpha;
+    if (sig && alpha > 0.001 && ps && pHere > 1e-4) {
+      F = OM.fromOdds(OM.odds(pHere) * OM.odds(ps.p[c]) / OM.odds(ps.eq[c]));
+      var bp = OM.bluffPost(om, o.nd, c), B = null, d = 0;
+      if (bp) B = OM.fromOdds(OM.odds(bHere) * OM.odds(bp.b) / OM.odds(bp.beq));
+      else if (c >= 2) {
+        var tz = OM.sizeTell(om), x = Math.log(Math.max(0.05, OM.sizeOf(h.actions[o.idx])));
+        if (tz.conf > 0) d = clamp(2 * tz.z * tz.conf * (x - tz.mx) / Math.max(0.2, tz.sx), -3, 3);
+      }
+      var T = OM.tilt(sig, r, isBl, F, B, d);
+      if (T) { mix = new Float32Array(NC); for (k = 0; k < NC; k++) mix[k] = (1 - alpha) * sig[k] + alpha * T.l[k]; o.lv = T.lv; o.lb = T.lb; o.F = F; o.B = B; }
+    }
+    // elapsed time of the action against this player's own baseline (public; tie-breaker weight, OppModel.tLR clamps)
+    var ms = P2.timing && h.el ? h.el[o.idx] : undefined, a0 = h.actions[o.idx];
+    if (ms !== undefined && a0) {
+      var lr = OM.tLR(om, a0.street, a0.type, OM.tBucket(om, a0.street, a0.type, ms));
+      if (lr) { if (!mix) mix = Float32Array.from(sig); for (k = 0; k < NC; k++) mix[k] *= S.str[k] >= OM.CFG.valueStr ? lr.s : S.str[k] < 0.45 ? lr.w : 1; o.tlr = lr; }
+    }
+    o.mix = mix;
+    OM.recordEq(om, o.nd, o.eq, o.be);
+    if (P2.budget && o.gap) {
+      // gifts: the least regret per instance of the hands that must take this action at the model's frequency (cheapest
+      // hands first), minus the same for the equilibrium frequency (= the observation solve's own convergence noise)
+      var need = (1 - alpha) * pHere + alpha * F, gp = o.gap, gw = o.gw, n = gp.length, ord = [], tw = 0, i;
+      for (i = 0; i < n; i++) { tw += gw[i]; ord.push(i); }
+      ord.sort(function (u, v) { return gp[u] - gp[v] || u - v; });
+      var fill = function (mass) { var left = mass * tw, acc = 0; for (var j = 0; j < n && left > 0; j++) { var m = Math.min(left, gw[ord[j]]); acc += m * gp[ord[j]]; left -= m; } return mass * tw > 0 ? acc / (mass * tw) : 0; };
+      var base = fill(pHere), gift = Math.max(0, fill(need) - base), gc = new Float32Array(NC);
+      for (k = 0; k < NC; k++) gc[k] = Math.max(0, (o.gmap[k] >= 0 ? gp[o.gmap[k]] : base) - base);
+      om.bud.k += gift; om.bud.g += gift;
+      (hb.gifts || (hb.gifts = [])).push({ seat: s, est: gift, gap: gc });
+    }
+  }
+  /* exploit plan for a decision (no side effects): the gadget weight and the per-spot fold locks, or null */
+  function exploitPlan(game, bot, oi, me) {
+    if (!p2on() || !(P2.gadget || P2.locks)) return null;
+    var h = game.state.hand, opp = oi[1 - me], OM = P.OppModel, om = OMof(game.world(), opp), ap = archP(bot), arch = archOf(game, opp);
+    var hb = handBeliefs(game), out = { pg: 0, e: null, sh: null, conf: 0, desc: [], lk: {}, evk: [] }, k;
+    var sf = hb.safe;
+    if (P2.gadget && sf && sf.nd && sf.idx === h.actions.length && sf.seat === opp && SEARCH.safe !== 'off' && (SEARCH.safe === 'all' || sf.off)) {
+      var pg = confOf(OM.post(om, sf.nd, null, arch), ap);
+      if (pg >= P2.minConf) {
+        var r = sf.prior, m = hb.b[opp], mx = 0, e = new Float32Array(NC);
+        for (k = 0; k < NC; k++) if (r[k] > 1e-9) mx = Math.max(mx, m[k] / r[k]);
+        if (mx > 0) { for (k = 0; k < NC; k++) e[k] = r[k] > 1e-9 ? Math.min(1, m[k] / (r[k] * mx)) : 0; out.pg = pg; out.e = e; out.conf = pg; out.desc.push('gadget ' + pg.toFixed(2)); }
+      }
+    }
+    if (P2.locks) {
+      var n0 = OM.nodeAt(h, h.actions.length, opp), sh = {}, any = false, zg = 0;
+      // gate as a z threshold: P(the deviation has this sign) >= gate
+      for (var lo = 0, hi = 6, it = 0; it < 40; it++) { zg = 0.5 * (lo + hi); if (OM.phi(zg) < ap.gate) lo = zg; else hi = zg; }
+      for (var nb = 1; nb <= 2; nb++) for (var b = 0; b < 5; b++) {
+        var nd = OM.keyFor(h.street, n0.role, n0.pos, nb, b, n0.pt), ps = OM.post(om, nd, null, arch);
+        if (!ps || ps.n[1] < 1 || !(ps.eq[0] > 0 || ps.p[0] > 0)) continue; // never seen there: no lock (unexplored region)
+        out.evk.push(nd.k3);
+        var dev = ps.p[0] - ps.eq[0], z = Math.abs(dev) / ps.sd(0), on = om.lk[nd.k3];
+        if (!(z >= zg || (on && z >= zg - 1))) continue;
+        out.lk[nd.k3] = 1;
+        var shift = confOf(ps, ap) * dev;
+        if (Math.abs(shift) < P2.minShift) continue;
+        (sh[h.street * 10 + nb] || (sh[h.street * 10 + nb] = [0, 0, 0, 0, 0]))[b] = shift; any = true;
+        out.conf = Math.max(out.conf, confOf(ps, ap));
+        out.desc.push('fold ' + nd.k2 + (dev > 0 ? ' +' : ' ') + shift.toFixed(2));
+      }
+      if (any) out.sh = sh;
+    }
+    out.lockKeys = Object.keys(out.lk);
+    return out.pg > 0 || out.sh ? out : { none: true, lk: out.lk, evk: out.evk, desc: [], conf: 0 };
+  }
+  /* the exploit solve (bot's hand forced in: decision only), the budget check and piKL; returns the final root policy */
+  function exploitDecide(game, bot, sol0, s0, combo, xp, oi, me, L) {
+    var h = game.state.hand, opp = oi[1 - me], bx = budget(game, 'decide', h.street, P2.exploitFrac);
+    var sol1 = solveFor(game, bot.seat, bx.iters, bx.ms, bot, true, { xp: xp, br: P2.budget });
+    var s1 = sol1 && !sol1.empty ? sol1.rootProbs(combo) : null;
+    if (!s1 || s1.length !== s0.length) return null;
+    var E = evOf(sol1), x = sol1.H[sol1.tree.root.p].pos[combo], A = s1.length, a;
+    if (!E || E.length !== A || x < 0) return null;
+    var Q = [], mq = -1e18; for (a = 0; a < A; a++) { Q.push(E[a][x]); if (Q[a] > mq) mq = Q[a]; }
+    var ap = archP(bot), c = Math.max(xp.conf, 1e-3), pot = Math.max(1, L.pot), pi = [], tot = 0;
+    var kap = P2.kappa * c, lam = ap.lam * pot / Math.max(0.05, c);
+    if (P2.maxSpeed || !P2.pikl) pi = s1.slice();
+    else {
+      for (a = 0; a < A; a++) { var v = ((1 - kap) * s0[a] + kap * s1[a]) * Math.exp((Q[a] - mq) / lam); pi.push(v); tot += v; }
+      for (a = 0; a < A; a++) pi[a] = tot > 0 ? pi[a] / tot : s0[a];
+    }
+    var t = 1, eps = 0, allow = 0, B = 0, om = OMof(game.world(), opp);
+    if (P2.budget && !P2.maxSpeed) {
+      eps = Math.max(0, sol1.brValue(1 - me) - sol0.brValue(1 - me));
+      B = loanOf(game, om, bot) + Math.max(0, om.bud.k);
+      allow = Math.min(P2.epsB * B, P2.epsPot * pot);
+      t = eps > allow ? allow / Math.max(1e-9, eps) : 1;
+    }
+    var fin = [], gain = 0;
+    for (a = 0; a < A; a++) { fin.push((1 - t) * s0[a] + t * pi[a]); gain += (fin[a] - s0[a]) * Q[a]; }
+    return { probs: fin, t: t, eps: eps, allow: allow, B: B, gain: gain, s1: s1, pi: pi, it: sol1.t, sol1: sol1, kap: kap, lam: lam, maxSpeed: P2.maxSpeed || !P2.pikl };
+  }
   /* beliefs at the start of the current street (for round-start rooted 3-way solves): taken before the street's first
      action is applied, which is the first preAct / decision of the street */
   function streetSnap(hb, h) {
@@ -411,7 +589,7 @@
   /* forceOwn: put the bot's real combo into the hand list even if the cut would drop it. Without it the solve
      depends only on public information (beliefs, stats, the bot's private seed), so it can also serve as this bot's
      observation of its own action; a forced solve is used for the decision only. */
-  function solveFor(game, actor, iters, ms, lockFor, forceOwn) {
+  function solveFor(game, actor, iters, ms, lockFor, forceOwn, x2) {
     var st = game.state, h = st.hand, L = En.legal(st), two = hu(h);
     var hb = handBeliefs(game);
     if (!two || !hb.b) return null;
@@ -428,7 +606,11 @@
       ranges: ranges, must: must, iters: iters, msBudget: ms, maxHands: CONFIG.maxHands, resid: CONFIG.resid, flopRunouts: CONFIG.flopRunouts,
       bb: st.bb, noRaise: !L.canRaise, rng: new P.RNG((game.botSeed ^ (h.id * 2654435761) ^ (h.actions.length * 97)) >>> 0)
     };
-    if (lockFor) spec.lock = { player: 1 - me, shift: foldShift(game.world(), lockFor, opp) };
+    if (lockFor && !p2on()) spec.lock = { player: 1 - me, shift: foldShift(game.world(), lockFor, opp) };
+    var xp = x2 && x2.xp;
+    if (xp && xp.sh) spec.lock = { player: 1 - me, shift: 0, sh: xp.sh }; // Phase 2 budgeted spot locks (exploit solve only)
+    if (x2 && x2.br) spec.wantBR = 1 - me;   // one BR pass of the opponent (budget); the worker returns it with the result
+    if (xp) spec.wantEV = true;
     setLeaf(SEARCH.leaf, spec);
     var own = SEARCH.ownSizes && SEARCH.ownSizes[h.street];
     if (own) spec.rootSizes = own;
@@ -439,6 +621,7 @@
       var alt = new Float64Array(NC); for (var k = 0; k < NC; k++) alt[k] = sf.alt[k] + sf.added;
       spec.ranges = me === 0 ? [ranges[0], sf.prior] : [sf.prior, ranges[1]];
       spec.gadget = { p: 1 - me, alt: alt };
+      if (xp && xp.pg > 0 && xp.e) { spec.gadget.pg = xp.pg; spec.gadget.e = xp.e; } // Phase 2 confidence-weighted gadget
     }
     var sol;
     if (SEARCH.deepen && h.street === 1 && spec.leaf === 'eq' && L.toCall >= 0) {
@@ -488,6 +671,7 @@
         var a = matchAction(sol, action, En.legal(st));
         if (a >= 0) pend.lik = actionLikelihood(sol, a, h.board);
         if (a >= 0 && actor !== game.seat && action.type === 'raise' && SEARCH.safe !== 'off') pend.safe = safeInfo(sol, a, action, L, h, actor);
+        if (a >= 0 && actor !== game.seat && p2on() && !sol.empty) pend.p2 = p2Pre(game, sol, a, L, h, actor);
       }
     }
     var tw = game.tracker && game.tracker.w[actor];
@@ -524,7 +708,7 @@
      and per combo the value (chips relative to the actor's node, per unit of compatible mass) of its best other root
      action - what the hand was guaranteed without taking this one. off = the size is not one of the tree's sizes. */
   function safeInfo(sol, a, action, L, h, actor) {
-    var ev = sol.rootActionEVs(), R = sol.tree.root, Hh = sol.H[R.p], alt = new Float64Array(NC), k, x, best;
+    var ev = evOf(sol), R = sol.tree.root, Hh = sol.H[R.p], alt = new Float64Array(NC), k, x, best;
     var bestH = new Float64Array(Hh.n);
     for (x = 0; x < Hh.n; x++) { best = -1e18; for (k = 0; k < R.acts.length; k++) if (k !== a && ev[k][x] > best) best = ev[k][x]; bestH[x] = best; }
     for (k = 0; k < NC; k++) alt[k] = Hh.map[k] >= 0 ? bestH[Hh.map[k]] : 0;
@@ -569,10 +753,11 @@
     var hb = handBeliefs(game), s = pend.actor, h = game.state.hand;
     if (!hb.b || !hb.b[s]) return;
     hb.safe = null;
-    if (pend.safe && !h.p[s].folded) { pend.safe.prior = Float32Array.from(hb.b[s]); pend.safe.idx = h.actions.length; hb.safe = pend.safe; } // prior = belief before this action
+    if (pend.safe && !h.p[s].folded) { pend.safe.prior = Float32Array.from(hb.b[s]); pend.safe.idx = h.actions.length; hb.safe = pend.safe; if (pend.p2) pend.safe.nd = pend.p2.nd; } // prior = belief before this action
+    if (pend.p2 && pend.lik) p2Post(game, hb, pend); // Phase 2 model (needs the range before the update)
     if (h.p[s].folded) { hb.b[s] = null; return; }
     var w = hb.b[s], trA = game.tracker && game.tracker.w[s], k;
-    var alpha = s === game.seat ? 0 : exploitAlpha(game.world(), s, 0.4);
+    var alpha = s === game.seat || p2on() ? 0 : exploitAlpha(game.world(), s, 0.4); // Phase 2: the node model replaces the HUD blend
     // tracker likelihood = how the HUD-stat model thinks this player's hands take this action
     var trLik = null;
     if (pend.trBefore && trA) {
@@ -580,7 +765,8 @@
       for (k = 0; k < NC; k++) trLik[k] = pend.trBefore[k] > 1e-9 ? trA[k] / pend.trBefore[k] : 0;
       normMax(trLik);
     }
-    if (pend.lik) {
+    if (pend.lik && pend.p2 && pend.p2.mix) { var MX = pend.p2.mix; for (k = 0; k < NC; k++) w[k] *= MX[k]; }
+    else if (pend.lik) {
       for (k = 0; k < NC; k++) {
         var le = pend.lik[k], lt = trLik ? trLik[k] : le;
         w[k] *= (1 - alpha) * le + alpha * lt;
@@ -628,12 +814,13 @@
     if (lean) { pr.r *= 1 + lean; pr.a *= 1 + lean * 0.5; }
     var mods = gearMods(bot);
     pr.r *= mods.aggr; pr.a *= mods.aggr;
-    exploitPreflop(bot, game, pr, notes);
     var keys = ['f', 'c', 'r', 'a'].filter(function (t) {
       if (t === 'f') return L.toCall > 0;
       if (t === 'r' || t === 'a') return L.canRaise;
       return true;
     });
+    if (pfxOn()) pfxExploit(bot, game, toks, cls, effBB, ante, pr, keys, notes); // Phase 2: exact EVs vs the per-node model
+    else exploitPreflop(bot, game, pr, notes);
     var tot = 0; keys.forEach(function (t) { tot += pr[t] || 0; });
     if (tot <= 0) { tag('pre:fallback:no-legal-mass'); return null; }
     if (P.EliteDiag && !P.EliteDiag.path) tag(limpers ? 'pre:chart:limpers' : 'pre:chart');
@@ -646,7 +833,7 @@
     if (t === 'f') out.action = { type: 'fold' };
     else if (t === 'c') out.action = { type: L.toCall > 0 ? 'call' : 'check' };
     else if (t === 'a') out.action = { type: 'raise', to: L.maxTo };
-    else out.action = { type: 'raise', to: legalTo(L, raiseSize(st, h, seat, toks, effBB, ante)) };
+    else out.action = { type: 'raise', to: legalTo(L, raiseSize(st, h, seat, toks, effBB, ante, game, bot)) };
     return out;
   }
   function othersAllIn(h, seat) { for (var i = 0; i < h.p.length; i++) if (i !== seat && h.p[i].inHand && !h.p[i].folded && !h.p[i].allIn) return false; return true; }
@@ -690,15 +877,16 @@
   }
 
   /* the tree's raise size, applied to the real situation */
-  function raiseSize(st, h, seat, toks, effBB, ante) {
+  function raiseSize(st, h, seat, toks, effBB, ante, game, bot) {
     var bb = st.bb, ch = chart(ante, effBB, key(toks, toks.length), toks.K), d = ch ? ch.near : null;
     var level = 0; toks.forEach(function (t) { if (t.t === 'r' || t.t === 'a') level++; });
     var cur = h.currentBet;
     if (level === 0) {
       var limped = toks.some(function (t) { return t.t === 'c' || t.limp; }), nl = toks.filter(function (t) { return t.limp; }).length;
-      if (seat === h.bbSeat && limped) return rnd5(((d ? d.iso : 3.5) + nl) * bb);
-      if (seat === h.sbSeat) return rnd5(((d ? d.sbOpen : 3) + nl) * bb);
-      return rnd5(((d ? d.open : 2.2) + (nl ? 1.5 + nl : 0)) * bb);   // isolate limpers bigger
+      var im = 1; if (limped) { try { im = pfxIsoMult(game, bot, toks); } catch (e) { im = 1; } } // Phase 2: iso size vs how this limper answers isos
+      if (seat === h.bbSeat && limped) return rnd5(cur + (((d ? d.iso : 3.5) + nl) * bb - cur) * im);
+      if (seat === h.sbSeat) return rnd5(cur + (((d ? d.sbOpen : 3) + nl) * bb - cur) * im);
+      return rnd5(cur + (((d ? d.open : 2.2) + (nl ? 1.5 + nl : 0)) * bb - cur) * im);   // isolate limpers bigger
     }
     var callers = 0; for (var i = 0; i < h.p.length; i++) if (i !== seat && h.p[i].inHand && !h.p[i].folded && h.p[i].bet === cur) callers++;
     callers = Math.max(0, callers - 1);
@@ -826,6 +1014,12 @@
     if (lam > 0) {
       var pj = prof(game.world(), J.s), cnt = pj.jn && pj.jn[J.key + '@' + jamBucket(effStackStart(st, J.s) / st.bb)];
       if (cnt) { var ci = wilson(cnt[1], cnt[0]); fUse = clamp(J.f0, ci[0], ci[1]); }
+      // Phase 2: the jammer's role stat pools every node of the same kind (first-in jams from any seat, re-jams over
+      // opens, ...), so it gets significant much sooner than this one node's count; the larger gated deviation is used
+      if (pfxOn()) {
+        var fr = null; try { fr = pfxJamRole(game, toks, J, effBB); } catch (e) { fr = null; }
+        if (fr !== null && Math.abs(fr - J.f0) > Math.abs(fUse - J.f0) && (fr - J.f0) * (fUse - J.f0) >= 0) fUse = fr;
+      }
     }
     var model = null, c;
     if (fUse > J.f0 + 1e-9 && J.f0 < 1) { // wider: the extra jams are the strongest hands it did not jam (worst case for a caller)
@@ -835,7 +1029,20 @@
     } else if (fUse < J.f0 - 1e-9) model = R.topOf(J.w0, fUse / J.f0, true); // tighter: the weakest jams go first
     var shift = 0, s0 = model || bf !== 1 ? soft(J.w0, 1) : 0, sb = bf !== 1 ? soft(J.w0, bf) : s0;
     if (bf !== 1) shift = sb - s0; // bubble pressure: always
-    if (model) shift += lam * (soft(model, bf) - sb);
+    if (model) {
+      var dx = lam * (soft(model, bf) - sb);
+      // budget (pfx): what the extra calls (folds) would lose against the equilibrium jam range
+      if (pfxOn() && dx) {
+        var eqE = (R.eqVsClassWeights(cls, J.w0) * winPot - callAmt * bf) / st.bb, eqM = (R.eqVsClassWeights(cls, model) * winPot - callAmt * bf) / st.bb;
+        if (others.length) { eqE = (R.multiwayEq(cls, [J.w0].concat(others)) * winPot - callAmt * bf) / st.bb; eqM = (R.multiwayEq(cls, [model].concat(others)) * winPot - callAmt * bf) / st.bb; }
+        var Bq = pfxBudget(game, bot), av = PFX.capFrac * (Bq.loan + Math.max(0, Bq.k)), ex = Math.max(0, -dx * eqE);
+        if (ex > av) { dx *= av / ex; ex = av; }
+        var gn = Math.max(0, dx * eqM);
+        Bq.k += PFX.rho * gn - ex; Bq.spent += ex; Bq.credited += PFX.rho * gn; Bq.n++;
+        if (P.EliteDiag) P.EliteDiag.pfx = { s0: { c: p0, f: 1 - p0 }, pi: { c: p0 + dx, f: 1 - p0 - dx }, eq: { c: eqE, f: 0 }, model: { c: eqM, f: 0 }, n: 0, e: ex, g: gn, sc: 1, ms: 0, callOff: true, fUse: fUse, f0: J.f0 };
+      }
+      shift += dx;
+    }
     pCall = clamp(p0 + shift, 0, 1);
     notes.push('call-off chart ' + Math.round(p0 * 100) + '%' + (model ? ', jam freq ' + Math.round(J.f0 * 100) + '% -> ' + Math.round(fUse * 100) + '%' : '') + (shift ? ', shift ' + (shift >= 0 ? '+' : '') + Math.round(shift * 100) + '%' : ''));
     var call = game.aiRng.next() < pCall;
@@ -869,6 +1076,454 @@
     return R.topOf(u, f, true);
   }
 
+  /* ------------------------------------------------------------------ Phase 2 preflop exploitation (pfx)
+     research/phase2_research.md rec. 5 / §5.1, research/elite-diagnosis.md "Phase 2 preflop exploitation".
+     1. Per-opponent role statistics (afterHand -> pfxRecord): every time a seat acts at a chart node, one decayed
+        opportunity of its role (fi first in, sf SB first in, bl BB vs a limp, li limper facing the iso, vo / bo facing
+        an open, v3 facing a 3-bet, v4 facing a 4-bet+, vj facing an all-in) and depth bucket, with the observed action
+        and the *equilibrium* probability of each action at that very node for that seat's equilibrium range (so roles
+        pool nodes with different equilibrium frequencies: observed counts O are compared with expected counts E).
+     2. Gate: an action's log-odds shift d is non-zero only when O lies outside a z-sd interval around E (Poisson-
+        binomial variance); the shift used is to the *nearest edge* of that interval, so it grows with the evidence and
+        is exactly 0 for an equilibrium player. Confidence c = n / (n + s), s = adaptHands / 5 opportunities.
+     3. Model: at any chart node an opponent's strategy is the chart's, tilted per class (iterative proportional fitting
+        with a 2% uniform floor) so that its action frequencies become sigmoid(logit f_eq + d). Ranges entering the
+        decision are rebuilt under the model too (a min-raise spammer's open range is wide).
+     4. Exact preflop EVs: the chart's own tree (sim/solve_preflop.js transitions and terminal values: all-in showdowns
+        on the class equity matrix, flops through the same equity-realisation model) is walked from the decision node
+        for Elite's actual class, opponents' ranges as class vectors (card removal by Elite's hand), Elite best-responding
+        at its later nodes. Q_eq: everyone plays the chart; Q_model: opponents play the model. Delta = Q_model - Q_eq.
+     5. piKL: pi(a) ~ tau(a) exp(Delta'(a) / lambda), tau = the chart (an action the chart nearly never takes gets a 2%
+        anchor when its model gain is clear), lambda = lamK / (exploitWeight x c); Delta' never tilts towards an action
+        that is worse than the model-best by more than `tol`.
+     6. Budget: exposure e = sum (sigma - pi) Q_eq (what the deviation loses if the opponent is in fact playing the
+        equilibrium). A decision may spend at most capFrac of B = loan + max(0, k); the deviation is shrunk (bisection
+        on 1/lambda) until it fits. k += rho x (model-expected gain) - e. So the total exposure is bounded by the loan
+        plus rho times what the model expected to win. */
+  var PFX = CONFIG.pfx = {
+    on: true, decay: 0.985, z: 1.96, minN: 4, floor: 0.02, tauFloor: 0.03, tauGain: 0.1, tol: 0.15, lamK: 0.1,
+    capFrac: 0.25, loanK: 0.35, loanDecay: 0.99, rho: 0.5
+  };
+  function pfxOn() { return !!CONFIG.pfx && CONFIG.pfx.on !== false; } // econf=pfx:{"on":false} (bench) = the Stage 2 preflop layer
+  var PF_HF = (function () { // sim/solve_preflop.js realisation factor per class
+    var o = new Float32Array(169);
+    for (var c = 0; c < 169; c++) {
+      var hi = C.CLASS_HI[c], lo = C.CLASS_LO[c], gap = hi - lo, f = 1;
+      if (C.CLASS_PAIR[c]) f += 0.03;
+      else {
+        if (C.CLASS_SUITED[c]) f += 0.05;
+        f += gap === 1 ? 0.03 : gap === 2 ? 0.018 : gap === 3 ? 0.008 : 0;
+        if (!C.CLASS_SUITED[c] && gap >= 4 && hi < 11) f -= 0.05;
+        if (hi >= 10 && lo >= 9) f += 0.02;
+      }
+      o[c] = f;
+    }
+    return o;
+  })();
+  var TI = { f: 0, c: 1, r: 2, a: 3 }, TL = ['f', 'c', 'r', 'a'];
+  // solved-tree state machine (sim/solve_preflop.js build()): chart seats 0..K-1, K-2 = SB, K-1 = BB. cur = the real current
+  // bet (bb), tc = the tree's (raises below the decision are scaled by cur / tc)
+  function tState(K) { var c = new Float64Array(K); c[K - 2] = 0.5; c[K - 1] = 1; return { K: K, c: c, fold: new Uint8Array(K), allin: new Uint8Array(K), acted: new Uint8Array(K), vol: new Uint8Array(K), cur: 1, tc: 1, level: 0, p: K - 1 }; }
+  function tClone(s) { return { K: s.K, c: Float64Array.from(s.c), fold: Uint8Array.from(s.fold), allin: Uint8Array.from(s.allin), acted: Uint8Array.from(s.acted), vol: Uint8Array.from(s.vol), cur: s.cur, tc: s.tc, level: s.level, p: s.p }; }
+  function tNext(s) { for (var k = 1; k <= s.K; k++) { var q = (s.p + k) % s.K; if (s.fold[q] || s.allin[q]) continue; if (!s.acted[q] || s.c[q] < s.cur - 1e-9) return q; } return -1; }
+  function tLive(s) { var n = 0; for (var q = 0; q < s.K; q++) if (!s.fold[q]) n++; return n; }
+  function tApply(s, p, t, to, tto, S) { // to: the real raise-to (bb), tto: the tree's
+    var n = tClone(s); n.p = p;
+    if (t === 'f') { n.fold[p] = 1; n.acted[p] = 1; return n; }
+    if (t === 'c') { n.c[p] = Math.min(S, s.cur); n.acted[p] = 1; if (s.cur > 1 || p !== s.K - 1) n.vol[p] = 1; if (n.c[p] >= S - 1e-9) n.allin[p] = 1; return n; }
+    if (t === 'a' || to >= 0.9 * S) { to = S; tto = S; }
+    n.c[p] = to; n.cur = to; n.tc = tto || to; n.level++; n.vol[p] = 1;
+    for (var q = 0; q < s.K; q++) n.acted[q] = 0;
+    n.acted[p] = 1; if (to >= S - 1e-9) n.allin[p] = 1;
+    return n;
+  }
+  function tRole(s, p, S) {
+    var K = s.K;
+    if (s.cur >= S - 1e-9 && s.level > 0) return 'vj';
+    if (s.level === 0) return p === K - 1 ? 'bl' : p === K - 2 ? 'sf' : 'fi';
+    if (s.level === 1) return p === K - 2 && s.vol[p] && s.c[p] >= 1 ? 'li' : p === K - 1 ? 'bo' : 'vo';
+    return s.level === 2 ? 'v3' : 'v4';
+  }
+  // chart strategy at a tree key as 4 columns f/c/r/a per class (interpolated in depth), the tree's raise size, which actions exist
+  var pfxNodeCache = {}, pfxNodeN = 0;
+  function pfxNode(ante, effBB, key, K) {
+    var ck = K + (ante ? 'a' : 'n') + effBB.toFixed(2) + ':' + key;
+    if (pfxNodeCache[ck] !== undefined) return pfxNodeCache[ck];
+    if (++pfxNodeN > 4000) { pfxNodeCache = {}; pfxNodeN = 0; }
+    var ch = chart(ante, effBB, key, K), v = null;
+    if (ch) {
+      var pr = new Float64Array(676), has = [0, 0, 0, 0], rTo = null;
+      ch.near.acts.forEach(function (a) { has[TI[a.t]] = 1; if (a.t === 'r') rTo = a.to; });
+      for (var c = 0; c < 169; c++) { var o = ch.probs(c); for (var a = 0; a < 4; a++) { pr[c * 4 + a] = o[TL[a]] || 0; if (pr[c * 4 + a] > 0) has[a] = 1; } }
+      v = { pr: pr, has: has, rTo: rTo, oop: ch.near.oop !== undefined ? ch.near.oop : 0.12 };
+    }
+    pfxNodeCache[ck] = v;
+    return v;
+  }
+  // the strategy at history index i (real sizes, pseudo-harmonic mapping), same 4-column layout
+  var pfxVecCache = { k: null, v: {} };
+  function pfxVec(st, toks, i, effBB, ante) {
+    var hk = st.hand.id + '|' + toks.map(function (t) { return t.t + t.seat + ':' + (t.to || 0); }).join(','), ck = i + '|' + effBB.toFixed(2) + '|' + (ante ? 1 : 0);
+    if (pfxVecCache.k !== hk) { pfxVecCache.k = hk; pfxVecCache.v = {}; }
+    if (pfxVecCache.v[ck] !== undefined) return pfxVecCache.v[ck];
+    var pr = new Float64Array(676), has = [0, 0, 0, 0], v = { pr: pr, has: has };
+    for (var c = 0; c < 169 && v; c++) {
+      var o = pfStrategyAt(st, toks, i, c, effBB, ante);
+      if (!o) { v = null; break; }
+      for (var a = 0; a < 4; a++) { pr[c * 4 + a] = o[TL[a]] || 0; if (pr[c * 4 + a] > 0) has[a] = 1; }
+    }
+    pfxVecCache.v[ck] = v;
+    return v;
+  }
+  /* replay of the history on the tree: {s (state before toks[upto]), seatAt[i] (chart seat of token i), real (chart seat ->
+     real seat, -1 phantom/absorbed, undefined not yet acted)} */
+  function pfxReplay(st, toks, upto, S) {
+    var K = toks.K, s = tState(K), real = new Array(K), seatAt = [], ii = 0, bb = st.bb, limped = {};
+    for (var i = 0; i < upto; i++) {
+      var tk = toks[i]; if (tk.ghost) { seatAt.push(-1); continue; }
+      if (tk.seat >= 0 && limped[tk.seat]) return null; // a limper (dead money on the chart) acting again: off the map
+      if (tk.limp) limped[tk.seat] = 1;
+      var p = tNext(s); if (p < 0) return null;
+      seatAt.push(p); real[p] = tk.seat;
+      var to = 0, tto = 0;
+      if (tk.t === 'r') { var nd = pfxNode(st.ante > 0, S, key(toks, i), K); to = (tk.to || 0) / bb; tto = nd && nd.rTo ? nd.rTo : to; }
+      s = tApply(s, p, tk.t, to, tto, S); ii++;
+    }
+    return { s: s, seatAt: seatAt, real: real };
+  }
+  function pfxStat(W, seat, rk) { // the single accessor for per-opponent preflop role stats (swap point for js/ai/oppmodel.js)
+    var OM = P.OppModel;
+    if (OM && typeof OM.preflopRole === 'function') { var x = OM.preflopRole(W, seat, rk); if (x !== undefined) return x; }
+    var pj = prof(W, seat); return pj.pc ? pj.pc[rk] || null : null;
+  }
+  function logit(f) { f = clamp(f, 0.003, 0.997); return Math.log(f / (1 - f)); }
+  function sigm(x) { return 1 / (1 + Math.exp(-x)); }
+  function pfxDelta(e) { // gated log-odds shift per action from a role stat [n, O x4, E x4, V x4], or null
+    if (!e || e[0] < PFX.minN) return null;
+    var n = e[0], d = [0, 0, 0, 0], any = false;
+    for (var a = 0; a < 4; a++) {
+      var O = e[1 + a], E = e[5 + a], sd = Math.sqrt(e[9 + a] + 0.25), ex = O - E;
+      var cons = ex > 0 ? Math.max(0, ex - PFX.z * sd) : Math.min(0, ex + PFX.z * sd);
+      if (!cons) continue;
+      d[a] = logit((E + cons) / n) - logit(E / n); any = true;
+    }
+    return any ? { d: d, n: n } : null;
+  }
+  /* a role's stat with back-off: while a role has fewer than 8 opportunities of its own, the same player's other roles of
+     the same family (facing a raise / first in) lend their fold evidence at half weight */
+  var PFX_FAM = { vo: 'R', bo: 'R', v3: 'R', v4: 'R', vj: 'R', li: 'R', fi: 'F', sf: 'F', bl: 'B' };
+  function pfxRoleDelta(W, seat, role, bucket) {
+    var own = pfxStat(W, seat, role + '@' + bucket), fam = PFX_FAM[role], n = own ? own[0] : 0, e = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], k;
+    if (own && own[0] >= 8) return pfxDelta(own); // enough of its own evidence: roles can disagree (folds as BB, not as opener)
+    if (own) for (k = 0; k < 13; k++) e[k] = own[k];
+    for (var r in PFX_FAM) { // only the fold columns are pooled (the other columns mean different things in other roles)
+      if (r === role || PFX_FAM[r] !== fam) continue;
+      var o = pfxStat(W, seat, r + '@' + bucket);
+      if (o) { n += 0.5 * o[0]; e[1] += 0.5 * o[1]; e[5] += 0.5 * o[5]; e[9] += 0.5 * o[9]; }
+    }
+    e[0] = n;
+    var Df = pfxDelta([n, e[1], 0, 0, 0, e[5], 0, 0, 0, e[9], 0, 0, 0]), Do = pfxDelta(own);
+    if (!Df && !Do) return null;
+    var d = Do ? Do.d.slice() : [0, 0, 0, 0];
+    d[0] = Df ? Df.d[0] : 0;
+    return { d: d, n: Math.max(Do ? Do.n : 0, Df ? n : 0) };
+  }
+  // class strategies tilted to hit target frequencies ft (IPF over a per-action exponential tilt with a uniform floor)
+  function pfxTilt(pr, has, w, ft) {
+    var A = 0, a, c, fl = PFX.floor; for (a = 0; a < 4; a++) A += has[a];
+    var base = new Float64Array(676), th = [0, 0, 0, 0], q = new Float64Array(676), W = 0;
+    for (c = 0; c < 169; c++) { W += w[c]; for (a = 0; a < 4; a++) base[c * 4 + a] = has[a] ? (1 - fl) * pr[c * 4 + a] + fl / A : 0; }
+    if (W <= 0) return pr;
+    for (a = 0; a < 4; a++) if (has[a] && !(ft[a] > 0)) th[a] = -40;
+    for (var it = 0; it < 40; it++) {
+      var cur = [0, 0, 0, 0], e = [Math.exp(th[0]), Math.exp(th[1]), Math.exp(th[2]), Math.exp(th[3])];
+      for (c = 0; c < 169; c++) {
+        var t = 0; for (a = 0; a < 4; a++) { q[c * 4 + a] = base[c * 4 + a] * e[a]; t += q[c * 4 + a]; }
+        if (t > 0) for (a = 0; a < 4; a++) { q[c * 4 + a] /= t; cur[a] += w[c] * q[c * 4 + a]; }
+      }
+      var err = 0;
+      for (a = 0; a < 4; a++) if (has[a] && ft[a] > 0) { var r = ft[a] / Math.max(1e-12, cur[a] / W); th[a] += Math.log(r); err = Math.max(err, Math.abs(cur[a] / W - ft[a])); }
+      if (err < 1e-3) break;
+    }
+    return q;
+  }
+  // the model strategy of chart seat p at a node (eq when it has no gated evidence for that role)
+  function pfxModel(ctx, s, p, node, w, ck) {
+    if (ctx.tc[ck] !== undefined) return ctx.tc[ck];
+    var seat = ctx.real[p], out = node.pr;
+    if (seat !== undefined && seat >= 0) {
+      var rk = tRole(s, p, ctx.S) + '@' + ctx.bucket[p], D = ctx.dl[seat + rk];
+      if (D === undefined) D = ctx.dl[seat + rk] = pfxRoleDelta(ctx.W, seat, tRole(s, p, ctx.S), ctx.bucket[p]);
+      if (D) {
+        var f = [0, 0, 0, 0], W = 0, c, a, ft = [0, 0, 0, 0], tot = 0;
+        for (c = 0; c < 169; c++) { W += w[c]; for (a = 0; a < 4; a++) f[a] += w[c] * node.pr[c * 4 + a]; }
+        if (W > 0) {
+          for (a = 0; a < 4; a++) if (node.has[a]) { ft[a] = sigm(logit(f[a] / W) + D.d[a]); tot += ft[a]; }
+          for (a = 0; a < 4; a++) ft[a] /= tot;
+          out = pfxTilt(node.pr, node.has, w, ft);
+          ctx.nUsed = Math.max(ctx.nUsed, D.n); ctx.moved = true;
+        }
+      }
+    }
+    ctx.tc[ck] = out;
+    return out;
+  }
+  function vsum(v) { var t = 0; for (var c = 0; c < 169; c++) t += v[c]; return t; }
+  function pfxTerm(ctx, s, V) {
+    var K = s.K, me = ctx.me, pot = ctx.dead, q, c;
+    for (q = 0; q < K; q++) pot += s.c[q];
+    var cost = s.c[me], mass = 1, live = [];
+    for (q = 0; q < K; q++) { if (q === me || !V[q]) continue; var m = vsum(V[q]); if (s.fold[q]) mass *= m; else live.push(q); }
+    if (s.fold[me]) { for (q = 0; q < live.length; q++) mass *= vsum(V[live[q]]); return -cost * mass; }
+    if (!live.length) return (pot - cost) * mass;
+    var term = 'flop', anyAll = false, withChips = 0;
+    for (q = 0; q < K; q++) if (!s.fold[q]) { if (s.allin[q]) anyAll = true; else withChips++; }
+    if (anyAll || withChips <= 1) term = 'allin';
+    var row = ctx.cls * 169, M = R.M;
+    var spr = (ctx.S - s.cur) / pot, d = Math.min(1, spr / 3.5), lastPos = -1, n = live.length + 1;
+    if (term === 'flop') { lastPos = ctx.post[me]; live.forEach(function (x) { if (ctx.post[x] > lastPos) lastPos = ctx.post[x]; }); }
+    function pos(x) { return ctx.post[x] === lastPos ? 1 + 0.07 * d : (1 - ctx.oop * d) * (n > 2 ? 0.92 : 1); }
+    if (live.length === 1) {
+      var j = live[0], v = V[j], tot = 0, pm = pos(me), po = term === 'flop' ? pos(j) : 0, hm = PF_HF[ctx.cls] - 1;
+      for (c = 0; c < 169; c++) {
+        if (!(v[c] > 0)) continue;
+        var e = M[row + c], u;
+        if (term === 'allin') u = pot * e - cost;
+        else {
+          var Rm = pm * Math.max(0.3, 1 + d * (1.15 * (e - 0.5) + hm)), Ro = po * Math.max(0.3, 1 + d * (1.15 * (0.5 - e) + PF_HF[c] - 1));
+          u = pot * e * Rm / (e * Rm + (1 - e) * Ro + 1e-12) - cost;
+        }
+        tot += v[c] * u;
+      }
+      return mass * tot;
+    }
+    var rs = live.map(function (x) { var w = new Float32Array(169), m = vsum(V[x]); mass *= m; for (c = 0; c < 169; c++) w[c] = V[x][c] / (C.CLASS_COMBOS[c] * m || 1); return w; });
+    var em = R.multiwayEq(ctx.cls, rs);
+    if (term === 'allin') return mass * (pot * em - cost);
+    var Rme = pos(me) * Math.max(0.3, 1 + d * (1.15 * (em - 1 / n) + PF_HF[ctx.cls] - 1)), po2 = 0;
+    live.forEach(function (x) { po2 += pos(x); }); po2 /= live.length;
+    var Ro2 = po2 * Math.max(0.3, 1 + d * 1.15 * ((1 - em) / (n - 1) - 1 / n));
+    return mass * (pot * em * Rme / (em * Rme + (1 - em) * Ro2 + 1e-12) - cost);
+  }
+  function pfxWalk(ctx, s, k, V, model) {
+    if (tLive(s) === 1) return pfxTerm(ctx, s, V);
+    var p = tNext(s);
+    if (p < 0) return pfxTerm(ctx, s, V);
+    if (++ctx.nodes > 20000) throw new Error('pfx: tree too large');
+    var node = pfxNode(ctx.ante, ctx.S, k, ctx.K), toCall = s.cur - s.c[p];
+    if (!node) { var t0 = toCall > 1e-9 ? 'f' : 'c'; return pfxWalk(ctx, tApply(s, p, t0, 0, 0, ctx.S), k + t0, V, model); } // pruned from the chart
+    var rTo = node.rTo ? node.rTo * s.cur / s.tc : 0, a, v;
+    if (p === ctx.me) {
+      var best = -1e18;
+      for (a = 0; a < 4; a++) if (node.has[a]) { v = pfxWalk(ctx, tApply(s, p, TL[a], rTo, node.rTo, ctx.S), k + TL[a], V, model); if (v > best) best = v; }
+      return best;
+    }
+    var w = V[p], sg = model ? pfxModel(ctx, s, p, node, w, k) : node.pr, tot = 0;
+    for (a = 0; a < 4; a++) {
+      if (!node.has[a]) continue;
+      var w2 = new Float64Array(169), m = 0;
+      for (var c = 0; c < 169; c++) { w2[c] = w[c] * sg[c * 4 + a]; m += w2[c]; }
+      if (m < 1e-7) continue;
+      var V2 = V.slice(); V2[p] = w2;
+      tot += pfxWalk(ctx, tApply(s, p, TL[a], rTo, node.rTo, ctx.S), k + TL[a], V2, model);
+    }
+    return tot;
+  }
+  /* Q_eq and Q_model (bb) of each action available to `seat` at the current chart node. null = not applicable (off the
+     map, unknown seats, nothing to exploit). opts.myTo = our raise-to (bb), opts.force = evaluate even with no evidence */
+  function pfxQ(game, seat, toks, cls, effBB, ante, opts) {
+    var st = game.state, h = st.hand, bb = st.bb, K = toks.K;
+    if (toks.spare > 0 || toks.mapped) return null;
+    var S = effBB, rp = pfxReplay(st, toks, toks.length, S);
+    if (!rp) return null;
+    var s = rp.s, me = tNext(s);
+    if (me < 0) return null;
+    var real = rp.real; real[me] = seat;
+    // chart seats that have not acted yet: blinds, then the remaining non-blind seats in action order
+    if (real[K - 2] === undefined) real[K - 2] = h.sbSeat;
+    if (real[K - 1] === undefined) real[K - 1] = h.bbSeat;
+    var taken = {}; real.forEach(function (x) { if (x !== undefined && x >= 0) taken[x] = 1; });
+    var rest = seatOrder(h).filter(function (x) { return !taken[x] && x !== h.sbSeat && x !== h.bbSeat; }), q;
+    for (q = 0; q < K - 2; q++) if (real[q] === undefined) real[q] = rest.length ? rest.shift() : -1;
+    // the real money: current bets of chart seats, the rest of the pot is dead (antes, absorbed limpers)
+    var potAll = 0, onTree = 0;
+    for (q = 0; q < h.p.length; q++) if (h.p[q].inHand) potAll += h.p[q].total;
+    for (q = 0; q < K; q++) { var rs = real[q]; s.c[q] = rs >= 0 ? h.p[rs].bet / bb : 0; onTree += s.c[q]; if (rs >= 0 && (h.p[rs].folded || !h.p[rs].inHand)) s.fold[q] = 1; if (rs >= 0 && h.p[rs].allIn) s.allin[q] = 1; }
+    s.cur = Math.max(1, h.currentBet / bb);
+    var hole = h.holes[seat], compat = new Float64Array(169);
+    for (var k = 0; k < NC; k++) { if (CA[k] === hole[0] || CA[k] === hole[1] || CB[k] === hole[0] || CB[k] === hole[1]) continue; compat[C.COMBO_CLASS[k]] += 1; }
+    var ctx = { K: K, S: S, me: me, cls: cls, ante: ante, dead: Math.max(0, potAll / bb - onTree), post: [], real: real, W: game.world(), bucket: [], tc: {}, dl: {}, nUsed: 0, moved: false, nodes: 0, oop: 0.12 };
+    for (q = 0; q < K; q++) { ctx.post.push(q < K - 2 ? q + 2 : q - (K - 2)); ctx.bucket.push(real[q] >= 0 ? jamBucket(effStackStart(st, real[q]) / bb) : 's'); }
+    var here = pfxNode(ante, S, key(toks, toks.length), K);
+    if (!here) return null;
+    ctx.oop = here.oop;
+    // entering ranges: equilibrium and model (each past action of a live opponent, under its role model)
+    var Ve = [], Vm = [], t0 = Date.now();
+    for (q = 0; q < K; q++) { Ve.push(null); Vm.push(null); if (q === me || s.fold[q] || real[q] < 0) continue; Ve[q] = Float64Array.from(compat); Vm[q] = Float64Array.from(compat); }
+    var sPast = tState(K);
+    for (var i = 0; i < toks.length; i++) {
+      var tk = toks[i], p = rp.seatAt[i];
+      if (tk.ghost || p < 0) continue;
+      var sBefore = sPast; sPast = tApply(sPast, p, tk.t, tk.t === 'r' ? (tk.to || 0) / bb : 0, 0, S);
+      if (!Ve[p]) continue;
+      var nv = pfxVec(st, toks, i, effBB, ante);
+      if (!nv) return null;
+      var ai = TI[tk.t], sm = pfxModel(ctx, sBefore, p, nv, Vm[p], '#' + i);
+      for (var c = 0; c < 169; c++) { Ve[p][c] *= nv.pr[c * 4 + ai]; Vm[p][c] *= sm[c * 4 + ai]; }
+    }
+    for (q = 0; q < K; q++) if (Ve[q]) {
+      var me1 = vsum(Ve[q]), mm1 = vsum(Vm[q]);
+      if (!(me1 > 0) || !(mm1 > 0)) return null;
+      for (c = 0; c < 169; c++) { Ve[q][c] /= me1; Vm[q][c] /= mm1; }
+    }
+    // does any opponent have gated evidence at a node of this subtree? (cheap probe: the role stats of live opponents)
+    if (!opts.force && !ctx.moved) {
+      var anyD = false;
+      for (q = 0; q < K && !anyD; q++) if (Ve[q]) ['fi', 'sf', 'bl', 'li', 'vo', 'bo', 'v3', 'v4', 'vj'].forEach(function (r) { if (!anyD && pfxRoleDelta(ctx.W, real[q], r, ctx.bucket[q])) anyD = true; });
+      if (!anyD) return null;
+    }
+    var out = { eq: {}, model: {}, acts: [], n: 0 };
+    for (var a = 0; a < 4; a++) {
+      if (!here.has[a]) continue;
+      var t = TL[a], to = t === 'r' ? opts.myTo : 0, s1 = tApply(s, me, t, to, here.rTo || to, S);
+      out.acts.push(t);
+      out.eq[t] = pfxWalk(ctx, s1, key(toks, toks.length) + t, Ve, false);
+      out.model[t] = pfxWalk(ctx, s1, key(toks, toks.length) + t, Vm, true);
+    }
+    out.n = ctx.nUsed; out.moved = ctx.moved; out.ms = Date.now() - t0;
+    return out;
+  }
+  /* chartCallOff: the jammer's gated jam frequency at its jam node from its pooled role stat (null = no evidence) */
+  function pfxJamRole(game, toks, J, effBB) {
+    var st = game.state, j = -1, q;
+    for (q = toks.length - 1; q >= 0; q--) if (toks[q].t === 'r' || toks[q].t === 'a') { j = q; break; }
+    if (j < 0 || toks[j].t !== 'a' || toks.spare > 0 || toks.mapped) return null;
+    var effB = effStackStart(st, J.s) / st.bb, rp = pfxReplay(st, toks, j, effB);
+    if (!rp) return null;
+    var p = tNext(rp.s); if (p < 0) return null;
+    var D = pfxDelta(pfxStat(game.world(), J.s, tRole(rp.s, p, effB) + '@' + jamBucket(effB)));
+    if (!D || !D.d[3]) return null;
+    return sigm(logit(J.f0) + D.d[3]);
+  }
+  function pfxBudget(game, bot) {
+    var st = game.state, S = store(game.world()), w = bot.p.exploitWeight || 0;
+    if (!S.pfxB) S.pfxB = { k: 0, h0: st.handNo || 0, loan0: clamp(PFX.loanK * w, 0.05, 0.25) * (st.hand.startStacks[bot.seat] / st.bb), spent: 0, credited: 0, n: 0 };
+    var B = S.pfxB; B.loan = B.loan0 * Math.pow(PFX.loanDecay, Math.max(0, (st.handNo || 0) - B.h0));
+    return B;
+  }
+  /* piKL over the chart probabilities pr (f/c/r/a, modified in place) for the legal keys */
+  function pfxExploit(bot, game, toks, cls, effBB, ante, pr, keys, notes) {
+    var w = CONFIG.noExploit ? 0 : bot.p.exploitWeight || 0;
+    if (w <= 0.01) return;
+    var st = game.state, h = st.hand, L = En.legal(st), myTo = 0;
+    if (keys.indexOf('r') >= 0) myTo = legalTo(L, raiseSize(st, h, bot.seat, toks, effBB, ante, game, bot)) / st.bb;
+    var Q;
+    try { Q = pfxQ(game, bot.seat, toks, cls, effBB, ante, { myTo: myTo }); } catch (e) { Q = null; }
+    if (!Q || !Q.moved) return;
+    var ks = keys.filter(function (t) { return Q.acts.indexOf(t) >= 0; });
+    if (ks.length < 2) return;
+    var s0 = {}, tot = 0, bestM = -1e18;
+    ks.forEach(function (t) { tot += pr[t] || 0; if (Q.model[t] > bestM) bestM = Q.model[t]; });
+    if (!(tot > 0)) return;
+    ks.forEach(function (t) { s0[t] = (pr[t] || 0) / tot; });
+    var dl = {}, tau = {};
+    ks.forEach(function (t) {
+      var d = Q.model[t] - Q.eq[t];
+      if (Q.model[t] + PFX.tol < bestM) d = Math.min(d, Q.model[t] - bestM + PFX.tol);
+      dl[t] = d;
+      tau[t] = s0[t] + (s0[t] < PFX.tauFloor && d > PFX.tauGain && Q.model[t] + PFX.tol >= bestM ? PFX.tauFloor : 0);
+    });
+    var conf = Q.n / (Q.n + Math.max(3, (bot.p.adaptHands || 60) / 5)), inv0 = w * conf / PFX.lamK;
+    function pol(inv) {
+      var o = {}, t2 = 0, mx = -1e18;
+      ks.forEach(function (t) { if (tau[t] > 0) mx = Math.max(mx, inv * dl[t]); });
+      ks.forEach(function (t) { o[t] = tau[t] > 0 ? tau[t] * Math.exp(inv * dl[t] - mx) : 0; t2 += o[t]; });
+      ks.forEach(function (t) { o[t] /= t2; });
+      return o;
+    }
+    function expo(pi) { var e = 0; ks.forEach(function (t) { e += (s0[t] - pi[t]) * Q.eq[t]; }); return Math.max(0, e); }
+    function gain(pi) { var g = 0; ks.forEach(function (t) { g += (pi[t] - s0[t]) * Q.model[t]; }); return g; }
+    var B = pfxBudget(game, bot), avail = PFX.capFrac * (B.loan + Math.max(0, B.k)), pi = pol(inv0), e = expo(pi), sc = 1;
+    if (e > avail) { // shrink the deviation until it fits the budget
+      var lo = 0, hi = 1;
+      for (var it = 0; it < 18; it++) { var mid = (lo + hi) / 2; if (expo(pol(inv0 * mid)) > avail) hi = mid; else lo = mid; }
+      sc = lo; pi = pol(inv0 * sc); e = expo(pi);
+    }
+    var g = gain(pi);
+    B.k += PFX.rho * Math.max(0, g) - e; B.spent += e; B.credited += PFX.rho * Math.max(0, g); B.n++;
+    ks.forEach(function (t) { pr[t] = pi[t] * tot; });
+    if (P.EliteDiag) P.EliteDiag.pfx = { s0: s0, pi: pi, eq: Q.eq, model: Q.model, n: Q.n, conf: conf, e: e, g: g, sc: sc, B: B.loan + B.k, ms: Q.ms };
+    var mv = 0; ks.forEach(function (t) { mv = Math.max(mv, Math.abs(pi[t] - s0[t])); });
+    if (mv > 0.05) notes.push('preflop read (n=' + Math.round(Q.n) + '): ' + ks.map(function (t) { return t + ' ' + Math.round(s0[t] * 100) + '->' + Math.round(pi[t] * 100) + '%'; }).join(', ') + (sc < 1 ? ' (budget-capped)' : ''));
+  }
+  /* afterHand: one opportunity per chart node a seat acted at (role stats above); plus, for open-limpers the chart treats
+     as dead money (non-blind limps), how they answered a raise after limping ('ol': decayed [n, fold, call, raise]) */
+  function pfxRecord(game, st, toks) {
+    var W = game.world(), bb = st.bb, dec = PFX.decay, K = toks.K, h = st.hand;
+    if (toks.spare > 0 || toks.mapped) return;
+    var arr = {}, sPast = tState(K), limped = {};
+    for (var i = 0; i < toks.length; i++) {
+      var tk = toks[i];
+      if (tk.ghost) continue;
+      if (tk.seat >= 0 && limped[tk.seat]) break; // a dead-money limper acting again: the rest is off the map
+      if (tk.limp) limped[tk.seat] = 1;
+      var p = tNext(sPast); if (p < 0) break;
+      var effB = effStackStart(st, Math.max(0, tk.seat)) / bb, sB = sPast;
+      sPast = tApply(sPast, p, tk.t, tk.t === 'r' ? (tk.to || 0) / bb : 0, 0, effB);
+      if (tk.seat < 0 || tk.limp) continue;
+      var nv = pfxVec(st, toks, i, effB, st.ante > 0);
+      if (!nv) break;
+      var w = arr[tk.seat] || (arr[tk.seat] = (function () { var x = new Float64Array(169); for (var c = 0; c < 169; c++) x[c] = C.CLASS_COMBOS[c]; return x; })());
+      var f = [0, 0, 0, 0], Wt = 0, c, a;
+      for (c = 0; c < 169; c++) { Wt += w[c]; for (a = 0; a < 4; a++) f[a] += w[c] * nv.pr[c * 4 + a]; }
+      if (Wt > 0) {
+        var pj = prof(W, tk.seat), rk = tRole(sB, p, effB) + '@' + jamBucket(effB);
+        pj.pc = pj.pc || {};
+        var e = pj.pc[rk] || (pj.pc[rk] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), ai = TI[tk.t];
+        e[0] = e[0] * dec + 1;
+        for (a = 0; a < 4; a++) { var fa = f[a] / Wt; e[1 + a] = e[1 + a] * dec + (a === ai ? 1 : 0); e[5 + a] = e[5 + a] * dec + fa; e[9 + a] = e[9 + a] * dec + fa * (1 - fa); }
+      }
+      for (c = 0; c < 169; c++) w[c] *= nv.pr[c * 4 + TI[tk.t]];
+    }
+    // dead-money limpers facing a raise: their first answer (from the raw action list)
+    var raised = false, lim = {}, done = {};
+    h.actions.forEach(function (a2) {
+      if (a2.street !== 0 || a2.seat < 0 || a2.type === 'sb' || a2.type === 'bb' || a2.type === 'ante' || a2.type === 'return' || a2.type === 'deal') return;
+      if (!raised && a2.type === 'call' && a2.raiseNum === 0 && a2.seat !== h.sbSeat && a2.seat !== h.bbSeat) { lim[a2.seat] = 1; return; }
+      if (a2.type === 'raise' || a2.type === 'bet') { if (raised && lim[a2.seat] && !done[a2.seat]) { upd(a2.seat, 3); } raised = true; return; }
+      if (raised && lim[a2.seat] && !done[a2.seat]) upd(a2.seat, a2.type === 'fold' ? 1 : 2);
+    });
+    function upd(seat, k) {
+      done[seat] = 1;
+      var pj = prof(W, seat), rk = 'ol@' + jamBucket(effStackStart(st, seat) / bb);
+      pj.pc = pj.pc || {};
+      var e = pj.pc[rk] || (pj.pc[rk] = [0, 0, 0, 0]);
+      for (var q = 0; q < 4; q++) e[q] *= dec;
+      e[0] += 1; e[k] += 1;
+    }
+  }
+  /* iso-raise size over limpers: a limper that (provably) rarely folds to the iso is charged more, one that over-folds
+     gets a cheaper raise. On-chart SB limpers: their 'li' role shift on folding; dead-money limpers: their 'ol' fold rate,
+     gated by a 95% Wilson interval around 50%. Returns a multiplier on the raise increment (1 = the chart's size). */
+  function pfxIsoMult(game, bot, toks) {
+    if (CONFIG.noExploit || !pfxOn() || !game || !bot) return 1;
+    var w = bot.p.exploitWeight || 0, st = game.state, ds = [], W = game.world();
+    toks.forEach(function (t) {
+      if (t.seat < 0 || !(t.t === 'c' || t.limp)) return;
+      var b = jamBucket(effStackStart(st, t.seat) / st.bb);
+      if (t.limp) {
+        var e = pfxStat(W, t.seat, 'ol@' + b);
+        if (e && e[0] >= 5) { var ci = wilson(e[1], e[0]); ds.push(ci[1] < 0.5 ? logit(ci[1]) : ci[0] > 0.5 ? logit(ci[0]) : 0); }
+      } else {
+        var D = pfxDelta(pfxStat(W, t.seat, 'li@' + b));
+        if (D) ds.push(D.d[0]);
+      }
+    });
+    if (!ds.length) return 1;
+    var d = 0; ds.forEach(function (x) { d += x; }); d /= ds.length;
+    return 1 + Math.min(1, 2 * w) * 0.25 * clamp(-d, -1, 2);
+  }
+
   function postflopDecide(bot, game, rng, notes) {
     var st = game.state, h = st.hand, L = En.legal(st), two = hu(h);
     if (!two) {
@@ -877,19 +1532,26 @@
       tag(nLive >= 4 ? 'post:fallback:multiway4' : 'post:fallback:multiway'); return null;
     }
     var bd = budget(game, 'decide', h.street);
-    var sol = solveFor(game, bot.seat, bd.iters, bd.ms, bot, false), pub = sol;
+    // Phase 2: is there anything to exploit at this decision (gadget weight / spot locks)? Then the plain solve also
+    // prices the opponent's best response (budget) and leaves part of the turn to the exploit solve (browser)
+    var oi2 = oopIp(h, two), me2 = oi2[0] === bot.seat ? 0 : 1, xp = exploitPlan(game, bot, oi2, me2), xa = xp && !xp.none ? xp : null;
+    var x0 = xa ? { br: P2.budget, share: 1 / (1 + P2.exploitFrac) } : null;
+    var sol = solveFor(game, bot.seat, bd.iters, bd.ms, bot, false, x0), pub = sol;
     if (!sol) { tag('post:fallback:no-beliefs'); return null; }
     var hole = h.holes[bot.seat], combo = C.comboIndex(hole[0], hole[1]);
     var probs = sol.rootProbs(combo), forced = false;
     if (CONFIG.alwaysForce) probs = null; // investigation knob (bench only): decide from a forced solve every time
     if (!probs) { // our hand fell outside the solved list: re-solve with it forced in (for this decision only)
       var bf = budget(game, 'decide', h.street, CONFIG.forcedFrac);
-      sol = solveFor(game, bot.seat, bf.iters, bf.ms, bot, true); forced = true;
+      sol = solveFor(game, bot.seat, bf.iters, bf.ms, bot, true, x0); forced = true;
       probs = sol && sol.rootProbs(combo);
     }
     if (!probs) { tag('post:fallback:combo-pruned'); return null; }
-    tag((forced ? 'post:solver:forced' : 'post:solver') + (sol.safe ? ':safe' : ''));
     var rawProbs = probs.slice();
+    var X = xa ? exploitDecide(game, bot, sol, probs, combo, xa, oi2, me2, L) : null;
+    if (xp) p2Commit(game, bot, xp, X, oi2[1 - me2], L, notes);
+    if (X && X.t > 0) probs = X.probs;
+    tag((forced ? 'post:solver:forced' : 'post:solver') + (sol.safe ? ':safe' : '') + (X && X.t > 0 ? ':x' : ''));
     var acts = sol.tree.root.acts, mods = gearMods(bot), lean = (bot.p.aggTilt || 0) + (mods.aggr - 1);
     if (lean) {
       probs = probs.map(function (p, a) { var k = acts[a].kind; return (k === 'bet' || k === 'raise' || k === 'allin') ? p * (1 + lean) : p; });
@@ -897,7 +1559,7 @@
     }
     var a = sample(probs, rng), A = acts[a];
     // sol = the public-information solve (used for our own range update); decSol = the one we decided from
-    store(game.world()).lastSolve = { handId: h.id, actionIndex: h.actions.length, actor: bot.seat, sol: pub, decSol: sol };
+    store(game.world()).lastSolve = { handId: h.id, actionIndex: h.actions.length, actor: bot.seat, sol: pub, decSol: sol, xsol: X && X.t > 0 ? xsolOf(pub, X) : null };
     notes.push('solved ' + sol.t + ' it/' + sol.ms + 'ms, ' + sol.H[0].n + 'v' + sol.H[1].n + ' hands');
     var out = { probs: {}, cls: A.kind === 'fold' ? 'fold' : (A.kind === 'check' || A.kind === 'call') ? (L.toCall > 0 ? 'call' : 'check') : 'raise', solver: true };
     acts.forEach(function (x, i) { var nm = x.kind + (x.to && x.kind !== 'call' && x.kind !== 'check' ? ' ' + x.to : ''); out.probs[nm] = +(probs[i]).toFixed(3); });
@@ -906,7 +1568,44 @@
     else out.action = { type: 'raise', to: legalTo(L, A.to) };
     out.frac = A.to ? (A.to - L.myBet) / Math.max(1, L.pot) : 0;
     out.solverInfo = { raw: rawProbs.map(function (p) { return +p.toFixed(3); }), it: sol.t, ms: sol.ms, hands: [sol.H[0].n, sol.H[1].n], forced: forced, safe: !!sol.safe };
+    if (X) out.solverInfo.p2 = { t: +X.t.toFixed(3), eps: +(X.eps / st.bb).toFixed(3), gainBB: +(X.gain / st.bb).toFixed(4), it: X.it, final: X.probs.map(function (p) { return +p.toFixed(3); }) };
     return out;
+  }
+  /* after an exploit decision (all solves done): spend the budget, update the lock hysteresis, dev log (P.EliteDiag) */
+  function p2Commit(game, bot, xp, X, opp, L, notes) {
+    var om = OMof(game.world(), opp), bb = game.state.bb, k;
+    (xp.evk || []).forEach(function (q) { if (xp.lk[q]) om.lk[q] = 1; else delete om.lk[q]; }); // lock hysteresis
+    if (X && X.t > 0) { var sp = X.t * X.eps; om.bud.k -= sp; om.bud.s += sp; om.bud.n++; }
+    if (X) notes.push('exploit ' + (xp.desc || []).join(', ') + ' | t ' + X.t.toFixed(2) + ' eps ' + (X.eps / bb).toFixed(2) + 'bb gain ' + (X.gain / bb).toFixed(3) + 'bb');
+    var D = P.EliteDiag;
+    if (D) {
+      var h = game.state.hand, cp = om.cp;
+      var rec = { hand: h.id, street: h.street, seat: bot.seat, opp: opp, leaks: P.OppModel.leaks(om, archOf(game, opp), 3), plan: xp.desc || [], pg: xp.pg || 0,
+        conf: +(xp.conf || 0).toFixed(3), tilt: cp.score, tiltDir: cp.dir, budgetBB: +((loanOf(game, om, bot) + Math.max(0, om.bud.k)) / bb).toFixed(2),
+        giftsBB: +(om.bud.g / bb).toFixed(2), spentBB: +(om.bud.s / bb).toFixed(2) };
+      if (X) { rec.t = +X.t.toFixed(3); rec.epsBB = +(X.eps / bb).toFixed(3); rec.allowBB = +(X.allow / bb).toFixed(3); rec.evGainBB = +(X.gain / bb).toFixed(4); rec.eq = X.s1 && X.probs ? null : null; rec.final = X.probs.map(function (p) { return +p.toFixed(3); }); }
+      D.p2 = D.p2 || []; D.p2.push(rec); if (D.p2.length > 5000) D.p2.shift();
+      if (D.onP2) D.onP2(rec);
+    }
+  }
+  /* the exploit-adjusted root policy of every hand of the public solve (for evaluators that best-respond to Elite's real
+     policy, e.g. LBR: lastSolve.xsol): same piKL / budget mix as the decision, per hand, from the exploit solve's values */
+  function xsolOf(pub, X) {
+    var cache = null;
+    return { forced: false, tree: pub.tree, H: pub.H, rootRangeStrategy: function () {
+      if (cache) return cache;
+      var rr = pub.rootRangeStrategy(), Hh = rr.H, A = rr.A, s1 = X.sol1, E = evOf(s1), R1 = s1.rootRangeStrategy(), H1 = R1.H, st = new Float64Array(Hh.n * A), x, a;
+      for (x = 0; x < Hh.n; x++) {
+        var y = H1.map[Hh.combo[x]], s0 = [], q = [], mq = -1e18, tot = 0, pi = [];
+        for (a = 0; a < A; a++) s0.push(rr.st[x * A + a]);
+        if (y < 0 || !E || E.length !== A) { for (a = 0; a < A; a++) st[x * A + a] = s0[a]; continue; }
+        for (a = 0; a < A; a++) { q.push(E[a][y]); if (q[a] > mq) mq = q[a]; }
+        for (a = 0; a < A; a++) { var s1a = R1.st[y * A + a], v = X.maxSpeed ? s1a : ((1 - X.kap) * s0[a] + X.kap * s1a) * Math.exp((q[a] - mq) / X.lam); pi.push(v); tot += v; }
+        for (a = 0; a < A; a++) st[x * A + a] = (1 - X.t) * s0[a] + X.t * (tot > 0 ? pi[a] / tot : s0[a]);
+      }
+      cache = { H: Hh, A: A, st: st, acts: rr.acts };
+      return cache;
+    } };
   }
 
   /* 3-way pot: depth-limited 3-player solve rooted at the start of the street (Solver3), the street's actions replayed.
@@ -995,11 +1694,11 @@
     var RT = P.EliteRT && P.EliteRT.seat === bot.seat && P.EliteRT.plan ? P.EliteRT.plan : null;
     if (!res) {
       var fb = fallback(bot, game); fb.meta.path = path;
-      if (RT) fb.think = thinkFinal(RT, bot, game, { cls: fb.meta.cls, frac: fb.action.to ? (fb.action.to - En.legal(st).myBet) / Math.max(1, En.legal(st).pot) : 0 });
+      fb.think = RT ? thinkFinal(RT) : thinkTime(bot, game, null, rng); // never the reads engine's difficulty-dependent timing
       return fb;
     }
     var L = En.legal(st);
-    var think = RT ? thinkFinal(RT, bot, game, res) : thinkTime(bot, game, res, rng);
+    var think = RT ? thinkFinal(RT) : thinkTime(bot, game, res, rng);
     return {
       action: res.action, think: think,
       meta: { eq: null, eqTrue: null, probs: res.probs, notes: notes, forced: false, cls: res.cls, street: h.street, potBB: L.pot / st.bb, tilt: bot.psyche.tilt, opts: [],
@@ -1007,48 +1706,37 @@
     };
   }
 
-  /* ------------------------------------------------------------------ timing: public information only */
-  function thinkTime(bot, game, res, rng) {
-    var st = game.state, h = st.hand, L = En.legal(st), style = bot.p.timing || 'flat';
-    var potBB = L.pot / st.bb, med = 2200;
-    if (h.street === 0) med = L.toCall > st.bb ? 2300 : 1600;
-    else med = 2000 + 350 * h.street;
-    if (L.toCall > 0 && h.street > 0) med *= 1.15;
-    if (potBB > 25) med *= 1.25;
-    if (style === 'ghost') return Math.round(rng.lognormal(med, 0.18));          // fixed distribution per street
-    if (style === 'fast') med *= 0.75;
-    if (style === 'showman') {
-      // early on its timing "tells" are genuine (quick when weak, slow when strong); later they are reversed
-      var early = st.handNo < 40, strong = res.cls === 'raise' && (res.frac || 0) >= 0.6;
-      if (h.street > 0) med *= (early ? (strong ? 1.5 : 0.75) : (strong ? 0.75 : 1.5));
-    }
-    var ms = rng.lognormal(med, 0.3);
+  /* ------------------------------------------------------------------ timing: no information at all (Phase 2 flat timing)
+     Elite's think time is statistically independent of its hand, its action, the decision's difficulty and the solve:
+     it is drawn from a per-style distribution that depends on nothing but randomness (one lognormal from the decision
+     RNG, as before, so the RNG stream is unchanged, plus a private stream seeded from the bot's own seed and public
+     counters) and a slow per-bot "tempo" drift over hand numbers. Not even street, pot or facing-a-bet move it: those
+     are public, but they correlate with what the bot holds and does, so they would make think time and action
+     dependent. Human-like texture comes from the mixture: a long right tail (re-checking), occasional quick actions and,
+     for the showman, theatrical tanks and snaps - all at random. research/elite-diagnosis.md "Phase 2 preflop
+     exploitation" (flat timing; sim/bench/diag/timing_mi.js measures correlation and mutual information). */
+  var TSTYLE = {
+    flat:    { med: 2100, sig: 0.30, tail: 0.05, snap: 0.04, tank: 0 },
+    fast:    { med: 1500, sig: 0.28, tail: 0.04, snap: 0.06, tank: 0 },
+    ghost:   { med: 2000, sig: 0.12, tail: 0, snap: 0, tank: 0 },
+    showman: { med: 2300, sig: 0.42, tail: 0.04, snap: 0.10, tank: 0.10 }
+  };
+  function thinkDraw(bot, game, rng) {
+    var st = game.state, h = st.hand, T = TSTYLE[bot.p.timing] || TSTYLE.flat;
+    var z = rng.lognormal(1, T.sig); // the decision RNG's single draw (same consumption as the old timing)
+    var pr = new P.RNG(((game.botSeed || 7) ^ Math.imul((st.handNo || 0) + 1, 0x9e3779b1) ^ Math.imul((h ? h.actions.length : 0) + 7, 0x85ebca6b) ^ 0x51ed27) >>> 0);
+    var tempo = Math.exp(0.12 * Math.sin(2 * Math.PI * ((st.handNo || 0) / 41 + ((game.botSeed || 7) % 1000) / 1000)));
+    var ms = T.med * tempo * z, u = pr.next();
+    if (u < T.snap) ms = 950 + pr.int(500);                                   // a quick click
+    else if (u < T.snap + T.tank) ms = 3800 + pr.int(4200);                   // a theatrical tank
+    else if (u < T.snap + T.tank + T.tail) ms += 1500 + pr.int(3000);        // double-checking
     return Math.round(Math.max(900, Math.min(ms, 9000)));
   }
-  /* Browser only (js/ai/compute.js): the same think-time distribution as thinkTime, drawn when the bot's turn starts so
-     that the search can run for it. Public information only, never the hand or the solve: plan.min is a lower bound of
-     the final think time (showman's action-dependent factor is applied after the decision, thinkFinal). */
-  function thinkPlan(bot, game) {
-    var st = game.state, h = st.hand, L = En.legal(st), style = bot.p.timing || 'flat', rng = game.aiRng;
-    var potBB = L.pot / st.bb, med = 2200;
-    if (h.street === 0) med = L.toCall > st.bb ? 2300 : 1600;
-    else med = 2000 + 350 * h.street;
-    if (L.toCall > 0 && h.street > 0) med *= 1.15;
-    if (potBB > 25) med *= 1.25;
-    if (style === 'ghost') { var g = Math.round(rng.lognormal(med, 0.18)); return { ms: g, min: g }; }
-    if (style === 'fast') med *= 0.75;
-    var raw = rng.lognormal(med, 0.3), lo = style === 'showman' && h.street > 0 ? 0.75 : 1;
-    return { raw: raw, style: style, min: Math.round(Math.max(900, Math.min(raw * lo, 9000))) };
-  }
-  function thinkFinal(plan, bot, game, res) {
-    if (plan.ms !== undefined) return plan.ms;
-    var st = game.state, f = 1;
-    if (plan.style === 'showman' && st.hand.street > 0) {
-      var early = st.handNo < 40, strong = res.cls === 'raise' && (res.frac || 0) >= 0.6;
-      f = early ? (strong ? 1.5 : 0.75) : (strong ? 0.75 : 1.5);
-    }
-    return Math.round(Math.max(900, Math.min(plan.raw * f, 9000)));
-  }
+  function thinkTime(bot, game, res, rng) { return thinkDraw(bot, game, rng); }
+  /* Browser only (js/ai/compute.js): the think time is drawn when the bot's turn starts so that the search can run for it.
+     It is final at that point (nothing about the decision changes it); plan.min = plan.ms is kept for compute.js. */
+  function thinkPlan(bot, game) { var ms = thinkDraw(bot, game, game.aiRng); return { ms: ms, min: ms }; }
+  function thinkFinal(plan) { return plan.ms !== undefined ? plan.ms : Math.round(Math.max(900, Math.min(plan.raw || 2000, 9000))); }
 
   /* ------------------------------------------------------------------ end of hand: opponent profiling (tilt, image) */
   function afterHand(game) {
@@ -1067,6 +1755,7 @@
     // per-node jam frequency (chartCallOff): at every chart node a seat acted at, one decayed opportunity, and a jam if
     // it went all-in there; keyed by the chart key and a depth bucket of its effective starting stack
     var toksH = pfHistory(st), dec = CONFIG.pfJamDecay || 0.97;
+    if (toksH && pfxOn()) { try { pfxRecord(game, st, toksH); } catch (e) { /* never let the read break a hand */ } }
     if (toksH) toksH.forEach(function (t, i) {
       if (t.seat < 0 || t.ghost) return;
       var pj = prof(W, t.seat), kk = key(toksH, i) + '@' + jamBucket(effStackStart(st, t.seat) / st.bb);
@@ -1102,6 +1791,15 @@
       pr.tilt = recent && score >= 1.0 ? clamp(score / 2.2, 0, 1) : pr.tilt * 0.85;
       if (pr.tilt < 0.05) pr.tilt = 0;
     }
+    // Phase 2 node model of every opponent in the hand: decay, counts, showdowns, timing, change point; the gifts estimated
+    // during the hand are corrected with the real hand when it was shown
+    if (p2on()) for (var s3 = 0; s3 < h.p.length; s3++) {
+      if (s3 === game.seat || !h.p[s3].inHand) continue;
+      var om3 = OMof(W, s3), hc3 = h.holes[s3], sh3 = !res.uncontested && res.shown.indexOf(s3) >= 0 && hc3 ? C.comboIndex(hc3[0], hc3[1]) : -1;
+      P.OppModel.endHand(om3, h, s3, sh3, prof(W, s3).lastBig === st.handNo);
+      if (sh3 >= 0 && S.hand && S.hand.id === h.id && S.hand.gifts) S.hand.gifts.forEach(function (g) { if (g.seat === s3) { var d = g.gap[sh3] - g.est; om3.bud.k += d; om3.bud.g += d; } });
+      om3.bud.k = Math.round(om3.bud.k * 100) / 100; om3.bud.g = Math.round(om3.bud.g * 100) / 100; om3.bud.s = Math.round(om3.bud.s * 100) / 100;
+    }
     // image: this bot showed down a river bluff (its own image only)
     if (!res.uncontested && h.board.length === 5) {
       var strs = P.Equity.comboStrengths(h.board);
@@ -1124,5 +1822,5 @@
     }
   }
 
-  P.Elite = { CONFIG: CONFIG, decide: decide, thinkPlan: thinkPlan, preAct: preAct, postAct: postAct, afterHand: afterHand, chart: chart, pfHistory: pfHistory, extraSeats: extraSeats, pfRangeOf: pfRangeOf, harmonic: harmonic, prof: prof };
+  P.Elite = { CONFIG: CONFIG, decide: decide, thinkPlan: thinkPlan, preAct: preAct, postAct: postAct, afterHand: afterHand, chart: chart, pfHistory: pfHistory, extraSeats: extraSeats, pfRangeOf: pfRangeOf, harmonic: harmonic, prof: prof , pfx: { delta: pfxDelta, Q: pfxQ, stat: pfxStat, record: pfxRecord, tilt: pfxTilt }};
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));

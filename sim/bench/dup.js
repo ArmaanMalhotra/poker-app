@@ -18,6 +18,21 @@
    cfg      Stage 2.2 search switches, key:value list into P.Elite.CONFIG.search (leaf:eq, safe:off, three:false, ...)
    oldjs    directory holding an older solver.js + elite.js (e.g. `git archive HEAD js`): `old` can then be used as
             target or opponent (old Elite, loaded side by side in its own namespace, also iteration-capped)
+   Phase 2 (long-memory exploitation bench; all optional, defaults reproduce the Phase 0/1 runs):
+   hands    the session length. Opponent models (Elite's per-bot store, HUD stats, scripted bots' own state) live for
+            the whole replay, so hands=500..2000 is a long-memory session per (opponent, seat rotation); every replay
+            of the same deal sequence is a fresh long session. Stacks still reset every hand (cash style).
+   sopt     options for the scripted bots, key:value list (tiltWin, tiltLoss, tiltLen, tiltold, stab, switch)
+   tgtconf  Elite CONFIG overrides (top-level keys) for the target seat only, key:value list
+   oppconf  Elite CONFIG overrides for the opponent Elite seats only (opp=elite / old); opp=eq is opp=elite with
+            noExploit:true (equilibrium-only Elite), merged with oppconf
+   curve    bucket size B: bb/100 (dup + AIVAT) by hand index within the session, buckets [0,B), [B,2B), ...
+   memcheck 1: verify the long-memory duplicate structure (target seat per replay, identical cards per deal across
+            replays, Elite's per-opponent hand counts grow 1 per hand and restart with each replay, scripted state fresh)
+   ediag    1: install P.EliteDiag and aggregate every field Elite logs there (and unknown decision-meta fields) on the
+            target's decisions: numbers -> mean/min/max, strings -> counts, arrays drained in place (tolerant reader)
+   tiltthr  thresholds for the tilt-detection precision/recall (default 0.15,0.25,0.4); tiltkey = profile field to read.
+            Tilt metrics are produced automatically when the opponent is s:tilter.
    Reports bb/100 for the target with 95% CIs: naive (seat-hands as iid), duplicate, duplicate + all-in EV,
    duplicate + AIVAT-lite chance correction (lib.js: aivatCorrections). */
 load('sim/bench/lib.js');
@@ -33,6 +48,55 @@ load('sim/bench/lbr.js');
   // investigation: econf=key:value,... sets P.Elite.CONFIG directly (e.g. econf=forcedFrac:1,alwaysForce:true)
   if (A.econf) A.econf.split(',').forEach(function (kv) { var p = kv.split(':'), v = p.slice(1).join(':'); try { v = JSON.parse(v); } catch (e) { } P.Elite.CONFIG[p[0]] = v; });
   var DET = A.det !== '0', CAPS = +(A.caps || 1), EB = DET ? { iterCap: true, capScale: CAPS } : null;
+  // Phase 2 options
+  var SOPT = BENCH.parseKV(A.sopt), TGTCONF = A.tgtconf ? BENCH.parseKV(A.tgtconf) : null, OPPCONF = A.oppconf ? BENCH.parseKV(A.oppconf) : null;
+  if (OPP === 'eq') { OPP = 'elite'; OPPCONF = OPPCONF || {}; if (OPPCONF.noExploit === undefined) OPPCONF.noExploit = true; }
+  if (TGTCONF || OPPCONF) BENCH.installSeatConf();
+  var CURVE = +(A.curve || 0), MEMCHECK = A.memcheck === '1', EDIAG = A.ediag === '1';
+  var TILT_THR = (A.tiltthr || '0.15,0.25,0.4').split(',').map(Number), TILTKEY = A.tiltkey || null;
+  var ediagAgg = {}, ediagN = 0, KNOWN_D = { path: 1, pfx: 1, kind: 1, combo: 1, pfK: 1, pfMapped: 1, pfmap: 1, onDecision: 1 };
+  var KNOWN_META = { eq: 1, eqTrue: 1, probs: 1, notes: 1, forced: 1, cls: 1, street: 1, potBB: 1, tilt: 1, opts: 1, path: 1, solver: 1 };
+  function aggField(name, v) {
+    var a = ediagAgg[name] || (ediagAgg[name] = { n: 0 });
+    a.n++;
+    if (typeof v === 'number') { if (!isFinite(v)) return; a.sum = (a.sum || 0) + v; a.min = a.min === undefined ? v : Math.min(a.min, v); a.max = a.max === undefined ? v : Math.max(a.max, v); return; }
+    var key = typeof v === 'string' || typeof v === 'boolean' ? String(v) : (function () { try { return JSON.stringify(v).slice(0, 80); } catch (e) { return '?'; } })();
+    a.vals = a.vals || {}; if (a.vals[key] !== undefined || Object.keys(a.vals).length < 40) a.vals[key] = (a.vals[key] || 0) + 1; else a.other = (a.other || 0) + 1;
+  }
+  function scanObj(prefix, o, known) {
+    for (var k in o) {
+      if (known && known[k]) continue;
+      var v = o[k];
+      if (v === undefined || v === null || typeof v === 'function') continue;
+      if (Array.isArray(v)) {
+        for (var i = 0; i < v.length && i < 200; i++) {
+          var el = v[i];
+          if (el && typeof el === 'object' && !Array.isArray(el)) { // a log record: aggregate its fields (skip other seats' records)
+            if (typeof el.seat === 'number' && el.seat !== tgtSeat) continue;
+            for (var ek in el) {
+              if (ek === 'hand' || ek === 'seat') continue;
+              var ev = el[ek];
+              if (ev === null || ev === undefined || typeof ev === 'function') continue;
+              if (Array.isArray(ev) && ev.length && ev[0] && typeof ev[0] === 'object') { // e.g. leaks: [{what, ...}, ...] -> top entry's label
+                var lab = ev[0].what || ev[0].name || ev[0].key;
+                if (lab !== undefined) { aggField(prefix + k + '[].' + ek + '.top', String(lab)); continue; }
+              }
+              aggField(prefix + k + '[].' + ek, ev);
+            }
+          } else aggField(prefix + k + '[]', el);
+        }
+        if (prefix === 'D.') v.length = 0; // drained in place (the logger keeps pushing to the same array)
+        continue;
+      }
+      if (typeof v === 'object') { for (var k2 in v) { var v2 = v[k2]; if (v2 !== null && typeof v2 !== 'function' && typeof v2 !== 'object') aggField(prefix + k + '.' + k2, v2); else if (v2 && typeof v2 === 'object') aggField(prefix + k + '.' + k2, v2); } continue; }
+      aggField(prefix + k, v);
+    }
+  }
+  if (EDIAG) {
+    P.EliteDiag = { onDecision: function (x) {
+      try { if (!x || !x.bot || x.bot.seat !== tgtSeat || curGame.bots[tgtSeat] !== x.bot) return; ediagN++; scanObj('D.', P.EliteDiag, KNOWN_D); } catch (e) { aggField('readerError', String(e).slice(0, 60)); }
+    } };
+  }
   var OLD = A.oldjs ? BENCH.loadOld(A.oldjs, DET ? null : 'clock', CAPS) : null;
   var ELITE_ARCHS = P.Archetypes.BY_TIER.elite;
   function tierPolicy(spec, b, k) {
@@ -43,10 +107,11 @@ load('sim/bench/lbr.js');
     var arch = parts[1] || list[(b + k) % list.length];
     return { tier: tier, arch: arch, label: (impl ? 'old' : tier) + ':' + arch, impl: impl };
   }
+  function withConf(pol, conf) { if (conf) pol.conf = conf; return pol; }
   function oppPolicy(b, k) {
-    if (OPP.indexOf('s:') === 0) { var kind = OPP.slice(2); return { factory: function (P, seat, g) { return SCRIPTED.make(kind, P, seat, g, BENCH.mix(SEED, b * 31 + k)); }, name: 's:' + kind, label: 's:' + kind }; }
+    if (OPP.indexOf('s:') === 0) { var kind = OPP.slice(2); return { factory: function (P, seat, g) { return SCRIPTED.make(kind, P, seat, g, BENCH.mix(SEED, b * 31 + k), SOPT); }, name: 's:' + kind, label: 's:' + kind }; }
     if (OPP.indexOf('lbr:') === 0) { var set = OPP.slice(4); return { factory: function (P, seat, g) { return LBR.make(set, P, seat, g, BENCH.mix(SEED, b * 37 + k)); }, name: 'lbr:' + set, label: 'lbr:' + set }; }
-    return tierPolicy(OPP, b, k);
+    return withConf(tierPolicy(OPP, b, k), OPPCONF);
   }
   var K = BLOCKS * H;
   var dRaw = new Float64Array(K), dAll = new Float64Array(K), dAiv = new Float64Array(K), naive = [], naiveAiv = [];
@@ -59,6 +124,7 @@ load('sim/bench/lbr.js');
       var g = curGame; if (g.bots[seat].impl) implDec++;
       if (g.bots[seat].tier !== 'elite' || seat !== tgtSeat) return;
       eliteDec++; eliteMs += ms; if (ms > maxMs) maxMs = ms;
+      if (EDIAG && d && d.meta) try { scanObj('meta.', d.meta, KNOWN_META); } catch (e) { /* tolerant */ }
       var pth = (d.meta && d.meta.path) || '?'; paths[pth] = (paths[pth] || 0) + 1;
       if ((pth === 'pre:allin-call' || pth === 'pre:allin-chart') && d.meta.probs) pfCall[g.state.hand.id] = d.meta.probs.call || 0;
       var nt = (d.meta.notes || []).join(' '), m = /solved (\d+) it\/(\d+)ms/.exec(nt);
@@ -68,25 +134,105 @@ load('sim/bench/lbr.js');
   };
   var curGame = null, tgtSeat = -1;
   var done = 0;
+  /* ---- Phase 2: long-memory checks */
+  var mc = { seatOk: 0, seatBad: 0, dealsCompared: 0, dealMismatch: 0, countOk: 0, countBad: 0, countSkipped: 0, sessions: [], freshOk: 0, freshBad: 0, errors: [] };
+  var dealSig = {};
+  function mcErr(m) { if (mc.errors.length < 20) mc.errors.push(m); }
+  function memCheckSeats(g, seats, r, pols) {
+    var ok = g.bots[r] && g.bots[r].tier === pols[0].tier && !g.bots[r].bench && g.bots[r].arch === pols[0].arch;
+    for (var s = 0; s < N; s++) if (s !== r && seats[s] === pols[0]) ok = false;
+    if (ok) mc.seatOk++; else { mc.seatBad++; mcErr('target not at seat ' + r); }
+    var fresh = true;
+    for (var s2 in g.bots) if (g.bots[s2].bench && g.bots[s2].bench.handsPlayed) fresh = false;
+    if (fresh) mc.freshOk++; else { mc.freshBad++; mcErr('scripted state not fresh at replay ' + r); }
+  }
+  function memCheckHand(g, h, b, k, r, seats) {
+    var key = b + ':' + k, sig = JSON.stringify({ sb: h.sbSeat, bb: h.bbSeat, holes: h.holes });
+    if (r === 0) dealSig[key] = { sig: sig, board: h.board.slice() };
+    else {
+      var o = dealSig[key]; mc.dealsCompared++;
+      var m = Math.min(o.board.length, h.board.length), same = o.sig === sig;
+      for (var i = 0; i < m; i++) if (o.board[i] !== h.board[i]) same = false;
+      if (!same) { mc.dealMismatch++; mcErr('deal ' + key + ' differs in replay ' + r); }
+    }
+    if (!g.eliteStores || !g.eliteStores[r]) { mc.countSkipped++; return; }
+    for (var s = 0; s < N; s++) if (s !== r) {
+      var rd = BENCH.eliteRead(g, r, s);
+      if (rd.n === null) { mc.countSkipped++; continue; }
+      if (rd.n === k + 1) mc.countOk++; else { mc.countBad++; mcErr('replay ' + r + ' hand ' + k + ' seat ' + s + ': Elite count ' + rd.n + ' expected ' + (k + 1)); }
+    }
+  }
+  function memCheckEnd(g, r, seats) {
+    var row = { block: done - 1, replay: r, eliteSeat: r, oppHands: {}, oppSample: {}, scriptedHands: {} };
+    row.oppModelHands = {};
+    for (var s = 0; s < N; s++) if (s !== r) { var rd = BENCH.eliteRead(g, r, s); row.oppHands[s] = rd.n; row.oppSample[s] = rd.sample; row.oppModelHands[s] = rd.omHands; if (g.bots[s].bench) row.scriptedHands[s] = g.bots[s].bench.handsPlayed; }
+    if (mc.sessions.length < 60) mc.sessions.push(row);
+  }
+  /* ---- Phase 2: tilt detection (truth = the tilter's own state during the hand; score = Elite's estimate before it) */
+  var tiltPairs = [], tiltSrc = null, tvIn = [], tvOut = [], tiltAlt = {};
+  function tiltHand(tn, val) {
+    var any = false;
+    tn.forEach(function (x) {
+      tiltPairs.push([x.truth ? 1 : 0, x.score === null || x.score === undefined ? NaN : x.score]); if (x.truth) any = true;
+      for (var src in x.all || {}) (tiltAlt[src] = tiltAlt[src] || []).push([x.truth ? 1 : 0, x.all[src]]);
+    });
+    (any ? tvIn : tvOut).push(val);
+  }
+  function tiltReport() {
+    if (!tiltPairs.length) return null;
+    var main = tiltStats(tiltPairs);
+    main.source = tiltSrc;
+    main.eliteInTilt = tvIn.length > 1 ? fci(BENCH.ci95(tvIn)) : null;    // target bb/100 (AIVAT, per seat-hand) in hands with >= 1 tilted tilter
+    main.eliteNotTilt = tvOut.length > 1 ? fci(BENCH.ci95(tvOut)) : null;
+    main.bySource = {};
+    for (var src in tiltAlt) { var o = tiltStats(tiltAlt[src]); main.bySource[src] = { auc: o.auc, thresholds: o.thresholds, scored: o.scored }; }
+    return main;
+  }
+  function tiltStats(tiltPairs) {
+    var pos = 0, scored = 0; tiltPairs.forEach(function (p) { pos += p[0]; if (!isNaN(p[1])) scored++; });
+    var out = { pairs: tiltPairs.length, tiltedRate: +(pos / tiltPairs.length).toFixed(4), scored: scored, thresholds: [] };
+    TILT_THR.forEach(function (t) {
+      var tp = 0, fp = 0, fn = 0;
+      tiltPairs.forEach(function (p) { var pred = !isNaN(p[1]) && p[1] >= t; if (pred && p[0]) tp++; else if (pred) fp++; else if (p[0]) fn++; });
+      out.thresholds.push({ thr: t, tp: tp, fp: fp, fn: fn, precision: tp + fp ? +(tp / (tp + fp)).toFixed(3) : null, recall: tp + fn ? +(tp / (tp + fn)).toFixed(3) : null });
+    });
+    // AUC (rank statistic; unscored = 0)
+    var xs = tiltPairs.map(function (p) { return [isNaN(p[1]) ? 0 : p[1], p[0]]; }).sort(function (a, b) { return a[0] - b[0]; });
+    var rk = 0, i = 0, sumPos = 0;
+    while (i < xs.length) { var j = i; while (j < xs.length && xs[j][0] === xs[i][0]) j++; var avg = (i + j + 1) / 2; for (var q = i; q < j; q++) if (xs[q][1]) sumPos += avg; i = j; }
+    var nP = pos, nN = xs.length - pos;
+    out.auc = nP && nN ? +((sumPos - nP * (nP + 1) / 2) / (nP * nN)).toFixed(3) : null;
+    return out;
+  }
+  function fci(o) { return { mean: +(100 * o.mean).toFixed(2), lo: +(100 * o.lo).toFixed(2), hi: +(100 * o.hi).toFixed(2), half: +(196 * o.se).toFixed(2), n: o.n }; }
+  var curveSecs = {};
   for (var b = 0; b < BLOCKS; b++) {
     if (MAXSECS && b >= 2 && (Date.now() - t0) / 1000 > MAXSECS) break; // time budget: only whole blocks (outcome-independent stopping)
     done++;
-    var pols = [tierPolicy(TGT, b, 0)];
+    var pols = [withConf(tierPolicy(TGT, b, 0), TGTCONF)];
     for (var i = 1; i < N; i++) pols.push(oppPolicy(b, i));
     var gseed = BENCH.mix(SEED, b + 1), bR = 0, bA = 0;
     for (var r = 0; r < N; r++) {
       var seats = []; for (var s = 0; s < N; s++) seats.push(pols[((s - r) % N + N) % N]); // policy i sits at seat (i + r) % N
       var g = BENCH.makeGame({ seats: seats, seed: gseed, depth: DEPTH, scale: SCALE, eliteBench: EB });
       curGame = g; tgtSeat = r;
+      seats.forEach(function (pol, s) { if (pol.conf) g.bots[s].eliteConf = pol.conf; });
+      if (MEMCHECK) memCheckSeats(g, seats, r, pols);
+      var tilters = []; for (var ts in g.bots) if (g.bots[ts].bench && g.bots[ts].bench.kind === 'tilter') tilters.push(+ts);
       for (var k = 0; k < H; k++) {
         BENCH.prepHand(g, k % N, DEPTH, BENCH.mix(gseed, k + 1));
+        var tiltNow = tilters.map(function (ts) { var rd = BENCH.eliteRead(g, r, ts, TILTKEY); if (rd.tiltSrc) tiltSrc = rd.tiltSrc; return { truth: !!g.bots[ts].bench.tilted, score: rd.tilt, all: rd.tilts }; });
+        var th0 = Date.now();
         var h = BENCH.playHand(g, hooks); hands++;
+        if (CURVE) { var cb = Math.floor(k / CURVE); curveSecs[cb] = (curveSecs[cb] || 0) + (Date.now() - th0) / 1000; }
+        if (MEMCHECK) memCheckHand(g, h, b, k, r, seats);
         var bb = g.state.bb;
         var c = BENCH.aivatCorrections(h, MC, rng);
         var net = h.result.net[r] / bb, cAiv = c.all[r] / bb, cAll = c.allin[r] / bb;
         var idx = b * H + k;
         dRaw[idx] += net / N; dAll[idx] += (net + cAll) / N; dAiv[idx] += (net + cAiv) / N;
         naive.push(net); naiveAiv.push(net + cAiv);
+        if (tilters.length) tiltHand(tiltNow, net + cAiv);
         if (A.tags === '1') { // investigation: where the target's (AIVAT) money goes - street the hand ended, showdown, last aggressor
           var la = -1, lst = 0; h.actions.forEach(function (x) { if (x.type === 'deal') lst++; else if (x.seat >= 0 && (x.type === 'raise' || x.type === 'bet')) la = x.seat === r ? 1 : 0; });
           // + preflop line (E = target, O = opponent; f/c/k/r/a), target position (HU: sb/bb), target's call-off
@@ -100,6 +246,7 @@ load('sim/bench/lbr.js');
         }
         bR += net; bA += net + cAiv;
       }
+      if (MEMCHECK) memCheckEnd(g, r, seats);
       for (var q in g.bots) if (g.bots[q].bench && g.bots[q].bench.diag) { var dg = g.bots[q].bench.diag(); for (var dk in dg) oppDiag[dk] = (oppDiag[dk] || 0) + dg[dk]; }
     }
     blockRaw.push(bR / (H * N)); blockAiv.push(bA / (H * N));
@@ -117,6 +264,25 @@ load('sim/bench/lbr.js');
     oppDiag: oppDiag, paths: paths
   };
   if (A.tags === '1') res.tagRows = tagRows;
+  if (A.sopt) res.sopt = SOPT;
+  if (TGTCONF) res.tgtconf = TGTCONF;
+  if (OPPCONF) res.oppconf = OPPCONF;
+  if (A.econf) res.econf = A.econf;
+  if (CURVE) {
+    res.curve = [];
+    for (var cb = 0; cb * CURVE < H; cb++) {
+      var xs = [], xr = [];
+      for (var bb2 = 0; bb2 < done; bb2++) for (var kk = cb * CURVE; kk < Math.min(H, (cb + 1) * CURVE); kk++) { xs.push(dAiv[bb2 * H + kk]); xr.push(dRaw[bb2 * H + kk]); }
+      res.curve.push({ from: cb * CURVE, to: Math.min(H, (cb + 1) * CURVE), aivat: xs.length > 1 ? f(BENCH.ci95(xs)) : null, raw: xr.length > 1 ? f(BENCH.ci95(xr)) : null, secs: +(curveSecs[cb] || 0).toFixed(1) });
+    }
+  }
+  if (MEMCHECK) { mc.pass = mc.seatBad === 0 && mc.dealMismatch === 0 && mc.countBad === 0 && mc.freshBad === 0 && mc.dealsCompared > 0; res.memcheck = mc; }
+  var tr = tiltReport(); if (tr) res.tilt = tr;
+  if (EDIAG) {
+    var ed = { decisions: ediagN, fields: {} };
+    for (var fk in ediagAgg) { var a = ediagAgg[fk], o = { n: a.n }; if (a.sum !== undefined) { o.mean = +(a.sum / a.n).toFixed(4); o.min = a.min; o.max = a.max; } if (a.vals) o.vals = a.vals; if (a.other) o.other = a.other; ed.fields[fk] = o; }
+    res.eliteDiag = ed;
+  }
   if (A.perdeal === '1') res.perDealAivat = Array.prototype.map.call(dAiv, function (x) { return +x.toFixed(4); }); // bb per deal (pair runs on the same seed)
   var line = JSON.stringify(res);
   print(line);

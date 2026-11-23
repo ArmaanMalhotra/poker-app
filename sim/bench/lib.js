@@ -23,14 +23,18 @@ var BENCH = (function () {
     'js/ai/ranges.js', 'js/ai/opponentModel.js', 'js/ai/psyche.js', 'js/ai/tourneyPsyche.js', 'js/ai/archetypes.js', 'js/ai/leaks.js', 'js/ai/timing.js',
     'js/ai/chat.js', 'js/ai/brain.js', 'js/ai/solver.js', 'js/ai/elite_preflop.js', 'js/ai/elite.js', 'js/game.js'];
   var P = null;
+  var args = {};
+  if (globalThis.arguments) Array.prototype.slice.call(globalThis.arguments).forEach(function (a) { var kv = String(a).split('='); args[kv[0]] = kv.length > 1 ? kv.slice(1).join('=') : '1'; });
+  /* jsroot=<dir>: load the game's modules from <dir> (a copy of js/, e.g. `git archive <rev> js | tar -x -C D` -> D/js)
+     instead of js/, so a frozen baseline can run while js/ is being edited. Lazy-loaded data (js/ai/pf/ preflop
+     charts, loaded by elite.js itself) still comes from the working tree. */
   function loadAll() {
     if (P) return P;
-    FILES.forEach(function (f) { load(f); });
+    var root = args.jsroot ? String(args.jsroot).replace(/\/$/, '') : null;
+    FILES.forEach(function (f) { load(root ? root + f.slice(2) : f); });
     P = globalThis.Poker;
     return P;
   }
-  var args = {};
-  if (globalThis.arguments) Array.prototype.slice.call(globalThis.arguments).forEach(function (a) { var kv = String(a).split('='); args[kv[0]] = kv.length > 1 ? kv.slice(1).join('=') : '1'; });
 
   function mix(a, b) { var h = (a ^ Math.imul(b + 0x9e3779b9, 0x85ebca6b)) >>> 0; h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35) >>> 0; h ^= h >>> 16; return h >>> 0; }
 
@@ -222,5 +226,65 @@ var BENCH = (function () {
   }
   function ci95(xs) { var s = meanSd(xs); var se = s.sd / Math.sqrt(s.n); return { n: s.n, mean: s.mean, se: se, lo: s.mean - 1.96 * se, hi: s.mean + 1.96 * se, sd: s.sd }; }
 
-  return { args: args, loadAll: loadAll, loadOld: loadOld, OLD_CAPS: OLD_CAPS, makeGame: makeGame, prepHand: prepHand, playHand: playHand, aivatCorrections: aivatCorrections, meanSd: meanSd, ci95: ci95, mix: mix };
+  /* ------------------------------------------------------------------ Phase 2 helpers
+     Per-seat Elite CONFIG overrides (e.g. an equilibrium-only opponent, CONFIG.noExploit, against an exploiting target
+     in the same game): a seat whose bot carries `eliteConf` = { key: value } gets those top-level P.Elite.CONFIG values
+     swapped in for the duration of every Elite entry point it runs (decide, preAct, postAct, afterHand: the game calls
+     them through P.Elite.*, and every Elite computation happens inside one of them). Installed only when used, so other
+     runs are unchanged. */
+  function installSeatConf() {
+    var P = loadAll(), E = P.Elite;
+    if (!E || E.__seatConf) return;
+    var CFG = E.CONFIG;
+    function wrap(name, botOf) {
+      var f = E[name];
+      if (typeof f !== 'function') return;
+      E[name] = function () {
+        var bot = botOf(arguments), c = bot && bot.eliteConf;
+        if (!c) return f.apply(this, arguments);
+        var save = {}, had = {}, k;
+        for (k in c) { had[k] = Object.prototype.hasOwnProperty.call(CFG, k); save[k] = CFG[k]; CFG[k] = c[k]; }
+        try { return f.apply(this, arguments); } finally { for (k in c) { if (had[k]) CFG[k] = save[k]; else delete CFG[k]; } }
+      };
+    }
+    wrap('decide', function (a) { return a[0]; });
+    ['preAct', 'postAct', 'afterHand'].forEach(function (nm) { wrap(nm, function (a) { return a[0] && a[0].bot; }); });
+    E.__seatConf = true;
+  }
+  /* parse "k:v,k:v" (values JSON when possible) */
+  function parseKV(str) {
+    var o = {};
+    if (!str) return o;
+    String(str).split(',').forEach(function (kv) { if (!kv) return; var p = kv.split(':'), v = p.slice(1).join(':'); try { v = JSON.parse(v); } catch (e) { /* plain string */ } o[p[0]] = v; });
+    return o;
+  }
+  /* Evaluator-side read of what Elite (seat eSeat) believes about opponent oSeat: its own HUD sample and profile.
+     Tolerates missing fields (nulls) so it keeps working while elite.js changes.
+     tilts: every tilt estimate found, by source: 'om.cp.score' (Phase 2 change-point score, prof.om.cp.score),
+     'prof.<key>' for numeric profile fields among TILT_KEYS (Phase 0/1 'prof.tilt'), 'EliteDiag' (a numeric per-seat
+     tilt logged in P.EliteDiag.tilt / .opp[seat].tilt). tilt / tiltSrc = the first of those (or tiltKey if given). */
+  var TILT_KEYS = ['tiltP', 'pTilt', 'tiltProb', 'tiltScore', 'tilt'];
+  function eliteRead(g, eSeat, oSeat, tiltKey) {
+    var out = { n: null, omHands: null, sample: null, tilt: null, tiltSrc: null, tilts: {} };
+    try {
+      var st = g.eliteStores && g.eliteStores[eSeat], pr = st && st.prof && st.prof[oSeat];
+      if (pr) {
+        out.n = typeof pr.n === 'number' ? pr.n : null;
+        var om = pr.om;
+        if (om && typeof om.h === 'number') out.omHands = om.h;
+        if (om && om.cp && typeof om.cp.score === 'number') out.tilts['om.cp.score'] = om.cp.score;
+        TILT_KEYS.forEach(function (k) { if (typeof pr[k] === 'number') out.tilts['prof.' + k] = pr[k]; });
+      }
+      var bs = g.botStats && g.botStats[eSeat];
+      if (bs && typeof bs.sample === 'function') out.sample = bs.sample(oSeat);
+      var D = loadAll().EliteDiag, t = D && (D.tilt || D.tiltScore || (D.opp && D.opp[oSeat] && D.opp[oSeat].tilt));
+      if (t && typeof t === 'object') t = t[oSeat];
+      if (typeof t === 'number') out.tilts.EliteDiag = t;
+      var order = tiltKey ? [tiltKey] : ['om.cp.score'].concat(TILT_KEYS.map(function (k) { return 'prof.' + k; })).concat(['EliteDiag']);
+      for (var i = 0; i < order.length; i++) if (out.tilts[order[i]] !== undefined) { out.tilt = out.tilts[order[i]]; out.tiltSrc = order[i]; break; }
+    } catch (e) { out.err = String(e); }
+    return out;
+  }
+
+  return { args: args, loadAll: loadAll, installSeatConf: installSeatConf, parseKV: parseKV, eliteRead: eliteRead, TILT_KEYS: TILT_KEYS, loadOld: loadOld, OLD_CAPS: OLD_CAPS, makeGame: makeGame, prepHand: prepHand, playHand: playHand, aivatCorrections: aivatCorrections, meanSd: meanSd, ci95: ci95, mix: mix };
 })();

@@ -245,6 +245,7 @@
       nodes++;
       var node = { t: 'a', p: p, b: b, s: s, pc: X.pc, acts: [], kids: [] }, o = 1 - p, sz = sizesOf(X.street, isRoot);
       var cur = Math.max(b[0], b[1]), toCall = cur - b[p], pot = X.pc + b[0] + b[1];
+      node.st = X.street; node.nb = raises; node.fx = toCall > 0 ? toCall / Math.max(1, pot - toCall) : 0; // (Phase 2 per-node locks)
       var myMax = b[p] + s[p];                                  // most I can have in front of me
       var oppMax = b[o] + s[o];
       var capTo = Math.min(myMax, Math.max(oppMax, cur));       // no point betting more than the opponent can match
@@ -309,10 +310,12 @@
     this.spec = spec;
     // optional exploit lock: the modelled opponent folds more (shift > 0) or less (< 0) than equilibrium when
     // facing a bet, mostly with its weaker hands (restricted-Nash-response style mixing, Johanson et al. 2008)
-    if (spec.lock && spec.lock.shift) {
+    // Phase 2: spec.lock.sh = per-node shifts {street*10 + min(bets so far, 2): [shift per facing-size bucket]} (budgeted
+    // spot locks from the per-opponent node model, js/ai/elite.js exploitPlan) instead of one global shift
+    if (spec.lock && (spec.lock.shift || spec.lock.sh)) {
       var lp = spec.lock.player, Hl = H[lp], made = P.Equity.comboStrengths(spec.board).made, weak = new Float64Array(Hl.n);
       for (var hl = 0; hl < Hl.n; hl++) weak[hl] = Math.max(0, Math.min(1, 1.25 - 1.25 * made[Hl.combo[hl]]));
-      this.lock = { p: lp, shift: Math.max(-0.6, Math.min(0.6, spec.lock.shift)), weak: weak };
+      this.lock = { p: lp, shift: Math.max(-0.6, Math.min(0.6, spec.lock.shift || 0)), weak: weak, sh: spec.lock.sh || null };
     }
     // run-out sets of boards dealt inside the tree (depth > 0); root-board leaves use this.ro (node.ro = null)
     var rootKey = boardKey(spec.board), cache = {};
@@ -332,6 +335,15 @@
       this.alt = new Float64Array(Hg.n);
       for (h = 0; h < Hg.n; h++) this.alt[h] = den[h] > 0 ? num[h] / den[h] : 0;
       this.gp = gp;
+      // Phase 2 confidence-weighted gadget (DBR at the gadget, Johanson & Bowling 2009): with weight pg the entering
+      // decision is the opponent model's (e = P(enter | hand) implied by the model posterior), with 1 - pg the free
+      // worst case. pg = 0 (or absent) is exactly the Resolve gadget.
+      if (spec.gadget.pg > 0 && spec.gadget.e) {
+        var en = new Float64Array(Hg.n), ed = new Float64Array(Hg.n), eC = spec.gadget.e;
+        for (k = 0; k < NC; k++) { var m2 = Hg.map[k]; if (m2 < 0) continue; var wk2 = Math.max(rg[k], 1e-9); en[m2] += wk2 * eC[k]; ed[m2] += wk2; }
+        var ge = new Float64Array(Hg.n); for (h = 0; h < Hg.n; h++) ge[h] = ed[h] > 0 ? Math.max(0, Math.min(1, en[h] / ed[h])) : 1;
+        this.gmix = { pg: Math.min(1, spec.gadget.pg), e: ge };
+      }
       this.tree.top = { t: 'g', p: gp, acts: [{ kind: 'optout', to: 0 }, { kind: 'enter', to: 0 }], kids: [{ t: 'o' }, this.tree.root], b: spec.bets.slice(), s: spec.stacks.slice() };
     }
     (function alloc(node) {
@@ -432,9 +444,16 @@
   Solver.prototype.locked = function (node, st) {
     var L = this.lock;
     if (!L || node.p !== L.p || node.fixed || node.acts[0].kind !== 'fold') return st;
+    var base = L.shift;
+    if (L.sh) { // per-node shift: street, bets so far, facing-size bucket (Phase 2)
+      var row = L.sh[node.st * 10 + Math.min(2, Math.max(1, node.nb))], fx = node.fx, bk = fx < 0.4 ? 0 : fx < 0.7 ? 1 : fx < 1.0 ? 2 : fx < 1.6 ? 3 : 4;
+      base = row ? row[bk] || 0 : 0;
+      if (!base) return st;
+      base = Math.max(-0.6, Math.min(0.6, base));
+    }
     var n = this.H[node.p].n, A = node.acts.length, out = new Float64Array(st.length);
     for (var h = 0; h < n; h++) {
-      var f = st[h * A], sh = L.shift * L.weak[h], nf = sh > 0 ? f + sh * (1 - f) : f * (1 + sh);
+      var f = st[h * A], sh = base * L.weak[h], nf = sh > 0 ? f + sh * (1 - f) : f * (1 + sh);
       var rest = 1 - f, scale = rest > 1e-9 ? (1 - nf) / rest : 0;
       out[h * A] = nf;
       for (var a = 1; a < A; a++) out[h * A + a] = rest > 1e-9 ? st[h * A + a] * scale : (1 - nf) / (A - 1);
@@ -442,6 +461,13 @@
     return out;
   };
 
+  /* Phase 2 gadget mixing: P(enter) = pg * e_model(h) + (1 - pg) * the regret-matched choice (the average strategy then
+     holds the mixture too, so rootReach / br / ev see the model's share) */
+  Solver.prototype.gmixed = function (st) {
+    var G = this.gmix, n = G.e.length, out = new Float64Array(st.length);
+    for (var h = 0; h < n; h++) { var e = G.pg * G.e[h] + (1 - G.pg) * st[h * 2 + 1]; out[h * 2 + 1] = e; out[h * 2] = 1 - e; }
+    return out;
+  };
   /* discounted CFR update: positive regrets * t^1.5/(t^1.5+1), negative * 0.5, strategy sum * (t/(t+1))^2 */
   Solver.prototype.update = function (reg, sum, st, vals, v, rI, n, A) {
     var t = this.t, pd = Math.pow(t, 1.5) / (Math.pow(t, 1.5) + 1), sd = Math.pow(t / (t + 1), 2);
@@ -459,6 +485,7 @@
     if (tt !== 'a' && tt !== 'g') return this.terminal(node, i, rO);
     var p = node.p, A = node.acts.length, n = this.H[p].n, st = this.strategy(node, false), a, h;
     if (p !== i && this.lock) st = this.locked(node, st);
+    if (tt === 'g' && this.gmix) st = this.gmixed(st);
     if (p === i) {
       var vals = [], v = new Float64Array(n);
       for (a = 0; a < A; a++) {
@@ -663,6 +690,16 @@
     for (var h0 = 0; h0 < H[0].n; h0++) mass += H[0].w[h0] * cm[h0];
     var pot = this.potCommon + this.spec.bets[0] + this.spec.bets[1];
     return (tot / mass - pot) / 2 / pot;
+  };
+  /* best-response value of player i against the other's average strategy, chips per unit of compatible hand-pair mass
+     (relative to the subgame root): one BR pass. Phase 2 budgeted locks price a lock as the change in the opponent's BR
+     value between the locked and the plain solve. */
+  Solver.prototype.brValue = function (i) {
+    var H = this.H, b = this.br(this.tree.top, i, H[1 - i].w), tot = 0, mass = 0, h;
+    for (h = 0; h < H[i].n; h++) tot += H[i].w[h] * b[h];
+    var cm = this.compat(0, H[1].w);
+    for (h = 0; h < H[0].n; h++) mass += H[0].w[h] * cm[h];
+    return mass > 0 ? tot / mass : 0;
   };
   /* player q's reach at the real root (the prior times the average "enter" probability behind a gadget) */
   Solver.prototype.rootReach = function (q) {

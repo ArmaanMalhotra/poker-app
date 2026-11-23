@@ -309,3 +309,321 @@
     playersBehindAt: playersBehindAt, lastAggAllIn: lastAggAllIn
   };
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));
+
+/* ==================================================================== Phase 2 (Elite only): per-opponent node model
+   research/phase2_research.md §1.3-1.4, §4. Pure functions over a plain JSON object `om` that lives in an Elite bot's
+   own profile of one opponent (store.prof[seat].om, so it is saved with eliteProfs and old saves just start empty).
+   Public information only: actions, sizes, showdowns and elapsed think time (never which pre-action box was used).
+   - Node statistics (ASHE PRT-lite): decayed action counts per public betting spot, key = street | role (A preflop
+     aggressor, C caller, L limped pot) | position (i/o) | facing (x, or the size bucket of the bet faced) | bets so far
+     this street | pot type (L limped, S single-raised, 3 three-bet+). Categories: 0 fold, 1 check/call, 2..6 bet/raise
+     by pot-fraction bucket (<0.4, 0.4-0.7, 0.7-1.0, 1.0-1.6, >1.6). Back-off levels k1 (street|facing|bets) <- k2
+     (+role, position) <- k3 (+pot type).
+   - Shrinkage (Ganzfried & Sandholm 2011 DBBR): every level's prior centre is 0.5 x Elite's own equilibrium frequency
+     at that node (an EWMA of the observation solves' range-weighted root strategy) + 0.5 x the parent posterior; k1's
+     parent is the population / archetype-mixture prior (population_priors.json, low pool, k-means clusters, mixture
+     posterior from the HUD counts with temperature 1.5), N0 = 6 pseudo-counts at k2/k3, Apop = 12 at k1.
+   - Showdowns: per key and category, how many shown hands were bluffs (river: made-hand percentile < 0.45; flop/turn:
+     strength incl. draws < 0.45, counted at half weight because later streets select them), against the equilibrium's
+     own bluff share of that action (EWMA), so the selection bias of shown hands cancels to first order.
+   - Sizing tell: Bayesian correlation of shown strength with log(bet size / pot), Fisher-z prior N(0.2, 0.3^2).
+   - Timing: per action class a log-time baseline of this player's own (EWMA, 20+ actions); an action is instant / fast /
+     normal / slow against it; likelihood ratios strong-vs-weak by bucket learned from showdowns and fold-after-instant-
+     check, neutral priors, clamped [0.67, 1.5] until 15 informative events, then [0.4, 2.5].
+   - Tilt score: BOCPD-lite change-point probability (short vs long window of VPIP / PFR / aggression over the last 10
+     hands, hazard 1/250 per hand, 1/20 for 15 hands after a big loss or bad beat); used only to forget faster.
+   - Leak sheet: every node frequency / composition / tell that deviates from equilibrium, with size and confidence. */
+(function (P) {
+  'use strict';
+  var NA = 7, BUCK = [0.4, 0.7, 1.0, 1.6], CATN = ['fold', 'call', 'b<.4', 'b.4-.7', 'b.7-1', 'b1-1.6', 'b>1.6'];
+  var CFG = {
+    decay: 0.995, decayFast: 0.95, N0: 6, Apop: 12, wPar: 0.5, eqRate: 0.08,
+    sdK: 5, bluffMade: 0.45, earlyW: 0.5, tau: 1.5,
+    szPrior: [0.2, 0.3], valueStr: 0.6,
+    tm: { min: 20, instantMs: 400, clampA: [0.67, 1.5], clampB: [0.4, 2.5], nB: 15, prior: 10, rate: 0.05 },
+    cp: { win: 10, h0: 1 / 250, h1: 1 / 20, trigLen: 15, temp: 2 }
+  };
+  /* population_priors.json (low pool): per cluster [name, weight, Beta(a,b) of vpip, pfr, open_limp, fold_to_3bet,
+     fold_to_cbet_flop, wtsd, fold_to_cbet_turn, fold_vs_bet_river, river_bet_sd_lost]; pop = whole-pool Betas;
+     fvb = fold vs bet by size bucket (<0.4, 0.4-0.7, 0.7-1.0, >1.0) per street */
+  var POP = {"cl":[["nit",0.258,[10.73,43.56],[6.1,54.42],[0.56,7.84],[11.18,10.91],[193.78,111.86],[85.56,250.98],[7.02,12.01],[36.37,22.18],[5.8,9.8]],["TAG",0.2671,[22.94,90.33],[27.32,149.86],[0.15,9.68],[6.6,4.5],[92.85,67.15],[619.48,2235.63],[1851.08,3148.92],[131.51,73.71],[1.32,1.44]],["LAG",0.2534,[13.29,47.26],[22.18,130.94],[0.37,10.56],[3.81,4.07],[179.2,263.18],[280.21,593.99],[41.33,77.99],[35.54,33.98],[1.83,1.95]],["maniac",0.0902,[5.15,8.81],[18.3,57.6],[0.25,3.35],[4.09,3.56],[40.84,37.88],[47.49,139.95],[274.96,568.45],[19.92,14.31],[3.16,2.13]],["station",0.1313,[8.06,10.79],[2.2,21.7],[4.24,7.26],[2.74,7.49],[31.3,29.66],[24.37,53.66],[5.19,9.46],[25.14,21.28],[2.0,1.94]]],"pop":[[3.46,7.51],[3.21,21.12],[0.39,2.06],[2.85,3.34],[19.74,17.84],[19.52,50.1],[14.55,29.12],[20.82,16.47],[2.26,2.03]],"fvb":{"1":[0.462,0.5568,0.6246,0.748],"2":[0.3227,0.5085,0.5986,0.701],"3":[0.3884,0.5617,0.668,0.7716]}};
+
+  function bucket(x) { for (var i = 0; i < 4; i++) if (x < BUCK[i]) return i; return 4; }
+  /* pot fraction of a bet / raise record: raise increment over the bet faced, per pot after calling */
+  function sizeOf(a) { var my = a.to - (a.add || 0), cur = my + (a.facing || 0); return (a.to - cur) / Math.max(1, (a.pot || 0) + (a.facing || 0)); }
+  function catOf(a) { return a.type === 'fold' ? 0 : (a.type === 'check' || a.type === 'call') ? 1 : 2 + bucket(sizeOf(a)); }
+  function catOfTo(kind, to, cur, potAfterCall) { return kind === 'fold' ? 0 : (kind === 'check' || kind === 'call') ? 1 : 2 + bucket((to - cur) / Math.max(1, potAfterCall)); }
+  function isPlayer(a) { return a.seat >= 0 && a.type !== 'sb' && a.type !== 'bb' && a.type !== 'ante' && a.type !== 'return' && a.type !== 'deal'; }
+
+  /* the public spot of `seat`'s decision before action index idx: {st, role, pos, nb, fb, pt, k1, k2, k3} */
+  function nodeAt(h, idx, seat) {
+    var N = h.p.length, pre = 0, pfa = -1, st = 0, nb = 0, lx = 0, folded = {}, k, a;
+    for (k = 0; k < idx && k < h.actions.length; k++) {
+      a = h.actions[k];
+      if (a.type === 'deal') { st = a.street; nb = 0; lx = 0; continue; }
+      if (!isPlayer(a)) continue;
+      if (a.type === 'fold') folded[a.seat] = 1;
+      if (a.type === 'bet' || a.type === 'raise') { if (a.street === 0) { pre++; pfa = a.seat; } else { nb++; lx = sizeOf(a); } }
+    }
+    var d = function (s) { return (s - h.btn + N - 1) % N; }, ip = true;
+    for (k = 0; k < N; k++) if (k !== seat && h.p[k].inHand && !folded[k] && d(k) > d(seat)) ip = false;
+    var role = pfa < 0 ? 'L' : pfa === seat ? 'A' : 'C', pos = ip ? 'i' : 'o', fb = nb === 0 ? 'x' : String(bucket(lx)), nbc = Math.min(nb, 2);
+    var pt = pre === 0 ? 'L' : pre === 1 ? 'S' : '3';
+    return { st: st, role: role, pos: pos, nb: nb, fb: fb, pt: pt, k1: st + '|' + fb + nbc, k2: st + role + pos + '|' + fb + nbc, k3: st + role + pos + '|' + fb + nbc + pt };
+  }
+  /* the same key for a hypothetical spot (opponent nodes inside Elite's own solve tree) */
+  function keyFor(st, role, pos, nb, b, pt) {
+    var fb = nb === 0 ? 'x' : String(b), nbc = Math.min(nb, 2);
+    return { st: st, role: role, pos: pos, nb: nb, fb: fb, pt: pt, k1: st + '|' + fb + nbc, k2: st + role + pos + '|' + fb + nbc, k3: st + role + pos + '|' + fb + nbc + pt };
+  }
+
+  function fresh() { return { v: 1, h: 0, k: {}, sz: [0, 0, 0, 0, 0, 0], tm: { b: {}, lr: {}, fi: [0, 0], fo: [0, 0] }, cp: { r: [], S: [0.3, 0.15, 0.3], Lg: [0.3, 0.15, 0.3], n: 0, trig: -999, score: 0, dir: 0 }, bud: { k: 0, g: 0, s: 0, n: 0 }, lk: {} }; }
+  function get(pr) { if (!pr.om || pr.om.v !== 1) pr.om = fresh(); return pr.om; }
+  function zeros() { return [0, 0, 0, 0, 0, 0, 0]; }
+  function rec(om, key) { return om.k[key] || (om.k[key] = { c: zeros(), e: null, en: 0, sn: zeros(), sb: zeros(), be: null }); }
+  function r4(x) { return Math.round(x * 1e4) / 1e4; }
+
+  /* equilibrium frequency (and bluff share) of each category at a spot, from an observation solve */
+  function recordEq(om, nd, eq, be) {
+    [nd.k1, nd.k2, nd.k3].forEach(function (key) {
+      var R = rec(om, key), w = Math.max(CFG.eqRate, 1 / (R.en + 1)), a;
+      if (!R.e) { R.e = eq.map(r4); R.be = be ? be.map(r4) : null; }
+      else {
+        for (a = 0; a < NA; a++) R.e[a] = r4(R.e[a] + w * (eq[a] - R.e[a]));
+        if (be) { if (!R.be) R.be = be.map(r4); else for (a = 0; a < NA; a++) if (eq[a] > 1e-4) R.be[a] = r4(R.be[a] + w * (be[a] - R.be[a])); }
+      }
+      R.en = Math.min(R.en + 1, 1e6);
+    });
+  }
+  function sum(c) { var s = 0; for (var a = 0; a < c.length; a++) s += c[a]; return s; }
+
+  /* ---------------- archetype mixture (correlated prior, Southey et al.'s lesson) */
+  function lgamma(x) { // Lanczos
+    var g = 7, c = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+    if (x < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * x)) - lgamma(1 - x);
+    x -= 1; var s = c[0]; for (var i = 1; i < g + 2; i++) s += c[i] / (x + i);
+    var t = x + g + 0.5; return 0.5 * Math.log(2 * Math.PI) + (x + 0.5) * Math.log(t) - t + Math.log(s);
+  }
+  function lbeta(a, b) { return lgamma(a) + lgamma(b) - lgamma(a + b); }
+  function bbLik(x, n, ab) { return n > 0 ? lbeta(x + ab[0], n - x + ab[1]) - lbeta(ab[0], ab[1]) : 0; }
+  /* st = this bot's HUD counters of the opponent (Stats.s[seat]) -> {w: cluster posterior, m(i): predictive mean of stat i} */
+  function archMix(st) {
+    var obs = st ? [[st.vpip, st.hands], [st.pfr, st.hands], [st.limp, st.limpOpp], [st.foldTo3b, st.foldTo3bOpp], [st.foldToCbet, st.foldToCbetOpp], [st.wtsd, st.sawFlop]] : [];
+    var lw = POP.cl.map(function (c) {
+      var l = Math.log(c[1]);
+      for (var i = 0; i < obs.length; i++) l += bbLik(Math.min(obs[i][0], obs[i][1]), obs[i][1], c[2 + i]) / CFG.tau;
+      return l;
+    });
+    var mx = Math.max.apply(null, lw), w = lw.map(function (l) { return Math.exp(l - mx); }), t = sum(w);
+    w = w.map(function (x) { return x / t; });
+    return { w: w, m: function (i) { var m = 0; for (var k = 0; k < w.length; k++) { var ab = POP.cl[k][2 + i]; m += w[k] * ab[0] / (ab[0] + ab[1]); } return m; },
+      pm: function (i) { var ab = POP.pop[i]; return ab[0] / (ab[0] + ab[1]); } };
+  }
+  /* population / archetype prior frequency vector at a spot (fold facing a bet only; spread like eq otherwise) */
+  function popPrior(nd, eq, arch) {
+    if (!eq) return null;
+    if (nd.fb === 'x' || !arch) return eq;
+    var b = +nd.fb, row = POP.fvb[nd.st]; if (!row) return eq;
+    var f = row[Math.min(3, b)] + (b === 4 ? 0.03 : 0), si = nd.st === 1 ? 4 : nd.st === 2 ? 6 : 7;
+    f = Math.max(0.02, Math.min(0.97, f * arch.m(si) / arch.pm(si)));
+    var rest = 1 - eq[0], o = [];
+    for (var a = 0; a < NA; a++) o.push(a === 0 ? f : rest > 1e-9 ? eq[a] * (1 - f) / rest : (1 - f) / (NA - 1));
+    return o;
+  }
+  function mixv(e, par, w) { if (!e) return par; if (!par) return e; var o = []; for (var a = 0; a < NA; a++) o.push((1 - w) * e[a] + w * par[a]); return o; }
+  /* posterior action frequencies at a spot. eqHere = this decision's own equilibrium vector (optional). Returns
+     {p, eq (the equilibrium vector at the deepest level that has one), n (counts at k3/k2/k1), neff, sd(a)} or null */
+  function post(om, nd, eqHere, arch) {
+    var R1 = om.k[nd.k1], R2 = om.k[nd.k2], R3 = om.k[nd.k3];
+    var e1 = (R1 && R1.e) || eqHere || null, e2 = (R2 && R2.e) || e1, e3 = (R3 && R3.e) || e2;
+    if (!e3) return null;
+    var c1 = R1 ? R1.c : zeros(), c2 = R2 ? R2.c : zeros(), c3 = R3 ? R3.c : zeros(), n1 = sum(c1), n2 = sum(c2), n3 = sum(c3), a;
+    var cen = mixv(e1, popPrior(nd, e1, arch), CFG.wPar), p1 = [], p2 = [], p3 = [];
+    for (a = 0; a < NA; a++) p1.push((c1[a] + CFG.Apop * cen[a]) / (n1 + CFG.Apop));
+    cen = mixv(e2, p1, CFG.wPar);
+    for (a = 0; a < NA; a++) p2.push((c2[a] + CFG.N0 * cen[a]) / (n2 + CFG.N0));
+    cen = mixv(e3, p2, CFG.wPar);
+    for (a = 0; a < NA; a++) p3.push((c3[a] + CFG.N0 * cen[a]) / (n3 + CFG.N0));
+    var neff = n3 + 0.5 * Math.max(0, n2 - n3) + 0.25 * Math.max(0, n1 - n2);
+    return { p: p3, eq: e3, n: [n3, n2, n1], neff: neff, sd: function (i) { return Math.sqrt(Math.max(1e-6, p3[i] * (1 - p3[i])) / (neff + CFG.N0)); } };
+  }
+  /* shown bluff share of category `cat` at a spot (k2, backed off to k1), against the equilibrium's own share there */
+  function bluffPost(om, nd, cat) {
+    var R2 = om.k[nd.k2], R1 = om.k[nd.k1];
+    var be = (R2 && R2.be && R2.be[cat]) || (R1 && R1.be && R1.be[cat]);
+    if (!be) return null;
+    var sn = R2 ? R2.sn[cat] : 0, sb = R2 ? R2.sb[cat] : 0;
+    if (R1) { sn += 0.5 * Math.max(0, R1.sn[cat] - sn); sb += 0.5 * Math.max(0, R1.sb[cat] - sb); }
+    if (sn < 0.5) return null;
+    return { b: (sb + CFG.sdK * be) / (sn + CFG.sdK), beq: be, n: sn };
+  }
+  /* sizing tell: posterior Fisher-z of corr(log size, shown strength) and the size scale, or null */
+  function sizeTell(om) {
+    var S = om.sz, n = S[0];
+    if (n < 4) return { z: CFG.szPrior[0], n: n, conf: 0, mx: 0, sx: 1 };
+    var mx = S[1] / n, my = S[2] / n, vx = S[3] / n - mx * mx, vy = S[4] / n - my * my, cxy = S[5] / n - mx * my;
+    if (vx < 1e-6 || vy < 1e-6) return { z: CFG.szPrior[0], n: n, conf: 0, mx: mx, sx: 1 };
+    var r = Math.max(-0.99, Math.min(0.99, cxy / Math.sqrt(vx * vy))), zo = 0.5 * Math.log((1 + r) / (1 - r));
+    var p0 = 1 / (CFG.szPrior[1] * CFG.szPrior[1]), pn = Math.max(0, n - 3);
+    return { z: (CFG.szPrior[0] * p0 + zo * pn) / (p0 + pn), n: n, conf: pn / (pn + 10), mx: mx, sx: Math.sqrt(vx) };
+  }
+
+  /* ---------------- timing */
+  function tclass(street, type) { return (street === 0 ? 'p' : 'q') + (type === 'fold' ? 'f' : (type === 'check' || type === 'call') ? 'c' : 'a'); }
+  function tBucket(om, street, type, ms) {
+    if (ms === null || ms === undefined || !(ms >= 0)) return -1;
+    var B = om.tm.b[tclass(street, type)];
+    if (ms < CFG.tm.instantMs) return 0;
+    if (!B || B[0] < CFG.tm.min) return -1;
+    var z = (Math.log(ms + 1) - B[1]) / Math.sqrt(Math.max(1e-4, B[2]));
+    return z < -1.5 ? 0 : z < -0.5 ? 1 : z > 1 ? 3 : 2;
+  }
+  function tLearn(om, street, type, ms) {
+    if (ms === null || ms === undefined || !(ms >= 0)) return;
+    var c = tclass(street, type), B = om.tm.b[c] || (om.tm.b[c] = [0, 0, 0]), x = Math.log(ms + 1);
+    if (B[0] < 1) { B[0] = 1; B[1] = r4(x); B[2] = 0.25; return; }
+    var w = Math.max(CFG.tm.rate, 1 / (B[0] + 1)), d = x - B[1];
+    B[1] = r4(B[1] + w * d); B[2] = r4(Math.max(0.01, (1 - w) * (B[2] + w * d * d))); B[0] = Math.min(B[0] + 1, 1e6);
+  }
+  /* likelihood ratios {s: strong hands, w: weak hands} for a postflop action at a timing bucket, or null (no info) */
+  function tLR(om, street, type, b) {
+    if (b < 0 || street === 0) return null;
+    var c = tclass(street, type), L = om.tm.lr[c];
+    var out = { s: 1, w: 1, n: 0 };
+    if (L) {
+      var all = [0, 0]; for (var q = 0; q < 4; q++) { all[0] += L[q * 2]; all[1] += L[q * 2 + 1]; }
+      var ra = (all[1] + 1) / (all[0] + 2), nb = L[b * 2], rb = (L[b * 2 + 1] + CFG.tm.prior * ra) / (nb + CFG.tm.prior);
+      out.s = rb / ra; out.w = (1 - rb) / (1 - ra); out.n = nb;
+    }
+    if (type === 'check' && b === 0) { // instant checks: how often they then fold to a bet, vs after any check
+      var fi = om.tm.fi, fo = om.tm.fo, base = (fo[1] + 1) / (fo[0] + 2), ri = (fi[1] + 6 * base) / (fi[0] + 6);
+      out.w *= ri / base; out.s *= (1 - ri) / (1 - base); out.n += fi[0];
+    }
+    var cl = out.n >= CFG.tm.nB ? CFG.tm.clampB : CFG.tm.clampA;
+    out.s = Math.max(cl[0], Math.min(cl[1], out.s)); out.w = Math.max(cl[0], Math.min(cl[1], out.w));
+    return (Math.abs(out.s - 1) < 1e-3 && Math.abs(out.w - 1) < 1e-3) ? null : out;
+  }
+
+  /* ---------------- change point (tilt score) */
+  function cpHand(om, x, trigger) { // x = [vpip 0/1, pfr 0/1, aggressive actions, actions]
+    var C2 = om.cp, K = CFG.cp;
+    if (trigger) C2.trig = om.h;
+    C2.r.push(x); if (C2.r.length > K.win) C2.r.shift();
+    var llr = 0;
+    C2.r.forEach(function (y) {
+      for (var i = 0; i < 2; i++) { var s = Math.max(0.02, Math.min(0.98, C2.S[i])), l = Math.max(0.02, Math.min(0.98, C2.Lg[i])); llr += y[i] ? Math.log(s / l) : Math.log((1 - s) / (1 - l)); }
+      if (y[3] > 0) { var sa = Math.max(0.02, Math.min(0.98, C2.S[2])), la = Math.max(0.02, Math.min(0.98, C2.Lg[2])); llr += y[2] * Math.log(sa / la) + (y[3] - y[2]) * Math.log((1 - sa) / (1 - la)); }
+    });
+    var hz = om.h - C2.trig <= K.trigLen ? K.h1 : K.h0, pri = Math.min(0.6, K.win * hz);
+    C2.score = r4(C2.n >= 20 ? 1 / (1 + Math.exp(-(llr / K.temp + Math.log(pri / (1 - pri))))) : 0);
+    C2.dir = r4(C2.S[2] - C2.Lg[2]);
+    C2.n++;
+    var aggr = x[3] ? x[2] / x[3] : C2.S[2], wl = 1 / Math.min(C2.n + 4, 200), vals = [x[0], x[1], aggr];
+    for (var i = 0; i < 3; i++) { C2.S[i] = r4(C2.S[i] + 0.15 * (vals[i] - C2.S[i])); C2.Lg[i] = r4(C2.Lg[i] + wl * (vals[i] - C2.Lg[i])); }
+  }
+
+  /* ---------------- end of hand: decay, counts, showdowns, timing, change point */
+  function boardAt(h, idx) { for (var k = idx; k >= 0; k--) if (h.actions[k] && h.actions[k].type === 'deal') return h.actions[k].board; return []; }
+  function endHand(om, h, seat, shownCombo, trigger) {
+    var C = P.Cards, Eq = P.Equity, dec = om.cp.score > 0.5 ? CFG.decayFast : CFG.decay, key, a, k, i;
+    for (key in om.k) {
+      var R = om.k[key];
+      for (a = 0; a < NA; a++) { R.c[a] = r4(R.c[a] * dec); R.sn[a] = r4(R.sn[a] * dec); R.sb[a] = r4(R.sb[a] * dec); }
+      if (sum(R.c) < 0.03 && sum(R.sn) < 0.03 && R.en < 3) delete om.k[key];
+    }
+    for (i = 0; i < 6; i++) om.sz[i] = r4(om.sz[i] * dec);
+    om.h++;
+    var vol = 0, pfr = 0, agg = 0, acts = 0, el = h.el || {}, lastChkInstant = -1;
+    for (k = 0; k < h.actions.length; k++) {
+      a = h.actions[k];
+      if (!isPlayer(a) || a.seat !== seat) continue;
+      var ag = a.type === 'bet' || a.type === 'raise';
+      acts++; if (ag) agg++;
+      if (a.street === 0) { if (a.type === 'call' || ag) vol = 1; if (ag) pfr = 1; }
+      var ms = el[k], tb = tBucket(om, a.street, a.type, ms);
+      if (a.street > 0) {
+        var nd = nodeAt(h, k, seat), cat = catOf(a);
+        [nd.k1, nd.k2, nd.k3].forEach(function (kk) { rec(om, kk).c[cat] += 1; });
+        if (a.type === 'check') lastChkInstant = tb === 0 ? a.street : -1;
+        if ((a.facing || 0) > 0) {
+          var prevChk = false; for (var q = k - 1; q >= 0 && h.actions[q].type !== 'deal'; q--) if (h.actions[q].seat === seat && h.actions[q].type === 'check') { prevChk = true; break; }
+          if (prevChk) { om.tm.fo[0]++; if (a.type === 'fold') om.tm.fo[1]++; if (lastChkInstant === a.street) { om.tm.fi[0]++; if (a.type === 'fold') om.tm.fi[1]++; } }
+        }
+        if (shownCombo >= 0 && cat >= 1) {
+          var S = Eq.comboStrengths(boardAt(h, k)), river = a.street === 3, sv = river ? S.made[shownCombo] : S.str[shownCombo], bl = sv < CFG.bluffMade ? 1 : 0, wt = river ? 1 : CFG.earlyW;
+          [nd.k1, nd.k2].forEach(function (kk) { var R2 = rec(om, kk); R2.sn[cat] += wt; R2.sb[cat] += wt * bl; });
+          if (ag) { var x = Math.log(Math.max(0.05, sizeOf(a))), y = S.str[shownCombo]; om.sz[0] += 1; om.sz[1] += x; om.sz[2] += y; om.sz[3] += x * x; om.sz[4] += y * y; om.sz[5] += x * y; }
+          if (tb >= 0) { var c = tclass(a.street, a.type), L = om.tm.lr[c] || (om.tm.lr[c] = [0, 0, 0, 0, 0, 0, 0, 0]); L[tb * 2]++; if (S.str[shownCombo] >= CFG.valueStr) L[tb * 2 + 1]++; }
+        }
+      }
+      tLearn(om, a.street, a.type, ms);
+    }
+    if (acts) cpHand(om, [vol, pfr, agg, acts], trigger);
+  }
+
+  /* ---------------- leak sheet: deviations from equilibrium with size and confidence */
+  function phi(z) { var t = 1 / (1 + 0.2316419 * Math.abs(z)), d = 0.3989423 * Math.exp(-z * z / 2), p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274)))); return z > 0 ? 1 - p : p; }
+  function leaks(om, arch, top) {
+    var out = [], seen = {};
+    for (var key in om.k) {
+      if (key.indexOf('|') !== 3 || key.length !== 6) continue; // k2 keys: street role pos | facing bets
+      var R = om.k[key]; if (!R.e) continue;
+      var nd = { st: +key[0], role: key[1], pos: key[2], fb: key[4], k2: key, k1: key[0] + '|' + key.slice(4), k3: key + '?' };
+      var ps = post(om, nd, null, arch); if (!ps) continue;
+      for (var a = 0; a < NA; a++) {
+        if (R.c[a] + R.e[a] * 10 < 0.5) continue;
+        var dev = ps.p[a] - ps.eq[a], z = dev / ps.sd(a), cf = 2 * phi(Math.abs(z)) - 1;
+        if (Math.abs(dev) < 0.03) continue;
+        out.push({ what: key + ':' + CATN[a], size: r4(dev), eq: r4(ps.eq[a]), p: r4(ps.p[a]), n: r4(ps.n[1]), conf: r4(cf), score: Math.abs(dev) * cf * Math.sqrt(1 + ps.n[1]) });
+      }
+      for (a = 1; a < NA; a++) {
+        var bp = bluffPost(om, nd, a); if (!bp || seen[key + a]) continue; seen[key + a] = 1;
+        var dv = bp.b - bp.beq, sdb = Math.sqrt(bp.b * (1 - bp.b) / (bp.n + CFG.sdK)), cfb = 2 * phi(Math.abs(dv / sdb)) - 1;
+        if (Math.abs(dv) >= 0.05) out.push({ what: key + ':' + CATN[a] + ':bluffshare', size: r4(dv), eq: r4(bp.beq), p: r4(bp.b), n: r4(bp.n), conf: r4(cfb), score: Math.abs(dv) * cfb * Math.sqrt(1 + bp.n) });
+      }
+    }
+    var tz = sizeTell(om);
+    if (tz.n >= 4) out.push({ what: 'size->strength z', size: r4(tz.z), eq: 0, p: r4(tz.z), n: tz.n, conf: r4(tz.conf), score: Math.abs(tz.z) * tz.conf });
+    out.sort(function (x, y) { return y.score - x.score; });
+    return out.slice(0, top || 5);
+  }
+
+  /* ---------------- model -> range: two-parameter value / bluff odds tilt (research §2.4c)
+     sig = equilibrium probability of the observed action per combo, r = the actor's range before it, isBl = bluff region,
+     F = target frequency of the action over r, B = target bluff share among the hands taking it (null: one parameter,
+     d = log(lambdaV / lambdaBl) from the sizing tell). l(h) = lam sig / (lam sig + 1 - sig). Returns Float32Array or null */
+  function tilt(sig, r, isBl, F, B, d) {
+    var NC = sig.length, l = new Float32Array(NC), tot = 0, k;
+    for (k = 0; k < NC; k++) tot += r[k];
+    if (!(tot > 0)) return null;
+    function massAt(lam, which) { // which: 0 bluff region only, 1 value region only, 2 both with offset d
+      var m = 0;
+      for (var q = 0; q < NC; q++) {
+        var w = r[q]; if (!(w > 0)) continue;
+        var bl = isBl[q];
+        if (which === 0 && !bl) continue; if (which === 1 && bl) continue;
+        var L = which === 2 ? lam * Math.exp(bl ? -d / 2 : d / 2) : lam, s = sig[q];
+        m += w * L * s / (L * s + 1 - s);
+      }
+      return m / tot;
+    }
+    function solve(target, which) {
+      var lo = -12, hi = 12;
+      if (massAt(Math.exp(hi), which) <= target) return Math.exp(hi);
+      if (massAt(Math.exp(lo), which) >= target) return Math.exp(lo);
+      for (var it = 0; it < 36; it++) { var mid = 0.5 * (lo + hi); if (massAt(Math.exp(mid), which) < target) lo = mid; else hi = mid; }
+      return Math.exp(0.5 * (lo + hi));
+    }
+    var lv, lb;
+    if (B !== null && B !== undefined) { lb = solve(B * F, 0); lv = solve((1 - B) * F, 1); }
+    else { var lam = solve(F, 2); lv = lam * Math.exp(d / 2); lb = lam * Math.exp(-d / 2); }
+    for (k = 0; k < NC; k++) { var L2 = isBl[k] ? lb : lv, s2 = sig[k]; l[k] = L2 * s2 / (L2 * s2 + 1 - s2); }
+    return { l: l, lv: lv, lb: lb };
+  }
+  function odds(p) { p = Math.max(0.002, Math.min(0.998, p)); return p / (1 - p); }
+  function fromOdds(o) { return o / (1 + o); }
+
+  P.OppModel = { CFG: CFG, NA: NA, CATN: CATN, bucket: bucket, sizeOf: sizeOf, catOf: catOf, catOfTo: catOfTo, nodeAt: nodeAt, keyFor: keyFor,
+    get: get, recordEq: recordEq, archMix: archMix, post: post, bluffPost: bluffPost, sizeTell: sizeTell,
+    tBucket: tBucket, tLR: tLR, endHand: endHand, leaks: leaks, tilt: tilt, odds: odds, fromOdds: fromOdds, phi: phi };
+})(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));

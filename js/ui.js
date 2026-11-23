@@ -43,6 +43,7 @@
   function stakesText(st) { return fmt(st.sb) + '/' + fmt(st.bb) + (st.ante ? ' + ' + fmt(st.ante) + ' ante' : ''); }
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   function speed() { return (db.settings && db.settings.speed) || 1; }
+  var TIMINGLOG = /[?&]timinglog=1\b/.test(location.search);                // test only: one TIMING console line per bot decision
   var THINK_SCALE = null;                                                // test only (?thinkscale=): bots' think time at this speed, pacing unchanged
   function thinkScale() { return THINK_SCALE || speed(); }
   var CP = P.Compute && P.Compute.active() ? P.Compute : null;           // browser compute layer for Elite solves
@@ -570,14 +571,17 @@
         CP.thinking(true);
         dec = await CP.decideBot(game, { scale: thinkScale(), alive: function () { return myRun === runId; } });
         if (myRun !== runId || !dec) { CP.thinking(false); return; }
-        var obsP = CP.prefetchApply(game, dec.action, { hard: tb + CP.CFG.hardMs, t0: tb, alive: function () { return myRun === runId; } });
-        await sleep(Math.max(0, dec.think * thinkScale() - (Date.now() - tb)));
+        // flat timing: an Elite acts at max(think time, minWait), both fixed when its turn started (js/ai/compute.js)
+        var waitTo = Math.max(dec.think * thinkScale(), dec.minWait || 0);
+        var obsP = CP.prefetchApply(game, dec.action, { hard: tb + (dec.minWait ? waitTo : CP.CFG.hardMs), t0: tb, alive: function () { return myRun === runId; } });
+        await sleep(Math.max(0, waitTo - (Date.now() - tb)));
         await obsP;
         CP.thinking(false);
       } else {
         dec = game.decideBot();
-        await sleep(dec.think * thinkScale());
+        await sleep(Math.max(0, dec.think * thinkScale() - (Date.now() - tb))); // the decision's own compute time is part of the think time
       }
+      if (TIMINGLOG && game.bots[seat]) timingLog(seat, dec, Date.now() - tb);
       await gate();
       if (myRun !== runId) return;
       thinkingSeat = -1;
@@ -586,6 +590,20 @@
       persist();
       await present(snapB, summary, myRun);
     }
+  }
+  /* test only (?timinglog=1): realised bot delay vs what it did and held, for sim/bench/diag/timing_mi.py. The hole cards
+     are read here from the page's own engine for the log line only; no bot sees this. */
+  function timingLog(seat, dec, ms) {
+    try {
+      var b = game.bots[seat], h = game.state.hand, ho = h.holes[seat], m = dec.meta || {}, str = null;
+      if (ho) {
+        if (h.board.length >= 3) str = +P.Equity.comboStrengths(h.board).made[C.comboIndex(ho[0], ho[1])].toFixed(3);
+        else str = +(1 - P.Ranges.classPercentile[C.classOf(ho[0], ho[1])]).toFixed(3);
+      }
+      console.log('TIMING ' + JSON.stringify({ tier: b.tier, style: b.p && b.p.timing || null, street: h.street, ms: ms, scale: thinkScale(), think: dec.think,
+        minWait: dec.minWait || 0, act: dec.action.type + (dec.action.to && dec.action.to >= En.legal(game.state).maxTo ? '-allin' : ''), str: str,
+        path: m.path || null, it: m.solver ? m.solver.it : null, forced: m.solver ? !!m.solver.forced : null }));
+    } catch (e) { console.log('TIMING error ' + e.message); }
   }
   /* bets on the table just before an action (so we can show the final bet before chips are collected) */
   function betSnapshot() {

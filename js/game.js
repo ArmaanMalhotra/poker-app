@@ -194,6 +194,11 @@
     if (ok && seat >= 0) {
       var ld = this._lastDecision && this._lastDecision.seat === seat ? this._lastDecision.dec : null;
       this._decisions.push({ i: idx, seat: seat, human: seat === this.humanSeat, dec: ld, hinfo: seat === this.humanSeat && humanInfo ? humanInfo : null });
+      // public elapsed time of the action (what any online opponent sees: hand.el[action index] = ms). The human's think
+      // time (an action from a pre-action box shows as instant, 0 ms; which box it was is never recorded here), a bot's
+      // drawn think time; none for bench-driven seats. Only Elite's Phase 2 timing model reads it.
+      var ems = seat === this.humanSeat ? (humanInfo && typeof humanInfo.thinkMs === 'number' ? humanInfo.thinkMs : null) : ld && typeof ld.think === 'number' ? ld.think : null;
+      if (ems !== null && isFinite(ems)) (h.el || (h.el = {}))[idx] = Math.max(0, Math.round(ems));
       this._lastDecision = null;
     }
     if (!ok) return null;
