@@ -79,3 +79,35 @@ The PokerKit README asks users to cite:
 ## 7. Population reports (web, for the Phase 2a cross-check)
 
 - GTOkiller, *Poker Population Report 2026: GG Poker NL10 to NL50 Regulars (MDA)*, published 2026-09-16: https://gtokiller.com/population-report/gg-nl10-50/. Vendor data covering regulars only (VPIP ≤ 34, VPIP−PFR ≤ 9), 100–150bb, heads-up single-raised and 3-bet pots, 6.9M flops. The vendor does not disclose its sources.
+
+## 8. Added for Phase 2 research (`phase2_research.md`, 2026-11-23)
+
+PDFs read for numbers: Ganzfried & Sandholm 2011 and 2015, Johanson et al. 2008, Johanson & Bowling 2009, Bard et al. 2013, Southey et al. 2005, Li & Miikkulainen 2017, Jacob et al. 2022, Eil & Lien 2013 working paper. Text was extracted locally in the session scratchpad; nothing was stored in the repo.
+
+**Opponent modelling and exploitation**
+- Ganzfried, S., & Sandholm, T. (2011). Game Theory-Based Opponent Modeling in Large Imperfect-Information Games. *AAMAS 2011*, 533–540. https://www.cs.cmu.edu/~sandholm/opponentModeling.aamas11.pdf (**DBBR**: Dirichlet prior centred on the equilibrium, N_prior = 5; weight-shifting; Table 1 win rates.)
+- Ganzfried, S., & Sandholm, T. (2015). Safe Opponent Exploitation. *ACM TEAC* 3(2):8. PDF: https://www.cs.cmu.edu/~sandholm/safeExploitation.teac15.pdf (RWYWE, BEFFE, Algorithm 6, Kuhn Table I.) Already listed in §4; the PDF link is added here.
+- McCracken, P., & Bowling, M. (2004). Safe Strategies for Agent Modelling in Games. *AAAI Fall Symposium on Artificial Multi-Agent Learning*. (Safe Policy Selection with a decaying "loan" f(t) = β^t; cited via Ganzfried & Sandholm 2015.)
+- Li, X., & Miikkulainen, R. (2017). Dynamic Adaptation and Opponent Exploitation in Computer Poker. *AAAI-18 Workshop on Computer Poker and Imperfect Information Games*. https://cdn.aaai.org/ocs/ws/ws0511/17239-75965-1-PB.pdf (Pattern Recognition Tree node stats and bet buckets.) Dissertation: Li, X. (2018), *Opponent Modeling and Exploitation in Poker Using Evolved Recurrent Neural Networks*, UT Austin, https://nn.cs.utexas.edu/downloads/papers/li.phd18.pdf (not retrieved).
+- Adams, R. P., & MacKay, D. J. C. (2007). Bayesian Online Changepoint Detection. arXiv:0710.3742. (BOCPD, proposed for tilt and counter-adaptation detection.)
+- Bard et al. 2013, Johanson et al. 2008, Johanson & Bowling 2009, Southey et al. 2005, Ganzfried & Sun 2018 and Jacob et al. 2022 are already in §4.
+
+**Tilt and behaviour**
+- Eil, D., & Lien, J. W. Working paper version (2013-03-19) of the GEB 2014 article in §5: http://jaimielien.weebly.com/uploads/1/9/6/5/19659049/eil_lien_feb2013.pdf (+0.54 pp VPIP after a recent $400 loss, −0.66 pp after a win, decaying to +0.03 / −0.10 if earlier in the session; 14–28 of 100 players significant.)
+- Umar, F. (2025). *Know When to Fold'Em: a Supervised Machine Learning Approach to Tilt Detection in Online Poker*. Princeton University senior thesis (ORFE). https://theses-dissertations.princeton.edu/handle/88435/dsp013r074z41t (Composite Tilt Indicator; abstract only, PDF not publicly retrievable.)
+- Wei, X., Palomäki, J., Yan, J., & Robinson, P. (2016). The Science and Detection of Tilting. *ICMR 2016*. doi:10.1145/2911996.2912019. (Facial-expression tilt detection; context only.)
+
+**Practitioner and population sources (web)**
+- GTO Wizard blog:
+  - The Limits of Nodelocking
+  - How To Adjust When Villain Has No Bluffs
+  - Calling Down Over-Bluffed Lines in Lower Limits (S. Liakos, 2024-06-10)
+  - Exploiting Profiles I (Calling Station) and III (Maniac)
+  - Exploitative Dynamics
+  - Profiles Explained: Modeling Exploitable Opponents
+  - Isolating Limpers in Short Stack HU
+  - When to Open Shove vs Different Player Profiles
+  - URLs are in `phase2_research.md` "Sources".
+- GTOkiller, "They Fold 59% on the River. You're Not Barreling Enough." (GG NL100–200, BTN vs BB, 18,639 opportunities): https://gtokiller.com/blog/river-triple-barrel-overfold/ (vendor data, unverified.)
+- Poker Academy, "Timing tells in poker": https://poker.academy/blog/post/the-hidden-power-of-timing-tells (practitioner view; notes its own retracted statistic.)
+- PokerSnowie training manual: https://www.pokersnowie.com/online-manual/training. Poker Scientist practice mode: https://www.poker-scientist.com/features/practice

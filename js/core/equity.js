@@ -1,6 +1,9 @@
 /* Equity estimation, board texture, per-combo strength tables, draw detection. */
-(function (P) {
+(function equityModule(P) {
   'use strict';
+  // source kept for the browser's solve worker (js/ai/compute.js builds it from these module functions)
+  if (!Object.prototype.hasOwnProperty.call(P, 'SRC')) P.SRC = {};
+  P.SRC.equity = equityModule;
   var C = P.Cards, E = P.Eval;
   var NC = C.NCOMBO, CA = C.COMBO_A, CB = C.COMBO_B;
 

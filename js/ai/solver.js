@@ -35,8 +35,11 @@
             gadget:{p, alt:Float64Array(1326)}, flopRunouts, rng }
 
    Solver3 (below): the 3-player version (factorised showdown, round-start rooting, k = 4 leaves); see its header. */
-(function (P) {
+(function solverModule(P) {
   'use strict';
+  // source kept for the browser's solve worker (js/ai/compute.js builds it from these module functions)
+  if (!Object.prototype.hasOwnProperty.call(P, 'SRC')) P.SRC = {};
+  P.SRC.solver = solverModule;
   var C = P.Cards, E = P.Eval, NC = C.NCOMBO, CA = C.COMBO_A, CB = C.COMBO_B;
 
   var SIZES = { // pot fractions per street; all-in is always added when stacks allow
@@ -707,7 +710,12 @@
     return out;
   };
 
+  /* Browser only (js/ai/compute.js): P.Solver.provider(spec, three) may return a solve computed elsewhere (a Web Worker or
+     time-sliced on the main thread) with the same interface as far as elite.js uses it; null = solve here as usual.
+     Never set under jsc / the sims, so they stay synchronous and deterministic. */
+  function provided(spec, three) { var X = P.Solver && P.Solver.provider; return X ? X(spec, three) : null; }
   function solve(spec) {
+    var X = provided(spec, false); if (X) return X;
     var D = P.EliteDiag, t0 = D ? Date.now() : 0;  // dev-only diagnostics hook (off by default; reads the clock only)
     var s = new Solver(spec);
     var t1 = D ? Date.now() : 0;
@@ -1061,6 +1069,7 @@
     return out;
   };
   function solve3(spec) {
+    var X = provided(spec, true); if (X) return X;
     var D = P.EliteDiag, s = new Solver3(spec);
     if (s.tree.cur) s.run(spec.iters || 200, spec.msBudget);
     if (D && D.onSolve3) D.onSolve3(s, spec);
@@ -1114,6 +1123,6 @@
     return h;
   }
 
-  P.Solver = { solve: solve, Solver: Solver, SIZES: SIZES, CONT: CONT, buildTree: buildTree, buildRunouts: buildRunouts, eachNode: eachNode, search: search,
+  P.Solver = { solve: solve, Solver: Solver, regMatch: regMatch, SIZES: SIZES, CONT: CONT, buildTree: buildTree, buildRunouts: buildRunouts, eachNode: eachNode, search: search,
     solve3: solve3, Solver3: Solver3, SIZES3: SIZES3, CONT3: CONT3, buildTree3: buildTree3 };
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));

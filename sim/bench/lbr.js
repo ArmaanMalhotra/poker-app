@@ -257,15 +257,15 @@ var LBR = (function () {
         Object.keys(tos).map(Number).forEach(function (to) {
           var act = { type: 'raise', to: to }, f = foldProbs(g, e, act, w);
           if (globalThis.LBR_TRACE) globalThis.LBR_TRACE.push({ k: 'fold', i: h.actions.length, to: to, v: Array.prototype.slice.call(f) });
-          var X = Math.min(to, eTot), add = X - L.myBet, oc = X - h.p[e].bet, ev = 0;
-          for (var c = 0; c < NC; c++) if (w[c] > 0) ev += w[c] * (f[c] * pot + (1 - f[c]) * (eq[c] * (pot + add + oc) - add));
-          opts.push({ a: act, ev: ev });
+          var X = Math.min(to, eTot), add = X - L.myBet, oc = X - h.p[e].bet, ev = 0, fav = 0;
+          for (var c = 0; c < NC; c++) if (w[c] > 0) { ev += w[c] * (f[c] * pot + (1 - f[c]) * (eq[c] * (pot + add + oc) - add)); fav += w[c] * f[c]; }
+          opts.push({ a: act, ev: ev, fav: fav });
         });
       }
       var best = opts[0]; opts.forEach(function (o) { if (o.ev > best.ev + 1e-9) best = o; });
       if (globalThis.LBR_DEBUG) { // evaluator-side diagnostics only (reads the real hole cards AFTER the decision is made)
         var hc = h.holes[e], rc = C.comboIndex(hc[0], hc[1]), nv = 0; for (k = 0; k < NC; k++) if (w[k] > 0) nv++;
-        globalThis.LBR_DEBUG.push({ street: h.street, relMass: w[rc] * nv, eqTrue: eq[rc], eqRange: EQ, opts: opts.map(function (o) { return o.a.type + (o.a.to ? o.a.to : '') + ':' + Math.round(o.ev); }), pick: best.a.type });
+        globalThis.LBR_DEBUG.push({ street: h.street, relMass: w[rc] * nv, eqTrue: eq[rc], eqRange: EQ, opts: opts.map(function (o) { return o.a.type + (o.a.to ? o.a.to : '') + ':' + Math.round(o.ev); }), pick: best.a.type, pickTo: best.a.to || 0, fav: opts.map(function (o) { return o.fav === undefined ? -1 : +o.fav.toFixed(3); }), evs: opts.map(function (o) { return +(o.ev / g.state.bb).toFixed(3); }), potBB: pot / g.state.bb, toCallBB: L.toCall / g.state.bb });
       }
       if (best.a.type === 'raise') me.stats.raises++; else if (best.a.type === 'fold') me.stats.folds++; else me.stats.calls++;
       me.stats.ms += Date.now() - t0;

@@ -1,0 +1,308 @@
+H {"hand":1,"b":0,"r":0,"k":0,"pl":"Er Of","net":1}
+E {"k":"E","hand":2,"pl":"Oc Ek","st":1,"line":"","potBB":2,"toCallBB":0,"path":"post:solver:forced","act":"raise 50","probs":{"check":0.606,"bet 50":0.272,"bet 75":0.121,"allin 950":0.001},"freq":{"check":0.856,"bet 50":0.103,"bet 75":0.041,"allin 950":0},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":2,"pl":"Oc Ek","st":1,"line":"Eb","potBB":3,"toCallBB":1,"opts":["fold:0","call:4","raise250:5","raise950:-26"],"evs":[0,0.086,0.095,-0.517],"fav":[-1,-1,0.472,0.776],"pick":"raise","pickTo":250,"eqTrue":0.138,"eqRange":0.272}
+E {"k":"E","hand":2,"pl":"Oc Ek","st":1,"line":"Eb Or","potBB":8,"toCallBB":4,"path":"post:solver:forced:safe","act":"call","probs":{"fold":0.012,"call":0.987,"allin 950":0.001},"freq":{"fold":0.487,"call 250":0.355,"allin 950":0.158},"safe":true,"nH":[300,300],"it":63,"leaf":"eq"}
+E {"k":"E","hand":2,"pl":"Oc Ek","st":2,"line":"","potBB":12,"toCallBB":0,"path":"post:solver","act":"check","probs":{"check":0.999,"bet 300":0.001,"allin 700":0},"freq":{"check":0.999,"bet 300":0.001,"allin 700":0.001},"safe":false,"nH":[300,300],"it":77,"leaf":"k4"}
+L {"k":"L","hand":2,"pl":"Oc Ek","st":2,"line":"Ek","potBB":12,"toCallBB":0,"opts":["check:112","raise600:217","raise700:196"],"evs":[2.247,4.336,3.919],"fav":[-1,0.61,0.62],"pick":"raise","pickTo":600,"eqTrue":0.159,"eqRange":0.187}
+E {"k":"E","hand":2,"pl":"Oc Ek","st":2,"line":"Ek Ob","potBB":24,"toCallBB":12,"path":"post:solver:safe","act":"fold","probs":{"fold":1,"call":0,"allin 700":0},"freq":{"fold":0.649,"call 600":0.023,"allin 700":0.329},"safe":true,"nH":[300,300],"it":77,"leaf":"k4"}
+H {"hand":2,"b":0,"r":0,"k":1,"pl":"Oc Ek","net":-6}
+H {"hand":3,"b":0,"r":0,"k":2,"pl":"Ef","net":-0.5}
+H {"hand":4,"b":0,"r":0,"k":3,"pl":"Oc Ea Oc","net":-20}
+H {"hand":5,"b":0,"r":0,"k":4,"pl":"Ef","net":-0.5}
+E {"k":"E","hand":6,"pl":"Oc Ek","st":1,"line":"","potBB":2,"toCallBB":0,"path":"post:solver","act":"check","probs":{"check":1,"bet 50":0,"bet 75":0,"allin 950":0},"freq":{"check":0.918,"bet 50":0.064,"bet 75":0.018,"allin 950":0},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":6,"pl":"Oc Ek","st":1,"line":"Ek","potBB":2,"toCallBB":0,"opts":["check:68","raise100:75","raise950:28"],"evs":[1.36,1.507,0.565],"fav":[-1,0.59,0.893],"pick":"raise","pickTo":100,"eqTrue":0.802,"eqRange":0.68}
+E {"k":"E","hand":6,"pl":"Oc Ek","st":1,"line":"Ek Ob","potBB":4,"toCallBB":2,"path":"post:solver:safe","act":"fold","probs":{"fold":1,"call":0,"raise 300":0,"allin 950":0},"freq":{"fold":0.58,"call 100":0.311,"raise 300":0.001,"allin 950":0.108},"safe":true,"nH":[300,300],"it":63,"leaf":"eq"}
+H {"hand":6,"b":0,"r":0,"k":5,"pl":"Oc Ek","net":-1}
+H {"hand":7,"b":0,"r":0,"k":6,"pl":"Er Oc","net":3}
+E {"k":"E","hand":8,"pl":"Oc Ek","st":1,"line":"","potBB":2,"toCallBB":0,"path":"post:solver","act":"check","probs":{"check":0.789,"bet 50":0.197,"bet 75":0.014,"allin 950":0},"freq":{"check":0.762,"bet 50":0.134,"bet 75":0.103,"allin 950":0.001},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":8,"pl":"Oc Ek","st":1,"line":"Ek","potBB":2,"toCallBB":0,"opts":["check:41","raise100:39","raise950:15"],"evs":[0.82,0.779,0.305],"fav":[-1,0.517,0.891],"pick":"check","pickTo":0,"eqTrue":0.179,"eqRange":0.41}
+E {"k":"E","hand":8,"pl":"Oc Ek","st":2,"line":"","potBB":2,"toCallBB":0,"path":"post:solver:forced","act":"check","probs":{"check":0.501,"bet 50":0.325,"bet 100":0.174,"allin 950":0},"freq":{"check":0.417,"bet 50":0.149,"bet 100":0.434,"allin 950":0},"safe":false,"nH":[300,300],"it":77,"leaf":"k4"}
+L {"k":"L","hand":8,"pl":"Oc Ek","st":2,"line":"Ek","potBB":2,"toCallBB":0,"opts":["check:54","raise100:55","raise950:12"],"evs":[1.088,1.097,0.239],"fav":[-1,0.548,0.901],"pick":"raise","pickTo":100,"eqTrue":0.114,"eqRange":0.544}
+E {"k":"E","hand":8,"pl":"Oc Ek","st":2,"line":"Ek Ob","potBB":4,"toCallBB":2,"path":"post:solver:safe","act":"call","probs":{"fold":0.357,"call":0.643,"raise 300":0,"allin 950":0},"freq":{"fold":0.535,"call 100":0.366,"raise 300":0.076,"allin 950":0.023},"safe":true,"nH":[300,300],"it":77,"leaf":"k4"}
+E {"k":"E","hand":8,"pl":"Oc Ek","st":3,"line":"","potBB":6,"toCallBB":0,"path":"post:solver","act":"check","probs":{"check":0.993,"bet 100":0.006,"bet 225":0.002,"bet 450":0,"allin 850":0},"freq":{"check":0.994,"bet 100":0.005,"bet 225":0.001,"bet 450":0,"allin 850":0},"safe":false,"nH":[300,300],"it":91,"leaf":"k4"}
+L {"k":"L","hand":8,"pl":"Oc Ek","st":3,"line":"Ek","potBB":6,"toCallBB":0,"opts":["check:82","raise300:102","raise850:99"],"evs":[1.633,2.038,1.974],"fav":[-1,0.67,0.825],"pick":"raise","pickTo":300,"eqTrue":0,"eqRange":0.272}
+E {"k":"E","hand":8,"pl":"Oc Ek","st":3,"line":"Ek Ob","potBB":12,"toCallBB":6,"path":"post:solver:safe","act":"call","probs":{"fold":0,"call":0.865,"allin 850":0.135},"freq":{"fold":0.677,"call 300":0.287,"allin 850":0.036},"safe":true,"nH":[300,300],"it":91,"leaf":"k4"}
+H {"hand":8,"b":0,"r":0,"k":7,"pl":"Oc Ek","net":9}
+H {"hand":9,"b":0,"r":0,"k":8,"pl":"Er Oc","net":20}
+E {"k":"E","hand":10,"pl":"Oc Ek","st":1,"line":"","potBB":2,"toCallBB":0,"path":"post:solver:forced","act":"check","probs":{"check":0.764,"bet 50":0.204,"bet 75":0.031,"allin 950":0.001},"freq":{"check":0.93,"bet 50":0.058,"bet 75":0.011,"allin 950":0},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":10,"pl":"Oc Ek","st":1,"line":"Ek","potBB":2,"toCallBB":0,"opts":["check:65","raise100:64","raise950:47"],"evs":[1.297,1.282,0.935],"fav":[-1,0.556,0.904],"pick":"check","pickTo":0,"eqTrue":0.534,"eqRange":0.649}
+E {"k":"E","hand":10,"pl":"Oc Ek","st":2,"line":"","potBB":2,"toCallBB":0,"path":"post:solver:forced","act":"check","probs":{"check":0.874,"bet 50":0.118,"bet 100":0.008,"allin 950":0},"freq":{"check":0.729,"bet 50":0.089,"bet 100":0.183,"allin 950":0},"safe":false,"nH":[300,300],"it":77,"leaf":"k4"}
+L {"k":"L","hand":10,"pl":"Oc Ek","st":2,"line":"Ek","potBB":2,"toCallBB":0,"opts":["check:65","raise100:60","raise950:32"],"evs":[1.291,1.209,0.632],"fav":[-1,0.693,0.919],"pick":"check","pickTo":0,"eqTrue":0.5,"eqRange":0.645}
+E {"k":"E","hand":10,"pl":"Oc Ek","st":3,"line":"","potBB":2,"toCallBB":0,"path":"post:solver:forced","act":"raise 50","probs":{"check":0.646,"bet 50":0.269,"bet 75":0.036,"bet 150":0.005,"allin 950":0.044},"freq":{"check":0.662,"bet 50":0.262,"bet 75":0.073,"bet 150":0.002,"allin 950":0.001},"safe":false,"nH":[300,300],"it":91,"leaf":"k4"}
+L {"k":"L","hand":10,"pl":"Oc Ek","st":3,"line":"Eb","potBB":3,"toCallBB":1,"opts":["fold:0","call:16","raise250:5","raise950:-10"],"evs":[0,0.313,0.099,-0.197],"fav":[-1,-1,0.627,0.855],"pick":"call","pickTo":0,"eqTrue":0,"eqRange":0.328}
+H {"hand":10,"b":0,"r":0,"k":9,"pl":"Oc Ek","net":2}
+H {"hand":11,"b":0,"r":0,"k":10,"pl":"Ef","net":-0.5}
+H {"hand":12,"b":0,"r":0,"k":11,"pl":"Oc Er Oc","net":5.8}
+H {"hand":13,"b":0,"r":0,"k":12,"pl":"Er Oc","net":3}
+E {"k":"E","hand":14,"pl":"Oc Ek","st":1,"line":"","potBB":2,"toCallBB":0,"path":"post:solver","act":"check","probs":{"check":0.995,"bet 50":0.004,"bet 75":0.002,"allin 950":0},"freq":{"check":0.973,"bet 50":0.022,"bet 75":0.005,"allin 950":0},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":14,"pl":"Oc Ek","st":1,"line":"Ek","potBB":2,"toCallBB":0,"opts":["check:76","raise100:84","raise950:42"],"evs":[1.528,1.672,0.839],"fav":[-1,0.634,0.906],"pick":"raise","pickTo":100,"eqTrue":0.763,"eqRange":0.764}
+E {"k":"E","hand":14,"pl":"Oc Ek","st":1,"line":"Ek Ob","potBB":4,"toCallBB":2,"path":"post:solver:safe","act":"call","probs":{"fold":0.007,"call":0.993,"raise 300":0,"allin 950":0},"freq":{"fold":0.602,"call 100":0.325,"raise 300":0,"allin 950":0.073},"safe":true,"nH":[300,300],"it":63,"leaf":"eq"}
+E {"k":"E","hand":14,"pl":"Oc Ek","st":2,"line":"","potBB":6,"toCallBB":0,"path":"post:solver","act":"check","probs":{"check":0.683,"bet 150":0.001,"bet 300":0.317,"allin 850":0},"freq":{"check":0.474,"bet 150":0.005,"bet 300":0.521,"allin 850":0},"safe":false,"nH":[300,300],"it":77,"leaf":"k4"}
+L {"k":"L","hand":14,"pl":"Oc Ek","st":2,"line":"Ek","potBB":6,"toCallBB":0,"opts":["check:285","raise300:390","raise850:510"],"evs":[5.71,7.799,10.194],"fav":[-1,0.575,0.668],"pick":"raise","pickTo":850,"eqTrue":1,"eqRange":0.952}
+E {"k":"E","hand":14,"pl":"Oc Ek","st":2,"line":"Ek Oa","potBB":23,"toCallBB":17,"path":"post:solver:safe","act":"fold","probs":{"fold":0.728,"call":0.272},"freq":{"fold":0.653,"call 850":0.347},"safe":true,"nH":[300,300],"it":77,"leaf":"k4"}
+H {"hand":14,"b":0,"r":0,"k":13,"pl":"Oc Ek","net":-3}
+H {"hand":15,"b":0,"r":0,"k":14,"pl":"Ef","net":-0.5}
+E {"k":"E","hand":16,"pl":"Oc Ek","st":1,"line":"","potBB":2,"toCallBB":0,"path":"post:solver","act":"check","probs":{"check":0.953,"bet 50":0.034,"bet 75":0.013,"allin 950":0},"freq":{"check":0.96,"bet 50":0.026,"bet 75":0.014,"allin 950":0},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":16,"pl":"Oc Ek","st":1,"line":"Ek","potBB":2,"toCallBB":0,"opts":["check:24","raise100:38","raise950:16"],"evs":[0.483,0.758,0.322],"fav":[-1,0.626,0.913],"pick":"raise","pickTo":100,"eqTrue":0.036,"eqRange":0.241}
+E {"k":"E","hand":16,"pl":"Oc Ek","st":1,"line":"Ek Ob","potBB":4,"toCallBB":2,"path":"post:solver:forced:safe","act":"call","probs":{"fold":0.034,"call":0.954,"raise 300":0.012,"allin 950":0.001},"freq":{"fold":0.608,"call 100":0.302,"raise 300":0.018,"allin 950":0.072},"safe":true,"nH":[300,300],"it":63,"leaf":"eq"}
+E {"k":"E","hand":16,"pl":"Oc Ek","st":2,"line":"","potBB":6,"toCallBB":0,"path":"post:solver","act":"check","probs":{"check":0.907,"bet 150":0.093,"bet 300":0,"allin 850":0},"freq":{"check":0.97,"bet 150":0.029,"bet 300":0,"allin 850":0},"safe":false,"nH":[300,300],"it":77,"leaf":"k4"}
+L {"k":"L","hand":16,"pl":"Oc Ek","st":2,"line":"Ek","potBB":6,"toCallBB":0,"opts":["check:50","raise300:98","raise850:62"],"evs":[1.001,1.968,1.244],"fav":[-1,0.622,0.775],"pick":"raise","pickTo":300,"eqTrue":0.205,"eqRange":0.167}
+E {"k":"E","hand":16,"pl":"Oc Ek","st":2,"line":"Ek Ob","potBB":12,"toCallBB":6,"path":"post:solver:safe","act":"fold","probs":{"fold":0.716,"call":0.28,"allin 850":0.004},"freq":{"fold":0.632,"call 300":0.221,"allin 850":0.147},"safe":true,"nH":[300,300],"it":77,"leaf":"k4"}
+H {"hand":16,"b":0,"r":0,"k":15,"pl":"Oc Ek","net":-3}
+L {"k":"L","hand":17,"pl":"Ec Ok","st":1,"line":"","potBB":2,"toCallBB":0,"opts":["check:32","raise100:16","raise950:-62"],"evs":[0.636,0.326,-1.242],"fav":[-1,0.414,0.827],"pick":"check","pickTo":0,"eqTrue":0.191,"eqRange":0.318}
+E {"k":"E","hand":17,"pl":"Ec Ok","st":1,"line":"Ok","potBB":2,"toCallBB":0,"path":"post:solver","act":"check","probs":{"check":0.735,"bet 50":0.256,"bet 75":0.01,"allin 950":0},"freq":{"check":0.361,"bet 50":0.127,"bet 75":0.503,"allin 950":0.009},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":17,"pl":"Ec Ok","st":2,"line":"","potBB":2,"toCallBB":0,"opts":["check:30","raise100:14","raise950:-9"],"evs":[0.597,0.286,-0.174],"fav":[-1,0.465,0.874],"pick":"check","pickTo":0,"eqTrue":0.068,"eqRange":0.299}
+E {"k":"E","hand":17,"pl":"Ec Ok","st":2,"line":"Ok","potBB":2,"toCallBB":0,"path":"post:solver","act":"check","probs":{"check":0.97,"bet 50":0.005,"bet 100":0.025,"allin 950":0},"freq":{"check":0.665,"bet 50":0.117,"bet 100":0.218,"allin 950":0},"safe":false,"nH":[300,300],"it":77,"leaf":"k4"}
+L {"k":"L","hand":17,"pl":"Ec Ok","st":3,"line":"","potBB":2,"toCallBB":0,"opts":["check:16","raise100:-4","raise950:-18"],"evs":[0.326,-0.09,-0.358],"fav":[-1,0.437,0.877],"pick":"check","pickTo":0,"eqTrue":0,"eqRange":0.163}
+E {"k":"E","hand":17,"pl":"Ec Ok","st":3,"line":"Ok","potBB":2,"toCallBB":0,"path":"post:solver","act":"check","probs":{"check":1,"bet 50":0,"bet 75":0,"bet 150":0,"allin 950":0},"freq":{"check":0.514,"bet 50":0.131,"bet 75":0.216,"bet 150":0.138,"allin 950":0.001},"safe":false,"nH":[300,300],"it":91,"leaf":"k4"}
+H {"hand":17,"b":0,"r":0,"k":16,"pl":"Ec Ok","net":1}
+E {"k":"E","hand":18,"pl":"Oc Ek","st":1,"line":"","potBB":2,"toCallBB":0,"path":"post:solver:forced","act":"check","probs":{"check":0.969,"bet 50":0.026,"bet 75":0.005,"allin 950":0},"freq":{"check":0.985,"bet 50":0.012,"bet 75":0.003,"allin 950":0},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":18,"pl":"Oc Ek","st":1,"line":"Ek","potBB":2,"toCallBB":0,"opts":["check:39","raise100:41","raise950:18"],"evs":[0.779,0.83,0.369],"fav":[-1,0.595,0.901],"pick":"raise","pickTo":100,"eqTrue":0.236,"eqRange":0.389}
+E {"k":"E","hand":18,"pl":"Oc Ek","st":1,"line":"Ek Ob","potBB":4,"toCallBB":2,"path":"post:solver:safe","act":"fold","probs":{"fold":0.962,"call":0.038,"raise 300":0,"allin 950":0},"freq":{"fold":0.612,"call 100":0.317,"raise 300":0,"allin 950":0.071},"safe":true,"nH":[300,300],"it":63,"leaf":"eq"}
+H {"hand":18,"b":0,"r":0,"k":17,"pl":"Oc Ek","net":-1}
+L {"k":"L","hand":19,"pl":"Ec Ok","st":1,"line":"","potBB":2,"toCallBB":0,"opts":["check:57","raise100:72","raise950:45"],"evs":[1.132,1.444,0.898],"fav":[-1,0.38,0.785],"pick":"raise","pickTo":100,"eqTrue":0.554,"eqRange":0.566}
+E {"k":"E","hand":19,"pl":"Ec Ok","st":1,"line":"Ob","potBB":4,"toCallBB":2,"path":"post:solver:safe","act":"call","probs":{"fold":0.001,"call":0.998,"raise 300":0,"allin 950":0.001},"freq":{"fold":0.367,"call 100":0.388,"raise 300":0.017,"allin 950":0.228},"safe":true,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":19,"pl":"Ec Ok","st":2,"line":"","potBB":6,"toCallBB":0,"opts":["check:165","raise300:190","raise850:120"],"evs":[3.298,3.791,2.396],"fav":[-1,0.552,0.705],"pick":"raise","pickTo":300,"eqTrue":0.398,"eqRange":0.55}
+E {"k":"E","hand":19,"pl":"Ec Ok","st":2,"line":"Ob","potBB":12,"toCallBB":6,"path":"post:solver:safe","act":"fold","probs":{"fold":0.162,"call":0.191,"allin 850":0.647},"freq":{"fold":0.491,"call 300":0.383,"allin 850":0.126},"safe":true,"nH":[300,300],"it":77,"leaf":"k4"}
+H {"hand":19,"b":0,"r":0,"k":18,"pl":"Ec Ok","net":-3}
+E {"k":"E","hand":20,"pl":"Oc Ek","st":1,"line":"","potBB":2,"toCallBB":0,"path":"post:solver","act":"check","probs":{"check":0.651,"bet 50":0.183,"bet 75":0.152,"allin 950":0.014},"freq":{"check":0.793,"bet 50":0.101,"bet 75":0.102,"allin 950":0.004},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":20,"pl":"Oc Ek","st":1,"line":"Ek","potBB":2,"toCallBB":0,"opts":["check:55","raise100:65","raise950:3"],"evs":[1.109,1.291,0.053],"fav":[-1,0.609,0.845],"pick":"raise","pickTo":100,"eqTrue":0.018,"eqRange":0.555}
+E {"k":"E","hand":20,"pl":"Oc Ek","st":1,"line":"Ek Ob","potBB":4,"toCallBB":2,"path":"post:solver:forced:safe","act":"raise 300","probs":{"fold":0,"call":0,"raise 300":0.503,"allin 950":0.496},"freq":{"fold":0.608,"call 100":0.213,"raise 300":0.116,"allin 950":0.063},"safe":true,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":20,"pl":"Oc Ek","st":1,"line":"Ek Ob Er","potBB":10,"toCallBB":4,"opts":["fold:0","call:-19","raise950:-83"],"evs":[0,-0.382,-1.669],"fav":[-1,-1,0.536],"pick":"fold","pickTo":0,"eqTrue":0.011,"eqRange":0.258}
+H {"hand":20,"b":0,"r":0,"k":19,"pl":"Oc Ek","net":3}
+H {"hand":21,"b":0,"r":0,"k":20,"pl":"Er Oc","net":9}
+H {"hand":22,"b":0,"r":0,"k":21,"pl":"Oc Er Oc","net":-3.5}
+L {"k":"L","hand":23,"pl":"Ec Ok","st":1,"line":"","potBB":2,"toCallBB":0,"opts":["check:49","raise100:34","raise950:-19"],"evs":[0.98,0.671,-0.375],"fav":[-1,0.406,0.847],"pick":"check","pickTo":0,"eqTrue":0.164,"eqRange":0.49}
+E {"k":"E","hand":23,"pl":"Ec Ok","st":1,"line":"Ok","potBB":2,"toCallBB":0,"path":"post:solver","act":"raise 75","probs":{"check":0,"bet 50":0.3,"bet 75":0.694,"allin 950":0.006},"freq":{"check":0.367,"bet 50":0.325,"bet 75":0.274,"allin 950":0.034},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":23,"pl":"Ec Ok","st":1,"line":"Ok Eb","potBB":3.5,"toCallBB":1.5,"opts":["fold:0","call:11","raise325:7","raise950:-44"],"evs":[0,0.229,0.148,-0.887],"fav":[-1,-1,0.554,0.732],"pick":"call","pickTo":0,"eqTrue":0.175,"eqRange":0.346}
+L {"k":"L","hand":23,"pl":"Ec Ok","st":2,"line":"","potBB":5,"toCallBB":0,"opts":["check:86","raise250:25","raise875:-281"],"evs":[1.713,0.507,-5.612],"fav":[-1,0.427,0.412],"pick":"check","pickTo":0,"eqTrue":0.068,"eqRange":0.343}
+E {"k":"E","hand":23,"pl":"Ec Ok","st":2,"line":"Ok","potBB":5,"toCallBB":0,"path":"post:solver","act":"raise 250","probs":{"check":0,"bet 125":0.464,"bet 250":0.536,"allin 875":0},"freq":{"check":0.234,"bet 125":0.13,"bet 250":0.634,"allin 875":0.001},"safe":false,"nH":[300,300],"it":77,"leaf":"k4"}
+L {"k":"L","hand":23,"pl":"Ec Ok","st":2,"line":"Ok Eb","potBB":10,"toCallBB":5,"opts":["fold:0","call:60","raise875:-148"],"evs":[0,1.21,-2.959],"fav":[-1,-1,0.422],"pick":"call","pickTo":0,"eqTrue":0.068,"eqRange":0.414}
+L {"k":"L","hand":23,"pl":"Ec Ok","st":3,"line":"","potBB":15,"toCallBB":0,"opts":["check:294","raise625:25"],"evs":[5.873,0.499],"fav":[-1,0.449],"pick":"check","pickTo":0,"eqTrue":0,"eqRange":0.392}
+E {"k":"E","hand":23,"pl":"Ec Ok","st":3,"line":"Ok","potBB":15,"toCallBB":0,"path":"post:solver","act":"raise 625","probs":{"check":0,"bet 250":0.001,"allin 625":0.999},"freq":{"check":0.404,"bet 250":0.001,"allin 625":0.595},"safe":false,"nH":[300,300],"it":91,"leaf":"k4"}
+L {"k":"L","hand":23,"pl":"Ec Ok","st":3,"line":"Ok Ea","potBB":27.5,"toCallBB":12.5,"opts":["fold:0","call:-19"],"evs":[0,-0.376],"fav":[-1,-1],"pick":"fold","pickTo":0,"eqTrue":0,"eqRange":0.303}
+H {"hand":23,"b":0,"r":0,"k":22,"pl":"Ec Ok","net":7.5}
+E {"k":"E","hand":24,"pl":"Oc Ek","st":1,"line":"","potBB":2,"toCallBB":0,"path":"post:solver","act":"raise 50","probs":{"check":0.944,"bet 50":0.041,"bet 75":0.014,"allin 950":0},"freq":{"check":0.988,"bet 50":0.009,"bet 75":0.003,"allin 950":0},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":24,"pl":"Oc Ek","st":1,"line":"Eb","potBB":3,"toCallBB":1,"opts":["fold:0","call:114","raise250:168","raise950:158"],"evs":[0,2.285,3.364,3.164],"fav":[-1,-1,0.551,0.84],"pick":"raise","pickTo":250,"eqTrue":0.299,"eqRange":0.821}
+E {"k":"E","hand":24,"pl":"Oc Ek","st":1,"line":"Eb Or","potBB":8,"toCallBB":4,"path":"post:solver:safe","act":"raise 950","probs":{"fold":0,"call":0,"allin 950":1},"freq":{"fold":0.558,"call 250":0.329,"allin 950":0.113},"safe":true,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":24,"pl":"Oc Ek","st":1,"line":"Eb Or Ea","potBB":26,"toCallBB":14,"opts":["fold:0","call:121"],"evs":[0,2.413],"fav":[-1,-1],"pick":"call","pickTo":0,"eqTrue":0.29,"eqRange":0.41}
+H {"hand":24,"b":0,"r":0,"k":23,"pl":"Oc Ek","net":20}
+H {"hand":25,"b":0,"r":0,"k":24,"pl":"Er Oc","net":9}
+H {"hand":1,"b":0,"r":1,"k":0,"pl":"Oc Er Oc","net":-3.5}
+H {"hand":2,"b":0,"r":1,"k":1,"pl":"Ea Of","net":1}
+E {"k":"E","hand":3,"pl":"Oc Ek","st":1,"line":"","potBB":2,"toCallBB":0,"path":"post:solver:forced","act":"check","probs":{"check":0.995,"bet 50":0.004,"bet 75":0,"allin 950":0},"freq":{"check":0.71,"bet 50":0.159,"bet 75":0.129,"allin 950":0.002},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":3,"pl":"Oc Ek","st":1,"line":"Ek","potBB":2,"toCallBB":0,"opts":["check:31","raise100:43","raise950:24"],"evs":[0.616,0.864,0.483],"fav":[-1,0.539,0.899],"pick":"raise","pickTo":100,"eqTrue":0.266,"eqRange":0.308}
+E {"k":"E","hand":3,"pl":"Oc Ek","st":1,"line":"Ek Ob","potBB":4,"toCallBB":2,"path":"post:solver:forced:safe","act":"fold","probs":{"fold":0.947,"call":0.051,"raise 300":0,"allin 950":0.002},"freq":{"fold":0.537,"call 100":0.388,"raise 300":0,"allin 950":0.075},"safe":true,"nH":[300,300],"it":63,"leaf":"eq"}
+H {"hand":3,"b":0,"r":1,"k":2,"pl":"Oc Ek","net":-1}
+H {"hand":4,"b":0,"r":1,"k":3,"pl":"Ea Oc","net":20}
+H {"hand":5,"b":0,"r":1,"k":4,"pl":"Oc Er Oc","net":-20}
+H {"hand":6,"b":0,"r":1,"k":5,"pl":"Ef","net":-0.5}
+E {"k":"E","hand":7,"pl":"Oc Ek","st":1,"line":"","potBB":2,"toCallBB":0,"path":"post:solver:forced","act":"check","probs":{"check":0.949,"bet 50":0.044,"bet 75":0.006,"allin 950":0.001},"freq":{"check":0.884,"bet 50":0.081,"bet 75":0.034,"allin 950":0.001},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":7,"pl":"Oc Ek","st":1,"line":"Ek","potBB":2,"toCallBB":0,"opts":["check:75","raise100:93","raise950:72"],"evs":[1.492,1.851,1.446],"fav":[-1,0.648,0.933],"pick":"raise","pickTo":100,"eqTrue":0.604,"eqRange":0.746}
+E {"k":"E","hand":7,"pl":"Oc Ek","st":1,"line":"Ek Ob","potBB":4,"toCallBB":2,"path":"post:solver:forced:safe","act":"fold","probs":{"fold":0.988,"call":0.011,"raise 300":0.002,"allin 950":0},"freq":{"fold":0.635,"call 100":0.259,"raise 300":0.004,"allin 950":0.102},"safe":true,"nH":[300,300],"it":63,"leaf":"eq"}
+H {"hand":7,"b":0,"r":1,"k":6,"pl":"Oc Ek","net":-1}
+L {"k":"L","hand":8,"pl":"Ec Ok","st":1,"line":"","potBB":2,"toCallBB":0,"opts":["check:53","raise100:48","raise950:-36"],"evs":[1.062,0.964,-0.718],"fav":[-1,0.339,0.799],"pick":"check","pickTo":0,"eqTrue":0.801,"eqRange":0.531}
+E {"k":"E","hand":8,"pl":"Ec Ok","st":1,"line":"Ok","potBB":2,"toCallBB":0,"path":"post:solver","act":"check","probs":{"check":0.999,"bet 50":0.001,"bet 75":0,"allin 950":0},"freq":{"check":0.447,"bet 50":0.11,"bet 75":0.332,"allin 950":0.11},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":8,"pl":"Ec Ok","st":2,"line":"","potBB":2,"toCallBB":0,"opts":["check:76","raise100:102","raise950:107"],"evs":[1.517,2.042,2.137],"fav":[-1,0.474,0.915],"pick":"raise","pickTo":950,"eqTrue":0.886,"eqRange":0.758}
+E {"k":"E","hand":8,"pl":"Ec Ok","st":2,"line":"Oa","potBB":21,"toCallBB":19,"path":"post:solver:safe","act":"fold","probs":{"fold":1,"call":0},"freq":{"fold":0.901,"call 950":0.099},"safe":true,"nH":[300,300],"it":77,"leaf":"k4"}
+H {"hand":8,"b":0,"r":1,"k":7,"pl":"Ec Ok","net":-1}
+H {"hand":9,"b":0,"r":1,"k":8,"pl":"Oc Ea Oc","net":-20}
+H {"hand":10,"b":0,"r":1,"k":9,"pl":"Ef","net":-0.5}
+E {"k":"E","hand":11,"pl":"Oc Ek","st":1,"line":"","potBB":2,"toCallBB":0,"path":"post:solver:forced","act":"raise 50","probs":{"check":0.527,"bet 50":0.272,"bet 75":0.193,"allin 950":0.009},"freq":{"check":0.827,"bet 50":0.107,"bet 75":0.066,"allin 950":0},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":11,"pl":"Oc Ek","st":1,"line":"Eb","potBB":3,"toCallBB":1,"opts":["fold:0","call:48","raise250:32","raise950:13"],"evs":[0,0.966,0.637,0.269],"fav":[-1,-1,0.541,0.828],"pick":"call","pickTo":0,"eqTrue":0.262,"eqRange":0.491}
+E {"k":"E","hand":11,"pl":"Oc Ek","st":2,"line":"","potBB":4,"toCallBB":0,"path":"post:solver","act":"raise 900","probs":{"check":0.001,"bet 100":0.001,"bet 200":0.083,"allin 900":0.915},"freq":{"check":0.176,"bet 100":0.097,"bet 200":0.512,"allin 900":0.215},"safe":false,"nH":[300,300],"it":77,"leaf":"k4"}
+L {"k":"L","hand":11,"pl":"Oc Ek","st":2,"line":"Ea","potBB":22,"toCallBB":18,"opts":["fold:0","call:-111"],"evs":[0,-2.212],"fav":[-1,-1],"pick":"fold","pickTo":0,"eqTrue":0.114,"eqRange":0.395}
+H {"hand":11,"b":0,"r":1,"k":10,"pl":"Oc Ek","net":2}
+H {"hand":12,"b":0,"r":1,"k":11,"pl":"Ef","net":-0.5}
+H {"hand":13,"b":0,"r":1,"k":12,"pl":"Oc Er Oc","net":-5.8}
+L {"k":"L","hand":14,"pl":"Ec Ok","st":1,"line":"","potBB":2,"toCallBB":0,"opts":["check:45","raise100:25","raise950:-35"],"evs":[0.896,0.506,-0.691],"fav":[-1,0.388,0.802],"pick":"check","pickTo":0,"eqTrue":0.168,"eqRange":0.448}
+E {"k":"E","hand":14,"pl":"Ec Ok","st":1,"line":"Ok","potBB":2,"toCallBB":0,"path":"post:solver:forced","act":"raise 75","probs":{"check":0.009,"bet 50":0.316,"bet 75":0.676,"allin 950":0},"freq":{"check":0.314,"bet 50":0.22,"bet 75":0.39,"allin 950":0.075},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":14,"pl":"Ec Ok","st":1,"line":"Ok Eb","potBB":3.5,"toCallBB":1.5,"opts":["fold:0","call:15","raise325:-13","raise950:-33"],"evs":[0,0.302,-0.264,-0.67],"fav":[-1,-1,0.447,0.733],"pick":"call","pickTo":0,"eqTrue":0.235,"eqRange":0.36}
+L {"k":"L","hand":14,"pl":"Ec Ok","st":2,"line":"","potBB":5,"toCallBB":0,"opts":["check:67","raise250:34","raise875:-129"],"evs":[1.339,0.68,-2.584],"fav":[-1,0.468,0.654],"pick":"check","pickTo":0,"eqTrue":0,"eqRange":0.268}
+E {"k":"E","hand":14,"pl":"Ec Ok","st":2,"line":"Ok","potBB":5,"toCallBB":0,"path":"post:solver","act":"raise 125","probs":{"check":0,"bet 125":0.764,"bet 250":0.236,"allin 875":0},"freq":{"check":0.483,"bet 125":0.389,"bet 250":0.128,"allin 875":0},"safe":false,"nH":[300,300],"it":77,"leaf":"k4"}
+L {"k":"L","hand":14,"pl":"Ec Ok","st":2,"line":"Ok Eb","potBB":7.5,"toCallBB":2.5,"opts":["fold:0","call:54","raise625:-94","raise875:-274"],"evs":[0,1.087,-1.886,-5.483],"fav":[-1,-1,0.403,0.474],"pick":"call","pickTo":0,"eqTrue":0,"eqRange":0.359}
+L {"k":"L","hand":14,"pl":"Ec Ok","st":3,"line":"","potBB":10,"toCallBB":0,"opts":["check:212","raise500:32","raise750:-72"],"evs":[4.246,0.638,-1.443],"fav":[-1,0.448,0.539],"pick":"check","pickTo":0,"eqTrue":0,"eqRange":0.425}
+E {"k":"E","hand":14,"pl":"Ec Ok","st":3,"line":"Ok","potBB":10,"toCallBB":0,"path":"post:solver","act":"raise 750","probs":{"check":0,"bet 165":0.002,"bet 375":0.78,"allin 750":0.217},"freq":{"check":0.396,"bet 165":0.013,"bet 375":0.39,"allin 750":0.201},"safe":false,"nH":[300,300],"it":91,"leaf":"k4"}
+L {"k":"L","hand":14,"pl":"Ec Ok","st":3,"line":"Ok Ea","potBB":25,"toCallBB":15,"opts":["fold:0","call:-48"],"evs":[0,-0.965],"fav":[-1,-1],"pick":"fold","pickTo":0,"eqTrue":0,"eqRange":0.351}
+H {"hand":14,"b":0,"r":1,"k":13,"pl":"Ec Ok","net":5}
+H {"hand":15,"b":0,"r":1,"k":14,"pl":"Oc Er Oc","net":10.5}
+H {"hand":16,"b":0,"r":1,"k":15,"pl":"Ef","net":-0.5}
+E {"k":"E","hand":17,"pl":"Oc Ek","st":1,"line":"","potBB":2,"toCallBB":0,"path":"post:solver:forced","act":"check","probs":{"check":0.89,"bet 50":0.076,"bet 75":0.034,"allin 950":0},"freq":{"check":0.891,"bet 50":0.075,"bet 75":0.034,"allin 950":0},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":17,"pl":"Oc Ek","st":1,"line":"Ek","potBB":2,"toCallBB":0,"opts":["check:55","raise100:49","raise950:36"],"evs":[1.105,0.982,0.714],"fav":[-1,0.624,0.922],"pick":"check","pickTo":0,"eqTrue":0.879,"eqRange":0.553}
+E {"k":"E","hand":17,"pl":"Oc Ek","st":2,"line":"","potBB":2,"toCallBB":0,"path":"post:solver","act":"check","probs":{"check":0.819,"bet 50":0.025,"bet 100":0.155,"allin 950":0},"freq":{"check":0.767,"bet 50":0.076,"bet 100":0.157,"allin 950":0},"safe":false,"nH":[300,300],"it":77,"leaf":"k4"}
+L {"k":"L","hand":17,"pl":"Oc Ek","st":2,"line":"Ek","potBB":2,"toCallBB":0,"opts":["check:56","raise100:65","raise950:35"],"evs":[1.13,1.306,0.702],"fav":[-1,0.672,0.916],"pick":"raise","pickTo":100,"eqTrue":0.932,"eqRange":0.565}
+E {"k":"E","hand":17,"pl":"Oc Ek","st":2,"line":"Ek Ob","potBB":4,"toCallBB":2,"path":"post:solver:safe","act":"call","probs":{"fold":0.655,"call":0.322,"raise 300":0.023,"allin 950":0},"freq":{"fold":0.658,"call 100":0.258,"raise 300":0.084,"allin 950":0},"safe":true,"nH":[300,300],"it":77,"leaf":"k4"}
+E {"k":"E","hand":17,"pl":"Oc Ek","st":3,"line":"","potBB":6,"toCallBB":0,"path":"post:solver","act":"check","probs":{"check":0.998,"bet 100":0.002,"bet 225":0,"bet 450":0,"allin 850":0},"freq":{"check":0.996,"bet 100":0.003,"bet 225":0.001,"bet 450":0,"allin 850":0},"safe":false,"nH":[300,300],"it":91,"leaf":"k4"}
+L {"k":"L","hand":17,"pl":"Oc Ek","st":3,"line":"Ek","potBB":6,"toCallBB":0,"opts":["check:35","raise300:-3","raise850:13"],"evs":[0.692,-0.064,0.25],"fav":[-1,0.493,0.75],"pick":"check","pickTo":0,"eqTrue":1,"eqRange":0.115}
+H {"hand":17,"b":0,"r":1,"k":16,"pl":"Oc Ek","net":-3}
+L {"k":"L","hand":18,"pl":"Ec Ok","st":1,"line":"","potBB":2,"toCallBB":0,"opts":["check:36","raise100:10","raise950:-190"],"evs":[0.729,0.199,-3.792],"fav":[-1,0.395,0.683],"pick":"check","pickTo":0,"eqTrue":0.764,"eqRange":0.364}
+E {"k":"E","hand":18,"pl":"Ec Ok","st":1,"line":"Ok","potBB":2,"toCallBB":0,"path":"post:solver","act":"check","probs":{"check":0.994,"bet 50":0.003,"bet 75":0.003,"allin 950":0},"freq":{"check":0.291,"bet 50":0.36,"bet 75":0.289,"allin 950":0.06},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":18,"pl":"Ec Ok","st":2,"line":"","potBB":2,"toCallBB":0,"opts":["check:63","raise100:70","raise950:64"],"evs":[1.257,1.404,1.274],"fav":[-1,0.703,0.958],"pick":"raise","pickTo":100,"eqTrue":0.864,"eqRange":0.629}
+E {"k":"E","hand":18,"pl":"Ec Ok","st":2,"line":"Ob","potBB":4,"toCallBB":2,"path":"post:solver:safe","act":"fold","probs":{"fold":0.999,"call":0,"raise 300":0,"allin 950":0},"freq":{"fold":0.678,"call 100":0.245,"raise 300":0.077,"allin 950":0},"safe":true,"nH":[300,300],"it":77,"leaf":"k4"}
+H {"hand":18,"b":0,"r":1,"k":17,"pl":"Ec Ok","net":-1}
+E {"k":"E","hand":19,"pl":"Oc Ek","st":1,"line":"","potBB":2,"toCallBB":0,"path":"post:solver:forced","act":"check","probs":{"check":0.995,"bet 50":0.003,"bet 75":0,"allin 950":0.002},"freq":{"check":0.986,"bet 50":0.01,"bet 75":0.003,"allin 950":0},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":19,"pl":"Oc Ek","st":1,"line":"Ek","potBB":2,"toCallBB":0,"opts":["check:67","raise100:79","raise950:55"],"evs":[1.347,1.584,1.098],"fav":[-1,0.61,0.92],"pick":"raise","pickTo":100,"eqTrue":0.468,"eqRange":0.673}
+E {"k":"E","hand":19,"pl":"Oc Ek","st":1,"line":"Ek Ob","potBB":4,"toCallBB":2,"path":"post:solver:safe","act":"raise 950","probs":{"fold":0,"call":0.462,"raise 300":0.179,"allin 950":0.359},"freq":{"fold":0.6,"call 100":0.281,"raise 300":0.043,"allin 950":0.076},"safe":true,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":19,"pl":"Oc Ek","st":1,"line":"Ek Ob Ea","potBB":23,"toCallBB":17,"opts":["fold:0","call:-77"],"evs":[0,-1.533],"fav":[-1,-1],"pick":"fold","pickTo":0,"eqTrue":0.429,"eqRange":0.387}
+H {"hand":19,"b":0,"r":1,"k":18,"pl":"Oc Ek","net":3}
+H {"hand":20,"b":0,"r":1,"k":19,"pl":"Er Oc","net":-3}
+E {"k":"E","hand":21,"pl":"Oc Ek","st":1,"line":"","potBB":2,"toCallBB":0,"path":"post:solver","act":"raise 75","probs":{"check":0.923,"bet 50":0.001,"bet 75":0.076,"allin 950":0},"freq":{"check":0.789,"bet 50":0.115,"bet 75":0.096,"allin 950":0},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":21,"pl":"Oc Ek","st":1,"line":"Eb","potBB":3.5,"toCallBB":1.5,"opts":["fold:0","call:119","raise325:174","raise950:172"],"evs":[0,2.374,3.475,3.432],"fav":[-1,-1,0.633,0.821],"pick":"raise","pickTo":325,"eqTrue":0.817,"eqRange":0.775}
+E {"k":"E","hand":21,"pl":"Oc Ek","st":1,"line":"Eb Or","potBB":10,"toCallBB":5,"path":"post:solver:safe","act":"fold","probs":{"fold":0.888,"call":0.082,"allin 950":0.03},"freq":{"fold":0.585,"call 325":0.294,"allin 950":0.121},"safe":true,"nH":[300,300],"it":63,"leaf":"eq"}
+H {"hand":21,"b":0,"r":1,"k":20,"pl":"Oc Ek","net":-2.5}
+H {"hand":22,"b":0,"r":1,"k":21,"pl":"Er Oc","net":3}
+H {"hand":23,"b":0,"r":1,"k":22,"pl":"Oc Ea Of","net":1}
+H {"hand":24,"b":0,"r":1,"k":23,"pl":"Er Oc","net":-20}
+H {"hand":25,"b":0,"r":1,"k":24,"pl":"Oc Er Oc","net":-20}
+L {"k":"L","hand":1,"pl":"Ec Ok","st":1,"line":"","potBB":2,"toCallBB":0,"opts":["check:55","raise100:48","raise950:-15"],"evs":[1.095,0.965,-0.302],"fav":[-1,0.397,0.758],"pick":"check","pickTo":0,"eqTrue":0.321,"eqRange":0.547}
+E {"k":"E","hand":1,"pl":"Ec Ok","st":1,"line":"Ok","potBB":2,"toCallBB":0,"path":"post:solver:forced","act":"check","probs":{"check":0.972,"bet 50":0.026,"bet 75":0.002,"allin 950":0},"freq":{"check":0.383,"bet 50":0.294,"bet 75":0.302,"allin 950":0.021},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":1,"pl":"Ec Ok","st":2,"line":"","potBB":2,"toCallBB":0,"opts":["check:66","raise100:63","raise950:52"],"evs":[1.328,1.256,1.033],"fav":[-1,0.489,0.897],"pick":"check","pickTo":0,"eqTrue":0.205,"eqRange":0.664}
+E {"k":"E","hand":1,"pl":"Ec Ok","st":2,"line":"Ok","potBB":2,"toCallBB":0,"path":"post:solver:forced","act":"check","probs":{"check":0.891,"bet 50":0.028,"bet 100":0.081,"allin 950":0},"freq":{"check":0.918,"bet 50":0.031,"bet 100":0.051,"allin 950":0},"safe":false,"nH":[300,300],"it":77,"leaf":"k4"}
+L {"k":"L","hand":1,"pl":"Ec Ok","st":3,"line":"","potBB":2,"toCallBB":0,"opts":["check:96","raise100:132","raise950:99"],"evs":[1.921,2.638,1.977],"fav":[-1,0.562,0.923],"pick":"raise","pickTo":100,"eqTrue":1,"eqRange":0.96}
+E {"k":"E","hand":1,"pl":"Ec Ok","st":3,"line":"Ob","potBB":4,"toCallBB":2,"path":"post:solver:safe","act":"call","probs":{"fold":0.589,"call":0.411,"raise 300":0.001,"allin 950":0},"freq":{"fold":0.498,"call 100":0.456,"raise 300":0.03,"allin 950":0.017},"safe":true,"nH":[300,300],"it":91,"leaf":"k4"}
+H {"hand":1,"b":1,"r":0,"k":0,"pl":"Ec Ok","net":-3}
+E {"k":"E","hand":2,"pl":"Oc Ek","st":1,"line":"","potBB":2,"toCallBB":0,"path":"post:solver:forced","act":"raise 50","probs":{"check":0.755,"bet 50":0.195,"bet 75":0.049,"allin 950":0.001},"freq":{"check":0.965,"bet 50":0.026,"bet 75":0.008,"allin 950":0},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":2,"pl":"Oc Ek","st":1,"line":"Eb","potBB":3,"toCallBB":1,"opts":["fold:0","call:-7","raise250:-4","raise950:-27"],"evs":[0,-0.131,-0.072,-0.531],"fav":[-1,-1,0.462,0.777],"pick":"fold","pickTo":0,"eqTrue":0.055,"eqRange":0.217}
+H {"hand":2,"b":1,"r":0,"k":1,"pl":"Oc Ek","net":1}
+L {"k":"L","hand":3,"pl":"Ec Ok","st":1,"line":"","potBB":2,"toCallBB":0,"opts":["check:83","raise100:115","raise950:75"],"evs":[1.663,2.296,1.492],"fav":[-1,0.416,0.837],"pick":"raise","pickTo":100,"eqTrue":0.881,"eqRange":0.831}
+E {"k":"E","hand":3,"pl":"Ec Ok","st":1,"line":"Ob","potBB":4,"toCallBB":2,"path":"post:solver:forced:safe","act":"call","probs":{"fold":0.72,"call":0.208,"raise 300":0.069,"allin 950":0.002},"freq":{"fold":0.405,"call 100":0.389,"raise 300":0.095,"allin 950":0.111},"safe":true,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":3,"pl":"Ec Ok","st":2,"line":"","potBB":6,"toCallBB":0,"opts":["check:275","raise300:374","raise850:394"],"evs":[5.505,7.486,7.881],"fav":[-1,0.513,0.747],"pick":"raise","pickTo":850,"eqTrue":1,"eqRange":0.917}
+E {"k":"E","hand":3,"pl":"Ec Ok","st":2,"line":"Oa","potBB":23,"toCallBB":17,"path":"post:solver:forced:safe","act":"fold","probs":{"fold":0.995,"call":0.005},"freq":{"fold":0.715,"call 850":0.285},"safe":true,"nH":[300,300],"it":77,"leaf":"k4"}
+H {"hand":3,"b":1,"r":0,"k":2,"pl":"Ec Ok","net":-3}
+E {"k":"E","hand":4,"pl":"Oc Ek","st":1,"line":"","potBB":2,"toCallBB":0,"path":"post:solver:forced","act":"check","probs":{"check":0.897,"bet 50":0.072,"bet 75":0.031,"allin 950":0.001},"freq":{"check":0.835,"bet 50":0.091,"bet 75":0.074,"allin 950":0},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":4,"pl":"Oc Ek","st":1,"line":"Ek","potBB":2,"toCallBB":0,"opts":["check:61","raise100:65","raise950:54"],"evs":[1.215,1.292,1.085],"fav":[-1,0.585,0.927],"pick":"raise","pickTo":100,"eqTrue":0.317,"eqRange":0.607}
+E {"k":"E","hand":4,"pl":"Oc Ek","st":1,"line":"Ek Ob","potBB":4,"toCallBB":2,"path":"post:solver:forced:safe","act":"call","probs":{"fold":0.011,"call":0.988,"raise 300":0.001,"allin 950":0.001},"freq":{"fold":0.584,"call 100":0.365,"raise 300":0.034,"allin 950":0.016},"safe":true,"nH":[300,300],"it":63,"leaf":"eq"}
+E {"k":"E","hand":4,"pl":"Oc Ek","st":2,"line":"","potBB":6,"toCallBB":0,"path":"post:solver","act":"check","probs":{"check":0.999,"bet 150":0.001,"bet 300":0.001,"allin 850":0},"freq":{"check":0.998,"bet 150":0.001,"bet 300":0.001,"allin 850":0},"safe":false,"nH":[300,300],"it":77,"leaf":"k4"}
+L {"k":"L","hand":4,"pl":"Oc Ek","st":2,"line":"Ek","potBB":6,"toCallBB":0,"opts":["check:274","raise300:351","raise850:377"],"evs":[5.49,7.029,7.543],"fav":[-1,0.741,0.875],"pick":"raise","pickTo":850,"eqTrue":0.886,"eqRange":0.915}
+E {"k":"E","hand":4,"pl":"Oc Ek","st":2,"line":"Ek Oa","potBB":23,"toCallBB":17,"path":"post:solver:safe","act":"fold","probs":{"fold":1,"call":0},"freq":{"fold":0.859,"call 850":0.141},"safe":true,"nH":[300,300],"it":77,"leaf":"k4"}
+H {"hand":4,"b":1,"r":0,"k":3,"pl":"Oc Ek","net":-3}
+H {"hand":5,"b":1,"r":0,"k":4,"pl":"Ef","net":-0.5}
+E {"k":"E","hand":6,"pl":"Oc Ek","st":1,"line":"","potBB":2,"toCallBB":0,"path":"post:solver:forced","act":"check","probs":{"check":0.999,"bet 50":0.001,"bet 75":0,"allin 950":0},"freq":{"check":0.891,"bet 50":0.078,"bet 75":0.031,"allin 950":0},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":6,"pl":"Oc Ek","st":1,"line":"Ek","potBB":2,"toCallBB":0,"opts":["check:11","raise100:20","raise950:10"],"evs":[0.222,0.391,0.198],"fav":[-1,0.562,0.909],"pick":"raise","pickTo":100,"eqTrue":0.175,"eqRange":0.111}
+E {"k":"E","hand":6,"pl":"Oc Ek","st":1,"line":"Ek Ob","potBB":4,"toCallBB":2,"path":"post:solver:forced:safe","act":"fold","probs":{"fold":1,"call":0,"raise 300":0,"allin 950":0},"freq":{"fold":0.579,"call 100":0.343,"raise 300":0,"allin 950":0.078},"safe":true,"nH":[300,300],"it":63,"leaf":"eq"}
+H {"hand":6,"b":1,"r":0,"k":5,"pl":"Oc Ek","net":-1}
+L {"k":"L","hand":7,"pl":"Ec Ok","st":1,"line":"","potBB":2,"toCallBB":0,"opts":["check:23","raise100:11","raise950:-11"],"evs":[0.464,0.225,-0.225],"fav":[-1,0.38,0.867],"pick":"check","pickTo":0,"eqTrue":0.256,"eqRange":0.232}
+E {"k":"E","hand":7,"pl":"Ec Ok","st":1,"line":"Ok","potBB":2,"toCallBB":0,"path":"post:solver","act":"raise 75","probs":{"check":0.029,"bet 50":0.431,"bet 75":0.54,"allin 950":0},"freq":{"check":0.388,"bet 50":0.309,"bet 75":0.303,"allin 950":0.001},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":7,"pl":"Ec Ok","st":1,"line":"Ok Eb","potBB":3.5,"toCallBB":1.5,"opts":["fold:0","call:-18","raise325:-28","raise950:-38"],"evs":[0,-0.367,-0.56,-0.759],"fav":[-1,-1,0.483,0.781],"pick":"fold","pickTo":0,"eqTrue":0.227,"eqRange":0.227}
+H {"hand":7,"b":1,"r":0,"k":6,"pl":"Ec Ok","net":1}
+E {"k":"E","hand":8,"pl":"Oc Ek","st":1,"line":"","potBB":2,"toCallBB":0,"path":"post:solver:forced","act":"check","probs":{"check":0.999,"bet 50":0.001,"bet 75":0,"allin 950":0},"freq":{"check":0.984,"bet 50":0.012,"bet 75":0.004,"allin 950":0},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":8,"pl":"Oc Ek","st":1,"line":"Ek","potBB":2,"toCallBB":0,"opts":["check:37","raise100:46","raise950:30"],"evs":[0.745,0.924,0.601],"fav":[-1,0.617,0.903],"pick":"raise","pickTo":100,"eqTrue":0.672,"eqRange":0.372}
+E {"k":"E","hand":8,"pl":"Oc Ek","st":1,"line":"Ek Ob","potBB":4,"toCallBB":2,"path":"post:solver:safe","act":"fold","probs":{"fold":1,"call":0,"raise 300":0,"allin 950":0},"freq":{"fold":0.62,"call 100":0.308,"raise 300":0.001,"allin 950":0.071},"safe":true,"nH":[300,300],"it":63,"leaf":"eq"}
+H {"hand":8,"b":1,"r":0,"k":7,"pl":"Oc Ek","net":-1}
+L {"k":"L","hand":9,"pl":"Ec Ok","st":1,"line":"","potBB":2,"toCallBB":0,"opts":["check:16","raise100:-17","raise950:-185"],"evs":[0.32,-0.337,-3.703],"fav":[-1,0.279,0.687],"pick":"check","pickTo":0,"eqTrue":0.322,"eqRange":0.16}
+E {"k":"E","hand":9,"pl":"Ec Ok","st":1,"line":"Ok","potBB":2,"toCallBB":0,"path":"post:solver","act":"raise 50","probs":{"check":0.088,"bet 50":0.579,"bet 75":0.333,"allin 950":0},"freq":{"check":0.284,"bet 50":0.218,"bet 75":0.307,"allin 950":0.191},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":9,"pl":"Ec Ok","st":1,"line":"Ok Eb","potBB":3,"toCallBB":1,"opts":["fold:0","call:-18","raise250:-10","raise950:-111"],"evs":[0,-0.351,-0.205,-2.215],"fav":[-1,-1,0.519,0.729],"pick":"fold","pickTo":0,"eqTrue":0.285,"eqRange":0.162}
+H {"hand":9,"b":1,"r":0,"k":8,"pl":"Ec Ok","net":1}
+H {"hand":10,"b":1,"r":0,"k":9,"pl":"Oc Er Oc","net":3.5}
+H {"hand":11,"b":1,"r":0,"k":10,"pl":"Ef","net":-0.5}
+E {"k":"E","hand":12,"pl":"Oc Ek","st":1,"line":"","potBB":2,"toCallBB":0,"path":"post:solver:forced","act":"raise 75","probs":{"check":0.671,"bet 50":0.151,"bet 75":0.154,"allin 950":0.024},"freq":{"check":0.813,"bet 50":0.111,"bet 75":0.074,"allin 950":0.001},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":12,"pl":"Oc Ek","st":1,"line":"Eb","potBB":3.5,"toCallBB":1.5,"opts":["fold:0","call:83","raise325:65","raise950:-10"],"evs":[0,1.654,1.31,-0.205],"fav":[-1,-1,0.617,0.778],"pick":"call","pickTo":0,"eqTrue":0.117,"eqRange":0.631}
+E {"k":"E","hand":12,"pl":"Oc Ek","st":2,"line":"","potBB":5,"toCallBB":0,"path":"post:solver","act":"raise 250","probs":{"check":0,"bet 125":0.02,"bet 250":0.975,"allin 875":0.005},"freq":{"check":0.13,"bet 125":0.092,"bet 250":0.757,"allin 875":0.021},"safe":false,"nH":[300,300],"it":77,"leaf":"k4"}
+L {"k":"L","hand":12,"pl":"Oc Ek","st":2,"line":"Eb","potBB":10,"toCallBB":5,"opts":["fold:0","call:117","raise875:-18"],"evs":[0,2.339,-0.369],"fav":[-1,-1,0.457],"pick":"call","pickTo":0,"eqTrue":0.045,"eqRange":0.489}
+E {"k":"E","hand":12,"pl":"Oc Ek","st":3,"line":"","potBB":15,"toCallBB":0,"path":"post:solver","act":"raise 625","probs":{"check":0.002,"bet 250":0.001,"allin 625":0.998},"freq":{"check":0.435,"bet 250":0.162,"allin 625":0.403},"safe":false,"nH":[300,300],"it":91,"leaf":"k4"}
+L {"k":"L","hand":12,"pl":"Oc Ek","st":3,"line":"Ea","potBB":27.5,"toCallBB":12.5,"opts":["fold:0","call:-80"],"evs":[0,-1.603],"fav":[-1,-1],"pick":"fold","pickTo":0,"eqTrue":0,"eqRange":0.272}
+H {"hand":12,"b":1,"r":0,"k":11,"pl":"Oc Ek","net":7.5}
+H {"hand":13,"b":1,"r":0,"k":12,"pl":"Er Oc","net":-9}
+H {"hand":14,"b":1,"r":0,"k":13,"pl":"Oc Er Oc","net":-20}
+H {"hand":15,"b":1,"r":0,"k":14,"pl":"Ef","net":-0.5}
+H {"hand":16,"b":1,"r":0,"k":15,"pl":"Oc Er Oc","net":-20}
+L {"k":"L","hand":17,"pl":"Ec Ok","st":1,"line":"","potBB":2,"toCallBB":0,"opts":["check:85","raise100:125","raise950:148"],"evs":[1.707,2.503,2.962],"fav":[-1,0.382,0.795],"pick":"raise","pickTo":950,"eqTrue":0.927,"eqRange":0.853}
+E {"k":"E","hand":17,"pl":"Ec Ok","st":1,"line":"Oa","potBB":21,"toCallBB":19,"path":"post:solver:forced:safe","act":"fold","probs":{"fold":1,"call":0},"freq":{"fold":0.797,"call 950":0.203},"safe":true,"nH":[300,300],"it":63,"leaf":"eq"}
+H {"hand":17,"b":1,"r":0,"k":16,"pl":"Ec Ok","net":-1}
+E {"k":"E","hand":18,"pl":"Oc Ek","st":1,"line":"","potBB":2,"toCallBB":0,"path":"post:solver","act":"raise 50","probs":{"check":0.642,"bet 50":0.35,"bet 75":0.008,"allin 950":0},"freq":{"check":0.808,"bet 50":0.075,"bet 75":0.117,"allin 950":0},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":18,"pl":"Oc Ek","st":1,"line":"Eb","potBB":3,"toCallBB":1,"opts":["fold:0","call:-4","raise250:4","raise950:-44"],"evs":[0,-0.083,0.084,-0.876],"fav":[-1,-1,0.508,0.797],"pick":"raise","pickTo":250,"eqTrue":0.3,"eqRange":0.229}
+E {"k":"E","hand":18,"pl":"Oc Ek","st":1,"line":"Eb Or","potBB":8,"toCallBB":4,"path":"post:solver:safe","act":"fold","probs":{"fold":0.996,"call":0.004,"allin 950":0},"freq":{"fold":0.505,"call 250":0.337,"allin 950":0.158},"safe":true,"nH":[300,300],"it":63,"leaf":"eq"}
+H {"hand":18,"b":1,"r":0,"k":17,"pl":"Oc Ek","net":-2}
+H {"hand":19,"b":1,"r":0,"k":18,"pl":"Ef","net":-0.5}
+H {"hand":20,"b":1,"r":0,"k":19,"pl":"Oc Ea Of","net":1}
+H {"hand":21,"b":1,"r":0,"k":20,"pl":"Ea Of","net":1}
+E {"k":"E","hand":22,"pl":"Oc Ek","st":1,"line":"","potBB":2,"toCallBB":0,"path":"post:solver","act":"check","probs":{"check":0.919,"bet 50":0.071,"bet 75":0.01,"allin 950":0},"freq":{"check":0.939,"bet 50":0.044,"bet 75":0.016,"allin 950":0},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":22,"pl":"Oc Ek","st":1,"line":"Ek","potBB":2,"toCallBB":0,"opts":["check:81","raise100:100","raise950:83"],"evs":[1.621,1.991,1.657],"fav":[-1,0.623,0.918],"pick":"raise","pickTo":100,"eqTrue":0.814,"eqRange":0.811}
+E {"k":"E","hand":22,"pl":"Oc Ek","st":1,"line":"Ek Ob","potBB":4,"toCallBB":2,"path":"post:solver:forced:safe","act":"call","probs":{"fold":0.041,"call":0.957,"raise 300":0.001,"allin 950":0.001},"freq":{"fold":0.61,"call 100":0.314,"raise 300":0.001,"allin 950":0.074},"safe":true,"nH":[300,300],"it":63,"leaf":"eq"}
+E {"k":"E","hand":22,"pl":"Oc Ek","st":2,"line":"","potBB":6,"toCallBB":0,"path":"post:solver","act":"check","probs":{"check":0.999,"bet 150":0.001,"bet 300":0,"allin 850":0},"freq":{"check":0.997,"bet 150":0.003,"bet 300":0,"allin 850":0},"safe":false,"nH":[300,300],"it":77,"leaf":"k4"}
+L {"k":"L","hand":22,"pl":"Oc Ek","st":2,"line":"Ek","potBB":6,"toCallBB":0,"opts":["check:235","raise300:293","raise850:272"],"evs":[4.691,5.867,5.445],"fav":[-1,0.573,0.742],"pick":"raise","pickTo":300,"eqTrue":0.886,"eqRange":0.782}
+E {"k":"E","hand":22,"pl":"Oc Ek","st":2,"line":"Ek Ob","potBB":12,"toCallBB":6,"path":"post:solver:safe","act":"call","probs":{"fold":0.361,"call":0.637,"allin 850":0.002},"freq":{"fold":0.537,"call 300":0.349,"allin 850":0.114},"safe":true,"nH":[300,300],"it":77,"leaf":"k4"}
+E {"k":"E","hand":22,"pl":"Oc Ek","st":3,"line":"","potBB":18,"toCallBB":0,"path":"post:solver","act":"check","probs":{"check":0.997,"bet 295":0.001,"allin 550":0.002},"freq":{"check":0.918,"bet 295":0.059,"allin 550":0.023},"safe":false,"nH":[300,300],"it":91,"leaf":"k4"}
+L {"k":"L","hand":22,"pl":"Oc Ek","st":3,"line":"Ek","potBB":18,"toCallBB":0,"opts":["check:639","raise550:635"],"evs":[12.779,12.696],"fav":[-1,0.428],"pick":"check","pickTo":0,"eqTrue":0,"eqRange":0.71}
+H {"hand":22,"b":1,"r":0,"k":21,"pl":"Oc Ek","net":9}
+H {"hand":23,"b":1,"r":0,"k":22,"pl":"Ef","net":-0.5}
+H {"hand":24,"b":1,"r":0,"k":23,"pl":"Oc Er Oc","net":-20}
+H {"hand":25,"b":1,"r":0,"k":24,"pl":"Er Oc","net":3}
+H {"hand":1,"b":1,"r":1,"k":0,"pl":"Oc Er Oc","net":20}
+H {"hand":2,"b":1,"r":1,"k":1,"pl":"Ef","net":-0.5}
+H {"hand":3,"b":1,"r":1,"k":2,"pl":"Oc Er Oc","net":3.5}
+L {"k":"L","hand":4,"pl":"Ec Ok","st":1,"line":"","potBB":2,"toCallBB":0,"opts":["check:55","raise100:52","raise950:-22"],"evs":[1.093,1.049,-0.445],"fav":[-1,0.388,0.812],"pick":"check","pickTo":0,"eqTrue":0.7,"eqRange":0.547}
+E {"k":"E","hand":4,"pl":"Ec Ok","st":1,"line":"Ok","potBB":2,"toCallBB":0,"path":"post:solver:forced","act":"raise 50","probs":{"check":0.005,"bet 50":0.915,"bet 75":0.079,"allin 950":0},"freq":{"check":0.333,"bet 50":0.198,"bet 75":0.454,"allin 950":0.015},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":4,"pl":"Ec Ok","st":1,"line":"Ok Eb","potBB":3,"toCallBB":1,"opts":["fold:0","call:61","raise250:63","raise950:35"],"evs":[0,1.221,1.25,0.698],"fav":[-1,-1,0.575,0.835],"pick":"raise","pickTo":250,"eqTrue":0.692,"eqRange":0.555}
+E {"k":"E","hand":4,"pl":"Ec Ok","st":1,"line":"Ok Eb Or","potBB":8,"toCallBB":4,"path":"post:solver:safe","act":"call","probs":{"fold":0.532,"call":0.468,"allin 950":0.001},"freq":{"fold":0.565,"call 250":0.265,"allin 950":0.17},"safe":true,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":4,"pl":"Ec Ok","st":2,"line":"","potBB":12,"toCallBB":0,"opts":["check:87","raise600:11","raise700:-27"],"evs":[1.749,0.217,-0.548],"fav":[-1,0.417,0.424],"pick":"check","pickTo":0,"eqTrue":0.114,"eqRange":0.146}
+E {"k":"E","hand":4,"pl":"Ec Ok","st":2,"line":"Ok","potBB":12,"toCallBB":0,"path":"post:solver","act":"raise 300","probs":{"check":0,"bet 300":0.975,"allin 700":0.024},"freq":{"check":0.548,"bet 300":0.42,"allin 700":0.032},"safe":false,"nH":[300,300],"it":77,"leaf":"k4"}
+L {"k":"L","hand":4,"pl":"Ec Ok","st":2,"line":"Ok Eb","potBB":18,"toCallBB":6,"opts":["fold:0","call:-140","raise700:-428"],"evs":[0,-2.806,-8.567],"fav":[-1,-1,0.039],"pick":"fold","pickTo":0,"eqTrue":0.114,"eqRange":0.133}
+H {"hand":4,"b":1,"r":1,"k":3,"pl":"Ec Ok","net":6}
+H {"hand":5,"b":1,"r":1,"k":4,"pl":"Oc Er Oc","net":10.5}
+H {"hand":6,"b":1,"r":1,"k":5,"pl":"Ef","net":-0.5}
+E {"k":"E","hand":7,"pl":"Oc Ek","st":1,"line":"","potBB":2,"toCallBB":0,"path":"post:solver:forced","act":"check","probs":{"check":0.999,"bet 50":0.001,"bet 75":0,"allin 950":0},"freq":{"check":0.689,"bet 50":0.161,"bet 75":0.15,"allin 950":0},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":7,"pl":"Oc Ek","st":1,"line":"Ek","potBB":2,"toCallBB":0,"opts":["check:64","raise100:82","raise950:24"],"evs":[1.286,1.638,0.475],"fav":[-1,0.576,0.865],"pick":"raise","pickTo":100,"eqTrue":0.786,"eqRange":0.643}
+E {"k":"E","hand":7,"pl":"Oc Ek","st":1,"line":"Ek Ob","potBB":4,"toCallBB":2,"path":"post:solver:safe","act":"fold","probs":{"fold":0.999,"call":0.001,"raise 300":0,"allin 950":0},"freq":{"fold":0.58,"call 100":0.275,"raise 300":0.078,"allin 950":0.067},"safe":true,"nH":[300,300],"it":63,"leaf":"eq"}
+H {"hand":7,"b":1,"r":1,"k":6,"pl":"Oc Ek","net":-1}
+L {"k":"L","hand":8,"pl":"Ec Ok","st":1,"line":"","potBB":2,"toCallBB":0,"opts":["check:15","raise100:4","raise950:-52"],"evs":[0.294,0.081,-1.033],"fav":[-1,0.457,0.844],"pick":"check","pickTo":0,"eqTrue":0.308,"eqRange":0.147}
+E {"k":"E","hand":8,"pl":"Ec Ok","st":1,"line":"Ok","potBB":2,"toCallBB":0,"path":"post:solver","act":"raise 75","probs":{"check":0.001,"bet 50":0.057,"bet 75":0.938,"allin 950":0.004},"freq":{"check":0.369,"bet 50":0.178,"bet 75":0.312,"allin 950":0.141},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":8,"pl":"Ec Ok","st":1,"line":"Ok Eb","potBB":3.5,"toCallBB":1.5,"opts":["fold:0","call:-45","raise325:-47","raise950:-157"],"evs":[0,-0.906,-0.947,-3.143],"fav":[-1,-1,0.488,0.651],"pick":"fold","pickTo":0,"eqTrue":0.337,"eqRange":0.119}
+H {"hand":8,"b":1,"r":1,"k":7,"pl":"Ec Ok","net":1}
+H {"hand":9,"b":1,"r":1,"k":8,"pl":"Oc Er Oc","net":3.5}
+L {"k":"L","hand":10,"pl":"Ec Ok","st":1,"line":"","potBB":2,"toCallBB":0,"opts":["check:83","raise100:117","raise950:139"],"evs":[1.652,2.343,2.78],"fav":[-1,0.395,0.803],"pick":"raise","pickTo":950,"eqTrue":0.926,"eqRange":0.826}
+E {"k":"E","hand":10,"pl":"Ec Ok","st":1,"line":"Oa","potBB":21,"toCallBB":19,"path":"post:solver:safe","act":"fold","probs":{"fold":1,"call":0},"freq":{"fold":0.792,"call 950":0.208},"safe":true,"nH":[300,300],"it":63,"leaf":"eq"}
+H {"hand":10,"b":1,"r":1,"k":9,"pl":"Ec Ok","net":-1}
+E {"k":"E","hand":11,"pl":"Oc Ek","st":1,"line":"","potBB":2,"toCallBB":0,"path":"post:solver:forced","act":"check","probs":{"check":0.999,"bet 50":0.001,"bet 75":0,"allin 950":0},"freq":{"check":0.989,"bet 50":0.008,"bet 75":0.003,"allin 950":0},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":11,"pl":"Oc Ek","st":1,"line":"Ek","potBB":2,"toCallBB":0,"opts":["check:31","raise100:38","raise950:29"],"evs":[0.629,0.759,0.575],"fav":[-1,0.589,0.914],"pick":"raise","pickTo":100,"eqTrue":0.327,"eqRange":0.315}
+E {"k":"E","hand":11,"pl":"Oc Ek","st":1,"line":"Ek Ob","potBB":4,"toCallBB":2,"path":"post:solver:forced:safe","act":"fold","probs":{"fold":1,"call":0,"raise 300":0,"allin 950":0},"freq":{"fold":0.586,"call 100":0.381,"raise 300":0.007,"allin 950":0.026},"safe":true,"nH":[300,300],"it":63,"leaf":"eq"}
+H {"hand":11,"b":1,"r":1,"k":10,"pl":"Oc Ek","net":-1}
+L {"k":"L","hand":12,"pl":"Ec Ok","st":1,"line":"","potBB":2,"toCallBB":0,"opts":["check:93","raise100:147","raise950:141"],"evs":[1.852,2.931,2.821],"fav":[-1,0.332,0.889],"pick":"raise","pickTo":100,"eqTrue":0.918,"eqRange":0.926}
+E {"k":"E","hand":12,"pl":"Ec Ok","st":1,"line":"Ob","potBB":4,"toCallBB":2,"path":"post:solver:safe","act":"call","probs":{"fold":0.001,"call":0.995,"raise 300":0.004,"allin 950":0},"freq":{"fold":0.332,"call 100":0.539,"raise 300":0.089,"allin 950":0.04},"safe":true,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":12,"pl":"Ec Ok","st":2,"line":"","potBB":6,"toCallBB":0,"opts":["check:262","raise300:364","raise850:414"],"evs":[5.246,7.273,8.278],"fav":[-1,0.487,0.703],"pick":"raise","pickTo":850,"eqTrue":0.955,"eqRange":0.874}
+E {"k":"E","hand":12,"pl":"Ec Ok","st":2,"line":"Oa","potBB":23,"toCallBB":17,"path":"post:solver:safe","act":"call","probs":{"fold":0.05,"call":0.95},"freq":{"fold":0.706,"call 850":0.294},"safe":true,"nH":[300,300],"it":77,"leaf":"k4"}
+H {"hand":12,"b":1,"r":1,"k":11,"pl":"Ec Ok","net":-20}
+H {"hand":13,"b":1,"r":1,"k":12,"pl":"Oc Er Oc","net":5.8}
+L {"k":"L","hand":14,"pl":"Ec Ok","st":1,"line":"","potBB":2,"toCallBB":0,"opts":["check:46","raise100:31","raise950:-76"],"evs":[0.911,0.612,-1.521],"fav":[-1,0.425,0.782],"pick":"check","pickTo":0,"eqTrue":0.138,"eqRange":0.456}
+E {"k":"E","hand":14,"pl":"Ec Ok","st":1,"line":"Ok","potBB":2,"toCallBB":0,"path":"post:solver:forced","act":"raise 950","probs":{"check":0,"bet 50":0.027,"bet 75":0.021,"allin 950":0.952},"freq":{"check":0.307,"bet 50":0.244,"bet 75":0.351,"allin 950":0.098},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":14,"pl":"Ec Ok","st":1,"line":"Ok Ea","potBB":21,"toCallBB":19,"opts":["fold:0","call:-374"],"evs":[0,-7.485],"fav":[-1,-1],"pick":"fold","pickTo":0,"eqTrue":0.142,"eqRange":0.288}
+H {"hand":14,"b":1,"r":1,"k":13,"pl":"Ec Ok","net":1}
+E {"k":"E","hand":15,"pl":"Oc Ek","st":1,"line":"","potBB":2,"toCallBB":0,"path":"post:solver:forced","act":"check","probs":{"check":0.998,"bet 50":0.001,"bet 75":0,"allin 950":0},"freq":{"check":0.93,"bet 50":0.062,"bet 75":0.008,"allin 950":0},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":15,"pl":"Oc Ek","st":1,"line":"Ek","potBB":2,"toCallBB":0,"opts":["check:43","raise100:48","raise950:41"],"evs":[0.861,0.954,0.827],"fav":[-1,0.55,0.917],"pick":"raise","pickTo":100,"eqTrue":0.748,"eqRange":0.43}
+E {"k":"E","hand":15,"pl":"Oc Ek","st":1,"line":"Ek Ob","potBB":4,"toCallBB":2,"path":"post:solver:forced:safe","act":"fold","probs":{"fold":1,"call":0,"raise 300":0,"allin 950":0},"freq":{"fold":0.561,"call 100":0.366,"raise 300":0.001,"allin 950":0.072},"safe":true,"nH":[300,300],"it":63,"leaf":"eq"}
+H {"hand":15,"b":1,"r":1,"k":14,"pl":"Oc Ek","net":-1}
+H {"hand":16,"b":1,"r":1,"k":15,"pl":"Ea Oc","net":20}
+H {"hand":17,"b":1,"r":1,"k":16,"pl":"Oc Er Oc","net":17.4}
+L {"k":"L","hand":18,"pl":"Ec Ok","st":1,"line":"","potBB":2,"toCallBB":0,"opts":["check:50","raise100:43","raise950:8"],"evs":[1.004,0.865,0.161],"fav":[-1,0.431,0.902],"pick":"check","pickTo":0,"eqTrue":0.616,"eqRange":0.502}
+E {"k":"E","hand":18,"pl":"Ec Ok","st":1,"line":"Ok","potBB":2,"toCallBB":0,"path":"post:solver","act":"raise 75","probs":{"check":0.014,"bet 50":0.059,"bet 75":0.927,"allin 950":0},"freq":{"check":0.3,"bet 50":0.333,"bet 75":0.366,"allin 950":0},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":18,"pl":"Ec Ok","st":1,"line":"Ok Eb","potBB":3.5,"toCallBB":1.5,"opts":["fold:0","call:17","raise325:2","raise950:-31"],"evs":[0,0.35,0.048,-0.622],"fav":[-1,-1,0.519,0.783],"pick":"call","pickTo":0,"eqTrue":0.607,"eqRange":0.37}
+L {"k":"L","hand":18,"pl":"Ec Ok","st":2,"line":"","potBB":5,"toCallBB":0,"opts":["check:69","raise250:12","raise875:-131"],"evs":[1.373,0.23,-2.625],"fav":[-1,0.421,0.645],"pick":"check","pickTo":0,"eqTrue":0.545,"eqRange":0.275}
+E {"k":"E","hand":18,"pl":"Ec Ok","st":2,"line":"Ok","potBB":5,"toCallBB":0,"path":"post:solver","act":"check","probs":{"check":0.238,"bet 125":0.34,"bet 250":0.421,"allin 875":0.001},"freq":{"check":0.181,"bet 125":0.515,"bet 250":0.304,"allin 875":0},"safe":false,"nH":[300,300],"it":77,"leaf":"k4"}
+L {"k":"L","hand":18,"pl":"Ec Ok","st":3,"line":"","potBB":5,"toCallBB":0,"opts":["check:0","raise250:-9","raise875:1"],"evs":[0.003,-0.18,0.011],"fav":[-1,0.482,0.778],"pick":"raise","pickTo":875,"eqTrue":0,"eqRange":0.001}
+E {"k":"E","hand":18,"pl":"Ec Ok","st":3,"line":"Oa","potBB":22.5,"toCallBB":17.5,"path":"post:solver:safe","act":"fold","probs":{"fold":0.895,"call":0.105},"freq":{"fold":0.781,"call 875":0.219},"safe":true,"nH":[300,300],"it":91,"leaf":"k4"}
+H {"hand":18,"b":1,"r":1,"k":17,"pl":"Ec Ok","net":-2.5}
+H {"hand":19,"b":1,"r":1,"k":18,"pl":"Oc Ea Of","net":1}
+H {"hand":20,"b":1,"r":1,"k":19,"pl":"Ef","net":-0.5}
+E {"k":"E","hand":21,"pl":"Oc Ek","st":1,"line":"","potBB":2,"toCallBB":0,"path":"post:solver:forced","act":"check","probs":{"check":0.838,"bet 50":0.096,"bet 75":0.065,"allin 950":0.001},"freq":{"check":0.7,"bet 50":0.136,"bet 75":0.162,"allin 950":0.002},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":21,"pl":"Oc Ek","st":1,"line":"Ek","potBB":2,"toCallBB":0,"opts":["check:69","raise100:84","raise950:2"],"evs":[1.38,1.679,0.045],"fav":[-1,0.637,0.871],"pick":"raise","pickTo":100,"eqTrue":0.876,"eqRange":0.69}
+E {"k":"E","hand":21,"pl":"Oc Ek","st":1,"line":"Ek Ob","potBB":4,"toCallBB":2,"path":"post:solver:safe","act":"fold","probs":{"fold":0.797,"call":0.201,"raise 300":0.001,"allin 950":0.001},"freq":{"fold":0.632,"call 100":0.207,"raise 300":0.061,"allin 950":0.1},"safe":true,"nH":[300,300],"it":63,"leaf":"eq"}
+H {"hand":21,"b":1,"r":1,"k":20,"pl":"Oc Ek","net":-1}
+L {"k":"L","hand":22,"pl":"Ec Ok","st":1,"line":"","potBB":2,"toCallBB":0,"opts":["check:67","raise100:73","raise950:17"],"evs":[1.331,1.452,0.331],"fav":[-1,0.468,0.85],"pick":"raise","pickTo":100,"eqTrue":0.298,"eqRange":0.666}
+E {"k":"E","hand":22,"pl":"Ec Ok","st":1,"line":"Ob","potBB":4,"toCallBB":2,"path":"post:solver:safe","act":"call","probs":{"fold":0.001,"call":0.999,"raise 300":0,"allin 950":0},"freq":{"fold":0.454,"call 100":0.381,"raise 300":0.037,"allin 950":0.127},"safe":true,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":22,"pl":"Ec Ok","st":2,"line":"","potBB":6,"toCallBB":0,"opts":["check:153","raise300:120","raise850:44"],"evs":[3.069,2.406,0.888],"fav":[-1,0.468,0.653],"pick":"check","pickTo":0,"eqTrue":0.114,"eqRange":0.512}
+E {"k":"E","hand":22,"pl":"Ec Ok","st":2,"line":"Ok","potBB":6,"toCallBB":0,"path":"post:solver","act":"raise 300","probs":{"check":0,"bet 150":0.13,"bet 300":0.869,"allin 850":0},"freq":{"check":0.706,"bet 150":0.094,"bet 300":0.2,"allin 850":0},"safe":false,"nH":[300,300],"it":77,"leaf":"k4"}
+L {"k":"L","hand":22,"pl":"Ec Ok","st":2,"line":"Ok Eb","potBB":12,"toCallBB":6,"opts":["fold:0","call:63","raise850:-118"],"evs":[0,1.265,-2.369],"fav":[-1,-1,0.4],"pick":"call","pickTo":0,"eqTrue":0.114,"eqRange":0.404}
+L {"k":"L","hand":22,"pl":"Ec Ok","st":3,"line":"","potBB":18,"toCallBB":0,"opts":["check:831","raise550:1080"],"evs":[16.615,21.603],"fav":[-1,0.393],"pick":"raise","pickTo":550,"eqTrue":1,"eqRange":0.923}
+E {"k":"E","hand":22,"pl":"Ec Ok","st":3,"line":"Oa","potBB":29,"toCallBB":11,"path":"post:solver:safe","act":"call","probs":{"fold":0.058,"call":0.942},"freq":{"fold":0.394,"call 550":0.606},"safe":true,"nH":[300,300],"it":91,"leaf":"k4"}
+H {"hand":22,"b":1,"r":1,"k":21,"pl":"Ec Ok","net":-20}
+H {"hand":23,"b":1,"r":1,"k":22,"pl":"Oc Er Oc","net":-3.5}
+H {"hand":24,"b":1,"r":1,"k":23,"pl":"Ea Of","net":1}
+E {"k":"E","hand":25,"pl":"Oc Ek","st":1,"line":"","potBB":2,"toCallBB":0,"path":"post:solver:forced","act":"check","probs":{"check":0.71,"bet 50":0.263,"bet 75":0.026,"allin 950":0.001},"freq":{"check":0.881,"bet 50":0.077,"bet 75":0.042,"allin 950":0},"safe":false,"nH":[300,300],"it":63,"leaf":"eq"}
+L {"k":"L","hand":25,"pl":"Oc Ek","st":1,"line":"Ek","potBB":2,"toCallBB":0,"opts":["check:57","raise100:54","raise950:25"],"evs":[1.147,1.077,0.494],"fav":[-1,0.565,0.892],"pick":"check","pickTo":0,"eqTrue":0.775,"eqRange":0.574}
+E {"k":"E","hand":25,"pl":"Oc Ek","st":2,"line":"","potBB":2,"toCallBB":0,"path":"post:solver","act":"check","probs":{"check":0.335,"bet 50":0.154,"bet 100":0.511,"allin 950":0},"freq":{"check":0.404,"bet 50":0.097,"bet 100":0.499,"allin 950":0.001},"safe":false,"nH":[300,300],"it":77,"leaf":"k4"}
+L {"k":"L","hand":25,"pl":"Oc Ek","st":2,"line":"Ek","potBB":2,"toCallBB":0,"opts":["check:79","raise100:97","raise950:57"],"evs":[1.584,1.937,1.131],"fav":[-1,0.656,0.911],"pick":"raise","pickTo":100,"eqTrue":0.864,"eqRange":0.792}
+E {"k":"E","hand":25,"pl":"Oc Ek","st":2,"line":"Ek Ob","potBB":4,"toCallBB":2,"path":"post:solver:forced:safe","act":"call","probs":{"fold":0.124,"call":0.842,"raise 300":0.033,"allin 950":0.001},"freq":{"fold":0.64,"call 100":0.249,"raise 300":0.111,"allin 950":0},"safe":true,"nH":[300,300],"it":77,"leaf":"k4"}
+E {"k":"E","hand":25,"pl":"Oc Ek","st":3,"line":"","potBB":6,"toCallBB":0,"path":"post:solver","act":"raise 100","probs":{"check":0.33,"bet 100":0.44,"bet 225":0.226,"bet 450":0.003,"allin 850":0},"freq":{"check":0.805,"bet 100":0.158,"bet 225":0.034,"bet 450":0.002,"allin 850":0},"safe":false,"nH":[300,300],"it":91,"leaf":"k4"}
+L {"k":"L","hand":25,"pl":"Oc Ek","st":3,"line":"Eb","potBB":8,"toCallBB":2,"opts":["fold:0","call:400","raise600:602","raise850:641"],"evs":[0,7.991,12.044,12.813],"fav":[-1,-1,0.593,0.677],"pick":"raise","pickTo":850,"eqTrue":1,"eqRange":0.999}
+E {"k":"E","hand":25,"pl":"Oc Ek","st":3,"line":"Eb Oa","potBB":25,"toCallBB":15,"path":"post:solver:safe","act":"call","probs":{"fold":0,"call":1},"freq":{"fold":0.686,"call 850":0.314},"safe":true,"nH":[300,300],"it":91,"leaf":"k4"}
+H {"hand":25,"b":1,"r":1,"k":24,"pl":"Oc Ek","net":-20}

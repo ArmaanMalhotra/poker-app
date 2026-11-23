@@ -1,6 +1,9 @@
 /* Seeded RNG (mulberry32) + sampling helpers. State is a single uint32 so it serializes trivially. */
-(function (P) {
+(function rngModule(P) {
   'use strict';
+  // source kept for the browser's solve worker (js/ai/compute.js builds it from these module functions)
+  if (!Object.prototype.hasOwnProperty.call(P, 'SRC')) P.SRC = {};
+  P.SRC.rng = rngModule;
 
   function RNG(seed) {
     this.s = (seed >>> 0) || 0x9e3779b9;

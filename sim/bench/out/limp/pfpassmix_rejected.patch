@@ -1,0 +1,108 @@
+--- base/js/ai/elite.js	2026-11-23 08:02:43
++++ pm1/js/ai/elite.js	2026-11-23 08:17:28
+@@ -48,7 +48,14 @@
+     // node; deviate only when the jammer's per-node jam frequency is outside a 95% interval around the equilibrium one.
+     // pfJamChart false = the pre-fix call-off everywhere (allInCall, no push/fold cap); pfJamDecay = per-opportunity decay of
+     // the per-node counts (memory ~1/(1-d) opportunities).
+-    pfJamChart: true, pfJamDecay: 0.97
++    pfJamChart: true, pfJamDecay: 0.97,
++    // Limped-pot leak (research/elite-diagnosis.md): an opponent's preflop range at a chart node follows its observed
++    // action frequencies there when they are outside a 95% interval around the chart's (pfFreqRange); per-node counts
++    // decay by pfFreqDecay per opportunity. false = chart ranges only (the pre-fix beliefs).
++    pfFreq: true, pfFreqDecay: 0.99,
++    // ... and an unraised passive action (SB limp, BB check behind a limp) by an opponent is never read as the chart's
++    // capped range: shares pfPassMix.r of the chart's raise/jam range and pfPassMix.f of its fold range stay in it
++    pfPassMix: { r: 0.5, f: 0.5 }
+   };
+ 
+   /* ------------------------------------------------------------------ preflop chart lookup */
+@@ -242,9 +249,12 @@
+     return o;
+   }
+ 
+-  /* equilibrium preflop range of a seat implied by its actions (class weights), or null if off the tree */
+-  function pfRangeOf(state, seat, effBB, ante) {
+-    var toks = pfHistory(state), w = new Float32Array(169), c, any = false;
++  /* equilibrium preflop range of a seat implied by its actions (class weights), or null if off the tree.
++     pn (optional, an observer's per-node action counts of that seat, prof.pn): at a node where the seat's observed
++     frequency of an action is outside the 95% interval around the chart's (over the range that reached the node), the
++     under-used actions' ranges move into the over-used ones in proportion (pfFreqAdj). Without evidence: the chart. */
++  function pfRangeOf(state, seat, effBB, ante, pn) {
++    var toks = pfHistory(state), w = new Float32Array(169), c, any = false, prs = new Array(169);
+     if (!toks) return null; // off the tree
+     for (c = 0; c < 169; c++) w[c] = 1;
+     for (var i = 0; i < toks.length; i++) {
+@@ -254,11 +264,18 @@
+       for (c = 0; c < 169; c++) {
+         var pr = pfStrategyAt(state, toks, i, c, effBB, ante);
+         if (!pr) { ok = false; break; }
+-        var pa = pr[t];
+-        if (t === 'a' && pa < 0.002 && pr.r > 0) pa = pr.r * 0.5 + pa; // tree had no jam here: treat like its raise
+-        w[c] *= pa;
++        prs[c] = pr;
+       }
+       if (!ok) return null;
++      var co = pn ? pfFreqAdj(prs, w, pn[key(toks, i) + '@' + jamBucket(effBB)], t) : null;
++      var pm = pn && t === 'c' && CONFIG.pfPassMix && !toks.slice(0, i).some(function (x) { return x.t === 'r' || x.t === 'a'; }) ? CONFIG.pfPassMix : null;
++      if (pm) { co = co || { f: 0, c: 0, r: 0, a: 0 }; co.f = Math.max(co.f, pm.f); co.r = Math.max(co.r, pm.r); co.a = Math.max(co.a, pm.r); }
++      for (c = 0; c < 169; c++) {
++        var pa = prs[c][t] || 0;
++        if (t === 'a' && pa < 0.002 && prs[c].r > 0) pa = prs[c].r * 0.5 + pa; // tree had no jam here: treat like its raise
++        if (co) pa += co.f * (prs[c].f || 0) + co.c * (prs[c].c || 0) + co.r * (prs[c].r || 0) + co.a * (prs[c].a || 0);
++        w[c] *= pa;
++      }
+       any = true;
+     }
+     if (!any) return w;
+@@ -268,6 +285,22 @@
+     return w;
+   }
+ 
++  /* per-node frequency model (pfRangeOf): e = [n, f, c, r, a] decayed counts of one seat at one node; F = the chart's
++     frequencies over the range w that reached it. m_u = share of action u's range the seat no longer uses for u (chart
++     frequency above the upper end of the observed interval: 1 - hi/F), s_t = t's share of the observed excess (lower end
++     above the chart). Returns the coefficients for t's likelihood p_t + sum_u co_u p_u, or null (no evidence). */
++  var PFA = ['f', 'c', 'r', 'a'];
++  function pfFreqAdj(prs, w, e, t) {
++    if (!CONFIG.pfFreq || !e || e[0] < 8) return null;
++    var F = { f: 0, c: 0, r: 0, a: 0 }, m = 0, c, j, ex = {}, exT = 0, co = { f: 0, c: 0, r: 0, a: 0 }, any = false;
++    for (c = 0; c < 169; c++) { var x = C.CLASS_COMBOS[c] * w[c]; m += x; for (j = 0; j < 4; j++) F[PFA[j]] += x * (prs[c][PFA[j]] || 0); }
++    if (m <= 0) return null;
++    for (j = 0; j < 4; j++) { var u = PFA[j], iv = wilson(e[j + 1], e[0]); F[u] /= m; ex[u] = Math.max(0, iv[0] - F[u]); exT += ex[u]; co[u] = F[u] > iv[1] ? 1 - iv[1] / F[u] : 0; }
++    if (!(ex[t] > 0)) return null;
++    for (j = 0; j < 4; j++) { co[PFA[j]] *= ex[t] / exT; if (co[PFA[j]] > 0) any = true; }
++    return any ? co : null;
++  }
++
+   /* ------------------------------------------------------------------ per-bot store
+      Every function below receives `G`, the deciding / observing bot's own view (Game.eliteView): G.state is the seat
+      view (no deck, no RNG, no other hole cards), G.world() its private stats / tracker / store, G.tracker its own
+@@ -324,7 +357,7 @@
+       for (var s = 0; s < h.p.length; s++) {
+         if (!h.p[s].inHand || h.p[s].folded) { b.push(null); continue; }
+         var effBB = effStackStart(st, s) / st.bb;
+-        var w169 = pfRangeOf(st, s, effBB, ante), w;
++        var w169 = pfRangeOf(st, s, effBB, ante, s === game.seat ? null : prof(game.world(), s).pn || {}), w;
+         var tw = tracker ? normMax(Float32Array.from(tracker.w[s])) : null;
+         if (w169) {
+           w = normMax(comboFromClass(w169));
+@@ -332,6 +365,7 @@
+           var alpha = s === game.seat ? 0 : exploitAlpha(game.world(), s, 0.45);
+           w = blendGeo(w, tw, alpha);
+         } else w = tw || (function () { var u = new Float32Array(NC); u.fill(1); return u; })();
++        if (CONFIG.diagUniform && s !== game.seat) w.fill(1); // DIAG ONLY (cheat test)
+         b.push(floorU(w, CONFIG.uniformFloor));
+       }
+       S.hand.b = b;
+@@ -1043,6 +1077,11 @@
+       pj.jn = pj.jn || {};
+       var e = pj.jn[kk] || (pj.jn[kk] = [0, 0]);
+       e[0] = e[0] * dec + 1; e[1] = e[1] * dec + (t.t === 'a' ? 1 : 0);
++      // every action's frequency at the node (pfRangeOf / pfFreqAdj), slower decay
++      pj.pn = pj.pn || {};
++      var ea = pj.pn[kk] || (pj.pn[kk] = [0, 0, 0, 0, 0]), d2 = CONFIG.pfFreqDecay || 0.99;
++      for (var q = 0; q < 5; q++) ea[q] *= d2;
++      ea[0]++; ea[1 + PFA.indexOf(t.t)]++;
+     });
+     if (!res.uncontested) res.shown.forEach(function (sh) {
+       var jammed = h.actions.some(function (a) { return a.seat === sh && a.street === 0 && a.allIn && (a.type === 'raise' || a.type === 'bet'); });

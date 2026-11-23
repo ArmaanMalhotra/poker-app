@@ -1,7 +1,10 @@
 /* Cards, 169 starting-hand classes, 1326 combos, range-string parser.
    card = rank*4 + suit, rank 0..12 = 2..A, suit 0..3 = c d h s */
-(function (P) {
+(function cardsModule(P) {
   'use strict';
+  // source kept for the browser's solve worker (js/ai/compute.js builds it from these module functions)
+  if (!Object.prototype.hasOwnProperty.call(P, 'SRC')) P.SRC = {};
+  P.SRC.cards = cardsModule;
   var RANKS = '23456789TJQKA';
   var SUITS = 'cdhs';
   var SUIT_SYM = ['♣', '♦', '♥', '♠'];

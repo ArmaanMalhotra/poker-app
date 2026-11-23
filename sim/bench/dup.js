@@ -93,8 +93,9 @@ load('sim/bench/lbr.js');
           // probability when it faced a preflop all-in (-1 if none), both hole classes (evaluator side, after the hand)
           var line = [], posT = h.sbSeat === r ? 'sb' : h.bbSeat === r ? 'bb' : 'o';
           h.actions.forEach(function (x) { if (x.street !== 0 || x.seat < 0 || x.type === 'sb' || x.type === 'bb' || x.type === 'ante' || x.type === 'deal' || x.type === 'return') return; line.push((x.seat === r ? 'E' : 'O') + (x.type === 'fold' ? 'f' : x.type === 'call' ? 'c' : x.type === 'check' ? 'k' : x.allIn ? 'a' : 'r')); });
+          var post = []; h.actions.forEach(function (x) { if (x.type === 'deal' && x.street > 0) post.push('|'); else if (x.street > 0 && x.seat >= 0 && x.type !== 'return') post.push((x.seat === r ? 'E' : 'O') + (x.type === 'fold' ? 'f' : x.type === 'call' ? 'c' : x.type === 'check' ? 'k' : x.allIn ? 'a' : x.type === 'bet' ? 'b' : 'r')); });
           var ho = h.holes[r], oq = (r + 1) % N;
-          tagRows.push([h.board.length, h.result && !h.result.uncontested ? 1 : 0, la, +(net + cAiv).toFixed(3), line.join(' '), posT, pfCall.hasOwnProperty(h.id) ? +pfCall[h.id].toFixed(3) : -1, P.Cards.classOf(ho[0], ho[1]), P.Cards.classOf(h.holes[oq][0], h.holes[oq][1])]);
+          tagRows.push([h.board.length, h.result && !h.result.uncontested ? 1 : 0, la, +(net + cAiv).toFixed(3), line.join(' '), posT, pfCall.hasOwnProperty(h.id) ? +pfCall[h.id].toFixed(3) : -1, P.Cards.classOf(ho[0], ho[1]), P.Cards.classOf(h.holes[oq][0], h.holes[oq][1]), post.join(' ')]);
           pfCall = {};
         }
         bR += net; bA += net + cAiv;

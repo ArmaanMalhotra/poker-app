@@ -1,8 +1,11 @@
 /* Fast 5-7 card hand evaluator. Returns an integer score; higher is better.
    score = category<<20 | r1<<16 | r2<<12 | r3<<8 | r4<<4 | r5
    categories: 0 high, 1 pair, 2 two pair, 3 trips, 4 straight, 5 flush, 6 full house, 7 quads, 8 straight flush */
-(function (P) {
+(function evaluatorModule(P) {
   'use strict';
+  // source kept for the browser's solve worker (js/ai/compute.js builds it from these module functions)
+  if (!Object.prototype.hasOwnProperty.call(P, 'SRC')) P.SRC = {};
+  P.SRC.evaluator = evaluatorModule;
   var STRAIGHT_HIGH = new Int8Array(8192);
   for (var m = 0; m < 8192; m++) {
     var h = -1;

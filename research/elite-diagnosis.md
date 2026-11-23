@@ -842,3 +842,231 @@ Files:
 - `sim/bench/diag/pfjam_emp.js`
 - `sim/bench/dup.js` (tags extended)
 - `sim/bench/out/pfjam/` (raw JSONs, `lines.py`, `tests.txt`)
+
+---
+
+# Limped-pot leak (2026-11-23)
+
+Not committed. **No Elite code was changed: nothing I tried showed a measurable gain, so nothing was shipped.** What changed is bench and diagnostic code only (below). Question: LBR (HU 20bb) still beats Elite, and the biggest loss is the line where LBR limps the SB and Elite checks the BB (`Oc Ek`). Is it (a) ranges, (b) tree/leaf, (c) folding, or (d) exploitation?
+
+**Answer:**
+- The flop play is already a converged equilibrium for the ranges Elite believes. Iterations, the hand cap, residual buckets and the leaf are not the cause.
+- The loss is structural. Elite holds a capped BB check range out of position against an opponent whose limp range is uncapped and also contains all the trash. Elite's beliefs, read off the chart, contain neither.
+- LBR stabs 80–90% of the time after Elite checks, on both flop and turn.
+  - Elite folds 59% to a pot bet on the flop and 64% on the turn. Breaking even on a pot bet needs 50% folds.
+  - These are the equilibrium answers for Elite's beliefs, and the safe gadget pushes them up further.
+- Every fix I tried was within noise, paired on the same deals.
+
+All runs: det=1, caps 0.35, hands=25 per block, AIVAT bb/100 for Elite, 95% CI. "Paired" = per-deal difference on identical deals.
+
+## 1. Decomposition (`dup.js tags=1`, which now also records the postflop line; `sim/bench/out/limp/post.py`)
+
+**Baseline fcpa**: seed 31 (250 deals, `pfjam/fix_f31`), seed 41 (400) and seed 51 (400). Pooled **−5.7 ± 16.3** (1,050 deals). HEAD reproduces the stored runs bit-for-bit.
+
+By preflop line (seeds 41+51, 1,600 seat-hands):
+- `Oc Ek` **−19.0 ± 12.6**;
+- `Ec Ok` +1.4 ± 10.2;
+- the raised lines are all ≥ 0.
+
+Inside `Oc Ek`, by the street the hand ended, the last action and what Elite did (seed 41, typical):
+- Elite folds to a turn bet after checking (`Ek Ob Ef`): −15.8;
+- Elite folds to a flop bet after checking: −11.0;
+- Elite bets and folds to a raise: −5;
+- Elite calls a river jam: −6;
+- check-downs and Elite's own bets: positive.
+
+So the money goes on flop and turn, through Elite checking and then folding to LBR's stabs (c). fcpa+j (`pfjam/fix_j*`) has the same shape.
+
+**Decision level** (`sim/bench/diag/limp.js`, seed 31, 150 hands). Elite's whole-range frequencies come from its public solve; LBR's options come from its own EVs (`fav` = Elite's average fold probability under LBR's exact posterior).
+
+| spot (`Oc Ek`) | Elite (range) | LBR |
+|---|---|---|
+| flop, Elite first | checks 88% | bets 85% after the check, gain over checking +0.18 bb |
+| flop, facing a pot bet | folds 59%, calls 32%, raises 9% | `fav` 0.59 |
+| turn, Elite first | checks 72% | bets 86%, gain +1.29 bb |
+| turn, facing a pot bet | folds 64% | `fav` 0.63 |
+
+In `Ec Ok` (Elite in position) Elite bets 64% when checked to and folds 39% to a bet; LBR gains little there.
+
+## 2. Reference solves (`limpref.js`, `obsref.js`, `altchk.js`; spots dumped by `limp.js dump=1`)
+
+- **Same spec, convergence.** The bench iterations (63), 600 iterations and full range (`maxHands` 0) give the same fold frequency within 1–2 pp (0.58 / 0.575 / 0.57). k4 against the check-down leaf on the flop: within 2 pp. **(b) is ruled out**, and so are the 0.5-pot floor on the 0.33 size and the k4 gate.
+- **The bettor's node rebuilt without a gadget** (the observation solve, plain equilibrium). Elite's equilibrium fold frequencies on the flop:
+
+  | | vs ½ pot | vs pot | vs all-in |
+  |---|---|---|---|
+  | bench iterations | 0.42 | 0.59 | 0.92 |
+  | 600 iterations, full range | 0.44 | 0.60 | 0.91 |
+
+  So folding above the minimum defence is what this abstraction's equilibrium does. The ranges explain why: Elite's range is capped, and in Elite's model LBR's limp range is the chart's 47.5%, with no trash and no premiums.
+- **True LBR range (uniform: fcpa limps 100%)** in the same rebuilt game: pot-bet fold 0.54 on the flop and 0.50–0.55 on the turn. That is about 5 pp less than with the chart range. **(a) is real but small.**
+- **Gadget.** If every hand in LBR's prior range bets (`enter`, alt = −∞), Elite's best response folds 0.38–0.50 on the flop. The Resolve gadget gives 0.58–0.65.
+  - The alt values are not inflated by under-convergence. A 4× observation iteration count leaves the fold rate at 0.588 (in-game, 50 hands).
+  - The alt values are the honest blueprint values, about 57% of the pot for LBR's average hand.
+  - So the gadget answers a worst-case (value-heavy) entering range. LBR instead enters with almost everything, and nothing in a 25-hand model can learn that.
+- **Range-only cheat test** (diagnostic knob, not shipped): the opponent's preflop range set to uniform in Elite's beliefs.
+  - Flop pot-bet fold 0.589 → 0.547. Elite bets more (flop 17%, turn 43%).
+  - The turn fold did not change (0.64–0.67).
+
+## 3. Exploitation (d)
+
+`noExploit` on seeds 41/51, paired against the baseline: −9.5 ± 19.5 (table in section 4), so it is not the cause. Note that in `dup.js` every replay starts from a fresh Game, so a model never sees more than 25 hands. Exploit alpha is ≤ 0.12 and the fold-shift confidence is low, so the exploitation layer is mostly idle in this bench.
+
+## 4. Candidates tried (fcpa, seeds 41+51, 800 deals each, paired against the baseline on the same deals)
+
+| candidate | Elite | paired vs baseline |
+|---|---|---|
+| baseline (HEAD) | +0.5 ± 18.7 | – |
+| **pfFreq + pfPassMix** (below) | −5.8 ± 18.4 | **−6.4 ± 20.4** |
+| `deepen` (flop+turn iterative deepening on shallow flops, built in Stage 2.2) | +4.3 ± 19.4 | +3.7 ± 22.8 |
+| `noExploit` | −9.0 ± 18.6 | −9.5 ± 19.5 (`Oc Ek` −26.8: no better) |
+
+**pfFreq + pfPassMix**, the range fix for (a). Patch kept in `sim/bench/out/limp/pfpassmix_rejected.patch`, not applied. It had two parts:
+1. Per-opponent, per-chart-node action counts (decay 0.99). At a node where the observed frequency is outside the 95% Wilson interval of the chart's, the under-used actions' ranges move into the over-used ones in proportion.
+2. A prior that an opponent's unraised limp or check keeps 50% of the chart's raise/jam range and 50% of its fold range.
+
+It used only public actions and per-bot stores. On these deals the `Oc Ek` line got slightly worse (−23 vs −19), and part 1 never fired inside 25-hand models.
+
+No candidate reaches significance. With CIs of ±20 bb/100 per 800 paired deals, a real effect below about 15 bb/100 is invisible at this budget. Elite vs Advanced and the 100bb LBR run were **not** re-benched, because no Elite code changed.
+
+## 5. Reading and next steps
+
+- Pooled fcpa on the current code is −5.7 ± 16.3 (3 seeds, 1,050 deals). That is consistent with 0, and better than the −8.9 ± 13.3 quoted before on different seeds. The `Oc Ek` loss of about −19 is stable across seeds.
+- **What would work, in order:**
+  1. A preflop answer for the BB facing a limp. The chart's check range assumes a capped limp range. Against an uncapped 100% limper, the BB should raise more for value and check less. This needs the frequency model above to move the BB's decision, not just the beliefs: exploitation, gated by evidence, which this bench cannot show within 25 hands.
+  2. A longer-memory bench for exploitation questions: models kept across replays, or hands=100+.
+  3. A less conservative safe re-solve. Brown & Sandholm's reach / maxmargin gadget, instead of Resolve, would keep safety while not conceding the full worst case to an opponent that enters wide.
+- The flop/turn solver itself is not the problem.
+
+## 6. BB defence vs open, 100bb 6-max (Stage 2.1 item)
+
+Not fixed, documented. All three causes need a preflop re-solve.
+- **Open size.** The 100bb tree opens to 2.5bb, against 2.0–2.25 for Pluribus.
+- **No overcall node.** Single-raised pots are limited to two players.
+- **OOP realisation.** The factor of 0.88 at full SPR is hard-coded in `sim/solve_preflop.js` `util()`; there is no switch.
+
+None of them is a sound one-line change. The open size moves every 6-max node, and the realisation factor is a calibration guess without a postflop reference. **Estimate:**
+- one 6-max depth at 120M iterations takes 3–7 min (9–17 min at 100bb);
+- re-solving all 6-max depths (no ante and ante) after a model change is about 3–5 process-hours, about 1.5 h on 4 processes;
+- an overcall node also needs tree-building changes and, at 9-max, about +40% nodes, which is more again.
+
+That is over the 2 h limit together with validation (`pf_stats.py` vs Pluribus, plus an A/B), so none of it was run.
+
+## Files
+
+- `sim/bench/dup.js`: `tags=1` rows get a 10th field, the postflop line (`|` per street, E/O + b/k/c/f/r/a).
+- `sim/bench/lbr.js`: `LBR_DEBUG` entries also carry `fav`, EVs in bb, pot and to-call. These are evaluator-side diagnostics only; LBR's play is unchanged.
+- New diagnostics in `sim/bench/diag/`:
+  - `limp.js`: decision-level dump of limped pots;
+  - `limpref.js`: reference re-solves of dumped spots (`cap` / `capHi` / `full` / `k4` / `enter` / `altlo`);
+  - `obsref.js`: the bettor's node rebuilt without a gadget, `uni=1` for a uniform bettor range;
+  - `altchk.js`: gadget alt vs check-down equity.
+- `sim/bench/out/limp/`: raw JSONs (`base_f*`, `pm1_f*`, `deep_f*`, `nx_f*`), the `limp31_*.txt` dumps, `post.py`, `pair.py`, `an.py`, and the rejected patch.
+
+---
+
+# Stage 2.3 compute (2026-11-23)
+
+Not committed. New: `js/ai/compute.js` (browser only, loaded after `elite.js` in `index.html`). Changed:
+- `js/ai/solver.js`: the `P.Solver.provider` hook in `solve`/`solve3`, and `regMatch` exported;
+- `js/core/{rng,cards,evaluator,equity}.js` and `solver.js`: each module function is named and registers itself in `P.SRC`, which is where the worker source comes from. The `(typeof globalThis ...)` wrapper that `lib.js loadOld` relies on is unchanged;
+- `js/ai/elite.js`: timing plumbing only. `thinkPlan` and `thinkFinal` are new, and `decide` uses them when `P.EliteRT` is set. `thinkTime` itself is untouched;
+- `js/ui.js`: the bot and human turns go through `P.Compute`. There are also dev-only `?thinkscale=` and `?days=` params.
+
+`deploy.sh` needs no change, because it already copies all of `js/`.
+
+## What was built
+
+- **Worker.** Solves run in a Web Worker built from a Blob. The Blob's source is the solver's own module functions (`P.SRC`, via `Function.toString`). This works on **file://** as well as http. A worker loaded by URL is refused on file:// ("cannot be accessed from origin 'null'"), but a Blob worker is not. There is one code path for both protocols, and no extra file to keep in sync.
+- **Fallback.** If the worker can't be built, errors, fails its ping, or misses a watchdog (hard cap + 0.9 s), every solve runs on the main thread instead. It runs in slices of at most 24 ms, or one iteration if that is longer, with a MessageChannel yield between slices. `?compute=slice` forces this path and `?compute=off` gives the old synchronous path.
+- **No changes to elite.js's synchronous logic.** `P.Solver.provider` intercepts `solve` and `solve3`. A decision, or the observation hooks of an action (`Game._elitePre`), is run as a dry run:
+  - the first solve that has no result yet throws;
+  - that solve is computed asynchronously, its result is cached, and the call is replayed.
+  This works because nothing before a solve call has side effects: beliefs are built idempotently and `aiRng` is only drawn after the solves. The completed replay is therefore the synchronous call with the results filled in. Worker results come back as a `Remote` object that has the methods elite.js uses (`rootProbs`, `rootRangeStrategy`, `rootActionEVs`, `curProbs`, `tree`, `H`, `t`, `ms`).
+- **Exactness check** (headless Chrome, 23 captured real specs: 16 heads-up, including root EVs, and 7 three-way). Worker results and main-thread slice results are **bit-identical** to the synchronous `Solver` at equal iterations.
+- **Search time = think time.**
+  - When an Elite postflop turn starts, `P.Elite.thinkPlan` draws the think time first. It uses the same lognormal, public information only and the `aiRng`. The showman style's action-dependent factor is applied after the decision, so `plan.min` is a lower bound of the final think time.
+  - The decision solve then runs until `t0 + clamp(min(2300, think × speed − 120) − reserve, 800, 2300)`. `reserve` is 450 ms when another Elite will run an observation solve of this action.
+  - The solve is anytime: when the clock stops it, the average strategy so far is used. The iteration cap is 4000.
+  - A public solve that lacks the bot's own hand keeps 0.6/1.6 of the time for the forced re-solve.
+  - While the bot waits out the rest of its think time, the observation solves its action triggers are computed. Applying the action then hits the cache.
+  - Human actions: the observation solve (≤ 0.45 s) runs in the worker before the action is applied.
+- **Hard cap and fallback.**
+  - No solve in a turn runs past `t0 + 2500 ms`, apart from at most one iteration of overshoot. A forecast of half an iteration stops it early.
+  - If no solve completed (worker death), elite.js gets an empty result: no combo is solved, so it takes its brain.js fallback. That empty result is never reused as an observation.
+- **Think time stays flat.** The search budget comes from the think time, never the reverse. In every run below, no decision took longer than its think time (0 cases), so the solve's difficulty never shows in the timing.
+  - In browser mode, brain fallback decisions now use Elite's flat plan too. Before, they used `timing.js` (difficulty-driven), which was a mild tell.
+  - The showman style is still action-dependent by design: genuine early, reversed later. That is unchanged and is a strategy decision for you.
+- **Sims and jsc are unchanged.** `compute.js` is not loaded there and the provider is never set.
+  - Elite det-mode hash (my script: 4 tables, det caps 0.3, 967 actions, 162 solver decisions): **1f8a65e5 before and after**.
+  - `tier_hash.js`: **99d31d41**.
+  - All 13 `sim/test_*.js` pass.
+
+## Measurements (headless Chrome)
+
+- **Setup:** `?autotest=elite&perf=1&thinkscale=1` (realistic think time, so realistic search time), on a 10-core Apple-silicon laptop with two Chrome instances running at once. That is a lighter load than the 4–6 jsc processes behind the earlier numbers.
+- **What the columns mean.** "Compute" is turn start to decision ready. "Turn" is the same plus the observation prefetch. Both are wall clock.
+- **Sleep.** A first batch was ruined by the laptop sleeping mid-run (pmset: clamshell sleep 08:22–09:53), which gave readings of 36 s to 35 min. Everything below was re-run under `caffeinate`.
+
+| table (worker, file://) | Elite postflop decisions | compute p50 / p95 / max (ms) | turn p95 / max | think p50 | longtasks ≥ 50 ms (during thinking / other) |
+|---|---|---|---|---|---|
+| 5 seats 20bb | 38 | 1832 / 2301 / 2301 | 2277 / 2288 | 2291 | 0 / 0 |
+| 5 seats 100bb | 34 | 1846 / 2305 / 2309 | 2284 / 2284 | 2737 | 0 / 0 |
+| 6 seats 20bb | 20 | 1754 / 2299 / 2299 | 2272 / 2272 | 2404 | 0 / 0 |
+| 6 seats 100bb | 29 | 1730 / 1887 / 2126 | 2272 / 2274 | 2676 | 0 / 0 |
+| 9 seats 20bb | 23 | 1848 / 2231 / 2294 | 2287 / 2287 | 2351 | 0 / 0 |
+| 9 seats 100bb | 25 | 2136 / 2301 / 2316 | 2286 / 2286 | 2583 | 0 / 0 |
+| 6 seats 100bb, http, worker | 26 | 1849 / 2258 / 2301 | 2276 / 2280 | 2763 | 0 / 0 |
+| 6 seats 100bb, http, slice | 23 | 1848 / 2302 / 2303 | 2272 / 2272 | 2816 | 0 / 0 |
+| 6 seats 100bb, file://, slice | 28 | 1845 / 2297 / 2303 | 2270 / 2275 | 2426 | 0 / 0 |
+| 5 seats 20bb, file://, slice | 12 | 1424 / 2243 / 2243 | 2070 / 2070 | 1993 | 0 / 0 |
+
+- **Within target.** The p95 is ≤ 2.31 s and the max is 2.32 s (target: p95 < 2.5 s, max < 3.5 s). Observation prefetch: p95 0.42–0.49 s. No solve failed (0 empty results).
+- **Worker vs fallback.** The worker is used on both file:// and http. The fallback is used only when forced, and it also produced no long task: heads-up iterations are 1–55 ms and builds 1–25 ms (jsc profile).
+- **Caveat on the fallback.** The fallback was not exercised on a 3-way pot. A 3-way iteration at 100bb can exceed 100 ms, so that would be a long task. It only happens if the worker is unavailable.
+
+## Iterations reached in the browser vs the bench (strength check)
+
+Heads-up decision solves, unforced, worker, pooled over the runs above. Values are p50 with the p10–p90 range in brackets.
+
+| | flop | turn | river |
+|---|---|---|---|
+| 20bb (5/6/9 seats) | 365–545 (98–4000) | 200–400 (94–4000) | 2400–4000 |
+| 100bb | 111–420 (60–937) | 152–562 (25–1828) | ~4000 |
+| det caps: `iterCap` (caps=1, "browser equivalent") / bench caps 0.35 | 180 / 63 | 220 / 77 | 260 / 91 |
+
+- **Overall:** the browser now gets 1.5–3× the iterations of the old fixed budget (0.8 s → ≈1.85–2.3 s). That is at or above the caps=1 bench almost everywhere, and well above the caps-0.35 runs that the A/B numbers come from.
+- **Low tail at 100bb:**
+  - flop p10 is about 60, comparable to caps 0.35;
+  - forced re-solves get 10–190 iterations.
+- **3-way solves:**
+  - 20bb: flop 30–160, turn about 300;
+  - 100bb flop: 22–54. Some 100bb 3-way flops still miss the 12-iteration minimum (`post:fallback:3way-budget`, seen once in the slept batch).
+
+## Profile and WebAssembly
+
+The jsc profile covered 12 real 100bb decision spots on the flop and turn, 60 iterations each, with inclusive times:
+- `leafVals` (the k=4 leaf sweep over 49 run-outs) takes **86%** of the time;
+- `share` (showdown sweep) takes 9%;
+- regret updates, strategies and `compat` take under 2% together.
+
+Construction takes 1–25 ms. **WebAssembly was not done**, for three reasons:
+- There is no toolchain here: there is no `wat2wasm`, and Apple clang has no wasm32 target. The binary would have to be hand-encoded.
+- The hot loop is already a typed-array sorted sweep, and its scatter-adds into per-card sums don't vectorise. The realistic gain over V8/JSC is about 1.2–1.5×.
+- Keeping the det hashes would need the exact same floating-point operation order in a second implementation that also has to be maintained.
+
+Moving the solve off the main thread and using the think time bought 1.5–3× the iterations with no change to the strategy code. Inner-loop JS changes were not made for the same reason: any reordering changes the det hashes.
+
+## Checks
+
+- All 13 `sim/test_*.js` pass.
+- `tier_hash.js` gives `99d31d41`.
+- The Elite det hash is unchanged at `1f8a65e5`.
+- Headless Chrome autotests `elite`, `elite&players=9` and `mixed&tourney=1` (turbo, file://, worker): no `Uncaught` and no `JSERROR`, and the days finished.
+
+## Notes / not done
+
+- Bench vs browser strength is compared by iterations only. A browser-vs-det A/B in bb/100 needs a clocked bench, which isn't possible in jsc with a worker.
+- After a human action against an Elite in a heads-up postflop pot, the action now appears after its observation solve (p50 0.22–0.42 s). The page stays responsive, but before, the page froze for that same time.
+- `SEARCH.deepen` (off) would still run `P.Solver.search` synchronously in the browser. The hook covers `solve` and `solve3` only.
+- Dev logging: `?perf=1` prints `PERF` / `PERFOBS` / `LONGTASK` lines. Logs and the parser are in the session scratchpad (`perf.py`, `crun.sh`), not in the repo.

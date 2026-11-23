@@ -43,6 +43,9 @@
   function stakesText(st) { return fmt(st.sb) + '/' + fmt(st.bb) + (st.ante ? ' + ' + fmt(st.ante) + ' ante' : ''); }
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   function speed() { return (db.settings && db.settings.speed) || 1; }
+  var THINK_SCALE = null;                                                // test only (?thinkscale=): bots' think time at this speed, pacing unchanged
+  function thinkScale() { return THINK_SCALE || speed(); }
+  var CP = P.Compute && P.Compute.active() ? P.Compute : null;           // browser compute layer for Elite solves
   var paused = false, TFMT = 'day', TRISE = false, TOPTS = null;
   async function gate() { while (paused) await sleep(150); }          // the table waits here while paused
   async function pace(key) { await sleep(PACE[key] * Math.max(0.25, speed())); await gate(); }
@@ -552,21 +555,34 @@
           thinkMs = Math.max(0, Date.now() - t0 - (pausedTotal() - p0));
         }
         var snap = betSnapshot();
+        // Elite observation solves of this action run off the main thread first (js/ai/compute.js)
+        if (CP) { await CP.prefetchApply(game, action, { alive: function () { return myRun === runId; } }); if (myRun !== runId) return; }
         // logged only (dayLog / exports); no bot can read it
-        var sumH = game.apply(action, { thinkMs: thinkMs, pre: preBox });
+        var sumH = CP ? CP.apply(game, action, { thinkMs: thinkMs, pre: preBox }) : game.apply(action, { thinkMs: thinkMs, pre: preBox });
         persist();
         await present(snap, sumH, myRun);
         continue;
       }
-      // bot
-      var dec = game.decideBot();
+      // bot: Elite postflop solves run in a worker (or in slices) during the bot's think time (js/ai/compute.js)
+      var tb = Date.now(), dec;
       thinkingSeat = seat; render();
-      await sleep(dec.think * speed());
+      if (CP) {
+        CP.thinking(true);
+        dec = await CP.decideBot(game, { scale: thinkScale(), alive: function () { return myRun === runId; } });
+        if (myRun !== runId || !dec) { CP.thinking(false); return; }
+        var obsP = CP.prefetchApply(game, dec.action, { hard: tb + CP.CFG.hardMs, t0: tb, alive: function () { return myRun === runId; } });
+        await sleep(Math.max(0, dec.think * thinkScale() - (Date.now() - tb)));
+        await obsP;
+        CP.thinking(false);
+      } else {
+        dec = game.decideBot();
+        await sleep(dec.think * thinkScale());
+      }
       await gate();
       if (myRun !== runId) return;
       thinkingSeat = -1;
       var snapB = betSnapshot();
-      var summary = game.apply(dec.action);
+      var summary = CP ? CP.apply(game, dec.action) : game.apply(dec.action);
       persist();
       await present(snapB, summary, myRun);
     }
@@ -1009,6 +1025,7 @@
     TOPTS = to;
     TRACE = human;
     db.settings.speed = human ? 1 : 0.02;
+    var tsc = /[?&]thinkscale=([\d.]+)/.exec(location.search); if (tsc) THINK_SCALE = +tsc[1]; // test: realistic think (= search) time
     if (/shot=hands/.test(location.search)) { // screenshot helper: open the detail of a showdown hand
       var shotDone = false; window.__days = 99; // no automatic new days in screenshot mode
       setInterval(function () {
@@ -1055,7 +1072,7 @@
       if (nd && !$('modal').classList.contains('hidden') && !window.__dayDone) {
         window.__days = (window.__days || 0) + 1; window.__dayDone = true;
         console.log('AUTOTEST day finished #' + window.__days + ' net ' + db.netTotal);
-        if (window.__days < 3) setTimeout(function () { window.__dayDone = false; runId++; startDay(mode, TFMT, TRISE, TOPTS); }, human ? 2000 : 0);
+        if (window.__days < (qp('days') || 3)) setTimeout(function () { window.__dayDone = false; runId++; startDay(mode, TFMT, TRISE, TOPTS); }, human ? 2000 : 0);
       }
     }, 30);
     startDay(mode, TFMT, TRISE, TOPTS);

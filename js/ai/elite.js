@@ -991,9 +991,15 @@
     var res = h.street === 0 ? preflopDecide(bot, game, rng, notes) : postflopDecide(bot, game, rng, notes);
     var path = curPath || (h.street === 0 ? 'pre:fallback:other' : 'post:fallback:other');
     if (D && D.onDecision) D.onDecision({ bot: bot, game: game, path: path, res: res, pfx: D.pfx, notes: notes });
-    if (!res) { var fb = fallback(bot, game); fb.meta.path = path; return fb; }
+    // browser (js/ai/compute.js): the think time was drawn when the turn started and the search ran inside it (P.EliteRT)
+    var RT = P.EliteRT && P.EliteRT.seat === bot.seat && P.EliteRT.plan ? P.EliteRT.plan : null;
+    if (!res) {
+      var fb = fallback(bot, game); fb.meta.path = path;
+      if (RT) fb.think = thinkFinal(RT, bot, game, { cls: fb.meta.cls, frac: fb.action.to ? (fb.action.to - En.legal(st).myBet) / Math.max(1, En.legal(st).pot) : 0 });
+      return fb;
+    }
     var L = En.legal(st);
-    var think = thinkTime(bot, game, res, rng);
+    var think = RT ? thinkFinal(RT, bot, game, res) : thinkTime(bot, game, res, rng);
     return {
       action: res.action, think: think,
       meta: { eq: null, eqTrue: null, probs: res.probs, notes: notes, forced: false, cls: res.cls, street: h.street, potBB: L.pot / st.bb, tilt: bot.psyche.tilt, opts: [],
@@ -1018,6 +1024,30 @@
     }
     var ms = rng.lognormal(med, 0.3);
     return Math.round(Math.max(900, Math.min(ms, 9000)));
+  }
+  /* Browser only (js/ai/compute.js): the same think-time distribution as thinkTime, drawn when the bot's turn starts so
+     that the search can run for it. Public information only, never the hand or the solve: plan.min is a lower bound of
+     the final think time (showman's action-dependent factor is applied after the decision, thinkFinal). */
+  function thinkPlan(bot, game) {
+    var st = game.state, h = st.hand, L = En.legal(st), style = bot.p.timing || 'flat', rng = game.aiRng;
+    var potBB = L.pot / st.bb, med = 2200;
+    if (h.street === 0) med = L.toCall > st.bb ? 2300 : 1600;
+    else med = 2000 + 350 * h.street;
+    if (L.toCall > 0 && h.street > 0) med *= 1.15;
+    if (potBB > 25) med *= 1.25;
+    if (style === 'ghost') { var g = Math.round(rng.lognormal(med, 0.18)); return { ms: g, min: g }; }
+    if (style === 'fast') med *= 0.75;
+    var raw = rng.lognormal(med, 0.3), lo = style === 'showman' && h.street > 0 ? 0.75 : 1;
+    return { raw: raw, style: style, min: Math.round(Math.max(900, Math.min(raw * lo, 9000))) };
+  }
+  function thinkFinal(plan, bot, game, res) {
+    if (plan.ms !== undefined) return plan.ms;
+    var st = game.state, f = 1;
+    if (plan.style === 'showman' && st.hand.street > 0) {
+      var early = st.handNo < 40, strong = res.cls === 'raise' && (res.frac || 0) >= 0.6;
+      f = early ? (strong ? 1.5 : 0.75) : (strong ? 0.75 : 1.5);
+    }
+    return Math.round(Math.max(900, Math.min(plan.raw * f, 9000)));
   }
 
   /* ------------------------------------------------------------------ end of hand: opponent profiling (tilt, image) */
@@ -1094,5 +1124,5 @@
     }
   }
 
-  P.Elite = { CONFIG: CONFIG, decide: decide, preAct: preAct, postAct: postAct, afterHand: afterHand, chart: chart, pfHistory: pfHistory, extraSeats: extraSeats, pfRangeOf: pfRangeOf, harmonic: harmonic, prof: prof };
+  P.Elite = { CONFIG: CONFIG, decide: decide, thinkPlan: thinkPlan, preAct: preAct, postAct: postAct, afterHand: afterHand, chart: chart, pfHistory: pfHistory, extraSeats: extraSeats, pfRangeOf: pfRangeOf, harmonic: harmonic, prof: prof };
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));
