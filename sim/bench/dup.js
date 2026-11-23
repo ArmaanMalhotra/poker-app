@@ -9,6 +9,14 @@
    maxsecs  optional time budget: stop starting new blocks after this many seconds (at least 2 blocks)
    scale    Elite trialScale (the browser uses 1; the simulators use 0.35)
    mc       Monte-Carlo trials for preflop equities in the AIVAT correction (default 1500)
+   det      1 (default): deterministic Elite. Every solve stops at a fixed iteration count per street
+            (P.Elite.CONFIG.iterCap, about what a laptop reaches at browser settings) instead of on the wall clock,
+            so results are bit-reproducible and independent of machine load. det=0 restores the wall-clock budgets
+            (then `scale` sets them, as in Phase 0).
+   caps     multiplier on the iteration caps in det mode (default 1 = browser-equivalent; 0.35 ~ the old sim scale)
+   perdeal  1: also print the per-deal AIVAT values (bb), so runs on the same seed can be paired deal by deal
+   oldjs    directory holding an older solver.js + elite.js (e.g. `git archive HEAD js`): `old` can then be used as
+            target or opponent (old Elite, loaded side by side in its own namespace, also iteration-capped)
    Reports bb/100 for the target with 95% CIs: naive (seat-hands as iid), duplicate, duplicate + all-in EV,
    duplicate + AIVAT-lite chance correction (lib.js: aivatCorrections). */
 load('sim/bench/lib.js');
@@ -19,13 +27,16 @@ load('sim/bench/lbr.js');
   var N = +(A.n || 2), DEPTH = +(A.depth || 20), BLOCKS = +(A.blocks || 2), H = +(A.hands || 30), SEED = +(A.seed || 1), SCALE = +(A.scale || 0.35);
   var MC = +(A.mc || 1500), OPP = A.opp || 'advanced', TGT = A.target || 'elite', MAXSECS = +(A.maxsecs || 0);
   if (A.msmul) { P.Elite.CONFIG.msBudget *= +A.msmul; P.Elite.CONFIG.obsMsBudget *= +A.msmul; }
+  var DET = A.det !== '0', CAPS = +(A.caps || 1), EB = DET ? { iterCap: true, capScale: CAPS } : null;
+  var OLD = A.oldjs ? BENCH.loadOld(A.oldjs, DET ? null : 'clock', CAPS) : null;
   var ELITE_ARCHS = P.Archetypes.BY_TIER.elite;
   function tierPolicy(spec, b, k) {
-    var parts = spec.split(':'), tier = parts[0];
+    var parts = spec.split(':'), tier = parts[0], impl = null;
+    if (tier === 'old') { if (!OLD) throw new Error('old needs oldjs=<dir>'); tier = 'elite'; impl = OLD; }
     var list = P.Archetypes.BY_TIER[tier];
     if (!list) throw new Error('unknown tier ' + tier);
     var arch = parts[1] || list[(b + k) % list.length];
-    return { tier: tier, arch: arch, label: tier + ':' + arch };
+    return { tier: tier, arch: arch, label: (impl ? 'old' : tier) + ':' + arch, impl: impl };
   }
   function oppPolicy(b, k) {
     if (OPP.indexOf('s:') === 0) { var kind = OPP.slice(2); return { factory: function (P, seat, g) { return SCRIPTED.make(kind, P, seat, g, BENCH.mix(SEED, b * 31 + k)); }, name: 's:' + kind, label: 's:' + kind }; }
@@ -35,14 +46,17 @@ load('sim/bench/lbr.js');
   var K = BLOCKS * H;
   var dRaw = new Float64Array(K), dAll = new Float64Array(K), dAiv = new Float64Array(K), naive = [], naiveAiv = [];
   var blockRaw = [], blockAiv = [];
+  var implDec = 0;
   var t0 = Date.now(), hands = 0, eliteDec = 0, eliteMs = 0, solved = 0, budgetHit = 0, maxMs = 0, oppDiag = {};
   var rng = new P.RNG(BENCH.mix(SEED, 0xabc));
   var hooks = {
     timing: function (seat, d, ms) {
-      var g = curGame; if (g.bots[seat].tier !== 'elite' || seat !== tgtSeat) return;
+      var g = curGame; if (g.bots[seat].impl) implDec++;
+      if (g.bots[seat].tier !== 'elite' || seat !== tgtSeat) return;
       eliteDec++; eliteMs += ms; if (ms > maxMs) maxMs = ms;
       var nt = (d.meta.notes || []).join(' '), m = /solved (\d+) it\/(\d+)ms/.exec(nt);
-      if (m) { solved++; var itTarget = Math.round(P.Elite.CONFIG.iters * Math.max(0.15, Math.min(1, SCALE))); if (+m[1] < itTarget) budgetHit++; }
+      if (m && DET) solved++;
+      else if (m) { solved++; var itTarget = Math.round(P.Elite.CONFIG.iters * Math.max(0.15, Math.min(1, SCALE))); if (+m[1] < itTarget) budgetHit++; }
     }
   };
   var curGame = null, tgtSeat = -1;
@@ -55,7 +69,7 @@ load('sim/bench/lbr.js');
     var gseed = BENCH.mix(SEED, b + 1), bR = 0, bA = 0;
     for (var r = 0; r < N; r++) {
       var seats = []; for (var s = 0; s < N; s++) seats.push(pols[((s - r) % N + N) % N]); // policy i sits at seat (i + r) % N
-      var g = BENCH.makeGame({ seats: seats, seed: gseed, depth: DEPTH, scale: SCALE });
+      var g = BENCH.makeGame({ seats: seats, seed: gseed, depth: DEPTH, scale: SCALE, eliteBench: EB });
       curGame = g; tgtSeat = r;
       for (var k = 0; k < H; k++) {
         BENCH.prepHand(g, k % N, DEPTH, BENCH.mix(gseed, k + 1));
@@ -76,14 +90,15 @@ load('sim/bench/lbr.js');
   K = done * H; dRaw = dRaw.subarray(0, K); dAll = dAll.subarray(0, K); dAiv = dAiv.subarray(0, K);
   function f(o) { return { mean: +(100 * o.mean).toFixed(2), lo: +(100 * o.lo).toFixed(2), hi: +(100 * o.hi).toFixed(2), half: +(196 * o.se).toFixed(2), n: o.n }; }
   var res = {
-    opp: OPP, target: TGT, n: N, depth: DEPTH, blocks: done, handsPerBlock: H, seed: SEED, scale: SCALE,
+    opp: OPP, target: TGT, n: N, depth: DEPTH, blocks: done, handsPerBlock: H, seed: SEED, scale: SCALE, det: DET, caps: CAPS,
     deals: K, seatHands: K * N, tableHands: hands, secs: +secs.toFixed(1), handsPerSec: +(hands / secs).toFixed(2),
-    eliteDecisions: eliteDec, eliteMsAvg: +(eliteMs / Math.max(1, eliteDec)).toFixed(1), eliteMsMax: maxMs, solves: solved, solvesHitBudget: budgetHit,
+    eliteDecisions: eliteDec, eliteMsAvg: +(eliteMs / Math.max(1, eliteDec)).toFixed(1), eliteMsMax: maxMs, solves: solved, solvesHitBudget: DET ? null : budgetHit, oldEliteDecisions: implDec,
     naive: f(BENCH.ci95(naive)), naiveAivat: f(BENCH.ci95(naiveAiv)),
     dup: f(BENCH.ci95(Array.prototype.slice.call(dRaw))), dupAllin: f(BENCH.ci95(Array.prototype.slice.call(dAll))), dupAivat: f(BENCH.ci95(Array.prototype.slice.call(dAiv))),
     blockMeansRaw: blockRaw.length > 1 ? f(BENCH.ci95(blockRaw)) : null, blockMeansAivat: blockAiv.length > 1 ? f(BENCH.ci95(blockAiv)) : null,
     oppDiag: oppDiag
   };
+  if (A.perdeal === '1') res.perDealAivat = Array.prototype.map.call(dAiv, function (x) { return +x.toFixed(4); }); // bb per deal (pair runs on the same seed)
   var line = JSON.stringify(res);
   print(line);
 })();

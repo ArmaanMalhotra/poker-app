@@ -158,3 +158,136 @@ The betting logic otherwise matches PokerKit on 49,016 decision points. Button a
 1. **Go-ahead for Stage 1.**
 2. **Engine fixes:** the ante refund is a real rules bug that touches every tier, including tournaments. Rule 3 says the other tiers don't change. I read that as their *strategy* staying the same, not as keeping a payout bug. OK to fix it?
 3. **Compute:** OK to schedule the full 20k-hand gate runs (about 6–10 hours of wall time) after Stage 2, rather than after each stage? Between stages I'd run smaller samples with honest CIs.
+
+---
+
+# Stage 1 changes (2026-11-23)
+
+Not committed. The changed files are `js/ai/elite.js`, `js/ai/solver.js`, `js/ai/opponentModel.js`, `js/game.js`, `js/ui.js`, `sim/bench/{lib,dup,lbr}.js` and `sim/bench/diag/{common,beliefs,regret}.js`. The new files are `sim/test_stage1.js`, `sim/bench/diag/{iters.js,tier_hash.js,sumbl.py,sumrg.py}`, plus raw outputs in `sim/bench/out/stage1/` and `sim/bench/diag/out/stage1/`. `engine.js` was not touched.
+
+**Other tiers are unchanged.** `sim/bench/diag/tier_hash.js` plays 11 seeded Beginner/Intermediate/Advanced tables (3–10 seats, tourneys, rising blinds with ante, a save/restore mid-day; 21k actions). It gives the same hash on git HEAD and on the working tree:
+- `32083157` with the pre-f340228 engine;
+- `aba820ae` with the committed engine.
+
+All `sim/test_*.js` pass, including the new `test_stage1.js`.
+
+## 1. Integrity (audit items 1–3)
+
+**Per-bot models.** Every bot now has its own `Stats`, `RangeTracker` and (Elite) store: `game.botStats`, `game.botTrackers` and `game.eliteStores`, keyed by seat.
+- `game.stats` and `game.tracker` remain as a public copy for the UI and learner mode. `learn.js` reads only those.
+- Trackers are synced lazily, so a folded bot stops syncing. They also reuse their arrays across hands.
+- Cost on a 10-seat Advanced table (300 hands): 557 ms before, 496 ms after (noise). Save size: 48 KB before, 82 KB after.
+- **Old saves migrate.** A save without `botStats` gives each bot a copy of the shared stats. The old shared `eliteProf` becomes one copy per Elite bot.
+
+**Seat views.** Brain gets `game.seatView(seat)` and Elite gets `game.eliteView(seat)`.
+- Removed from both: deck, `dp`, `rng`, `seed`, and other players' hole cards (shown hands are included after showdown).
+- The Elite view has no bot list and no `humanSeat`.
+- Elite RNGs use a private per-bot seed instead of `st.seed`.
+- All six tier branches are gone. An opponent's own range is blended with what Elite has observed of it, by sample size. Each bot's image tracking covers itself only.
+
+**No own-hand solve feeds an observation update.**
+- Elite's decision solve no longer forces its real combo in. That solve depends only on public information, and it doubles as the bot's update of its own range.
+- If the real combo falls outside the solved list, a separate re-solve forces it in. That re-solve gets 0.6× the budget and is used only for the decision (`post:solver:forced`; 13–30% of solver decisions).
+- Each other Elite bot runs its own observation solve. The cost of 10 Elites on a 10-seat table rose from 8.4 s to about 20 s per 80 hands. HEAD was cheaper only because it reused the leaking solve.
+- `test_stage1.js` asserts that no hidden field is reachable from the views.
+
+## 2. Range pruning (P1)
+
+**Residual buckets (`solver.js` `buildHands`).** Above the cap, the heaviest (maxHands − resid) combos are kept as themselves. The tail is cut into `resid` equal-mass buckets by board strength, and each bucket is played by its heaviest combo carrying the whole bucket's weight. The solved range keeps 100% of the belief mass, and `H.map` gives every combo a solved hand.
+
+**`preAct` likelihoods.** A combo takes its own strategy or its bucket's. Failing that it takes the nearest-strength kept combo, and failing that the action's aggregate frequency. It is never 0.
+
+**Cap.** `maxHands` went from 230 to 300, with resid 30; observation solves use 0.85× that.
+
+Measured with `beliefs.js` and `regret.js` (wall clock, scale 0.35, as in Phase 0, unless marked s1 = browser setting). Summarised by `sumbl.py` and `sumrg.py`.
+
+**Opponent's real hand vs the solve and the belief:**
+
+| | before | after (300/30) |
+|---|---|---|
+| Real hand not in the solved range, 5-max 20bb, decisions, flop/turn/river | 56/59/60% | 0% (not literally a hand in the list: 50/54/54%; the rest are played by their bucket) |
+| Same, 50bb | 48/52/43% | 0% (literal 43/36/34%) |
+| Same, observation solves, 20bb / 50bb | 65–75% / 66–73% | 0% |
+| Real hand at floor level (<3% of max), 20bb decisions | 28/30/38% | 30/30/30% |
+| Calibration percentile, median, 20bb / 50bb decisions | 0.20–0.24 / 0.19–0.32 | 0.19–0.22 / 0.30–0.32 |
+
+The belief is still miscalibrated (it should be about 0.5). That comes from the opponent model (equilibrium preflop seeds, the HUD blend), not from pruning, and is left for Stage 2.
+
+**Fold-to-bet rate and per-decision cost** (bb per decision; mean ± 95% CI):
+
+| config | n | fold facing a bet: capped vs full-range | pruning cost | actual regret | >0.2bb errors |
+|---|---|---|---|---|---|
+| before, 20/50/100bb pooled | 98 facing-bet spots | **50.1% vs 37.6%** | 0.056 / 0.057 / 0.106 | 0.056 / 0.052 / 0.138 | 21 of 241 |
+| before, 20bb s1 | 29 | – | 0.075 ± 0.082 | 0.076 | – |
+| after 230/24, 20bb | 72 | 31.2% vs 34.4% | 0.024 ± 0.020 | 0.028 ± 0.021 | 3 |
+| after 230/24, 100bb | 53 | 20.3% vs 23.2% | 0.001 ± 0.001 | 0.046 ± 0.031 (time cut 0.038) | 0 |
+| after 320/32, 20bb | 78 | 41.7% vs 41.7% | 0.013 ± 0.011 | 0.022 ± 0.013 | 3 |
+| after 320/32, 100bb | 46 | 21.4% vs 21.4% | 0.002 ± 0.003 | 0.069 ± 0.047 (time cut 0.042) | 0 |
+| after 230/24, 20bb s1 | 51 | 55.5% vs 57.1% | 0.010 ± 0.013 | 0.011 ± 0.013 | 1 |
+| after 300/30, 20bb s1 | 46 | 41.1% vs 41.2% | 0.026 ± 0.040 | 0.028 ± 0.040 | 2 |
+
+**Reading.**
+- The over-folding is gone.
+- The pruning cost falls about 5–50×, to roughly 0.01–0.03 bb per decision at 20bb and about 0.002 at 100bb.
+- The choice between 230 and 300+ hands is within noise: more hands helped at 20bb s0.35, and the s1 runs disagree. I kept 300 because it also lowers the forced re-solve rate.
+- At 100bb s0.35 the dominant cost is now the time cut (0.04 bb). That matters for scale-0.35 benches, much less in the browser.
+
+## 3. Preflop mapping (P2)
+
+`pfStrategyAt` now uses `tk.cur`, and the weight is clamped to [0, 1]. Results from `pfmap.js` (5/6/8 seats, 20/50/100bb):
+
+| | before (pf_a / pf_b) | after |
+|---|---|---|
+| Mappings / off-size share (>10% from the tree size) | 749 + 347 / 23–26% | 353 / 28% |
+| Median weight on the standard branch for bigger-than-tree raises | 0.40 / 0.42 (intended 0.77–0.78) | **0.773 = intended** |
+| Negative weights | 20 (2%) | 0 |
+| Implemented ≠ intended | 262 | 0 |
+
+## 4. Logging
+
+**The crash is fixed.** `handRecord` is null-safe, and a failure now warns and increments `logErrors` instead of silently dropping the hand. Elite tables: HEAD logged 0 of 40 hands, the working tree logs 40 of 40.
+
+**New fields:**
+- Every bot decision carries `bot.path`, using the EliteDiag tags (`pre:chart`, `post:solver`, `post:solver:forced`, `post:fallback:multiway`, …; non-Elite decisions get `brain:<tier>`).
+- Solver decisions carry `bot.solver` = {raw root probabilities before the archetype lean, iterations, ms, list sizes, forced}.
+- Human actions carry `human: {thinkMs, pre}`. `thinkMs` runs from the moment the buttons go live to the action, minus paused time; pre-action boxes give 0 with `pre: 'checkFold' | 'callAny'`. This is passed as `game.apply(action, info)` and kept only in `_decisions`, so no bot view can reach it.
+- Each hand has `nets`, and the export has `handNets` plus `logErrors`.
+
+**Sizes.** About 4.8 KB per hand on Elite tables and 5.9 KB on non-Elite tables (5.6 before). A long day could exceed the 1.5 MB Netlify limit (non-Elite tables already could), so the upload now goes through `Game.compactDayRecord(rec, 1.4 MB)`. It drops Brain option lists, then notes, then the oldest hands; `handNets` is always complete. Downloads and the archive are untouched.
+
+## 5. Deterministic bench mode
+
+`new Game({eliteBench: {iterCap: true, capScale}})` or `Poker.EliteBench` makes every Elite solve stop at `CONFIG.iterCap` iterations per kind and street, with no wall clock.
+
+| | decide (flop / turn / river) | observe (flop / turn / river) |
+|---|---|---|
+| New Elite (`CONFIG.iterCap`) | 180 / 220 / 260 | 110 / 140 / 150 |
+| HEAD Elite (`lib.js OLD_CAPS`) | 240 / 240 / 260 | 130 / 150 / 150 |
+
+Both sets are the medians reached at browser settings (trialScale 1) in `iters.js`, measured under the same 6-process load. The new Elite gets fewer iterations because it solves with 300 hands instead of 230.
+
+`dup.js` defaults to `det=1`.
+- `caps=` scales the caps.
+- `oldjs=<dir>` loads another solver.js and elite.js into their own namespace and plays them as `target=old` or `opp=old` (Game `bot.impl` hook).
+- `perdeal=1` prints per-deal values for pairing runs.
+
+`test_stage1.js` checks that two runs give the same hash.
+
+**Caveat: at caps=1 the bench is slow.** It ran at 0.8–1.1 hands/s for 6-max and 0.1 hands/s for HU with two Elites, under a 6-process load, because the solves no longer stop early. Use `caps=0.35` for bulk runs.
+
+## 6. A/B
+
+20bb, AIVAT-lite bb/100 for the first-named side, 95% CI. Elite at caps=1 (browser-equivalent), Advanced at trialScale 0.35. 6 processes for about 40 minutes, two seeds per matchup.
+
+| matchup | deals | result |
+|---|---|---|
+| HU: new Elite vs HEAD Elite | 250 | +2.5 ± 29.0 (not informative) |
+| 6-max: new Elite vs Advanced | 650 | +4.1 ± 5.9 |
+| 6-max: HEAD Elite vs Advanced, same deals | 875 | +5.1 ± 4.3 |
+| 6-max: new minus HEAD, paired on 650 common deals | 650 | **+0.0 ± 5.5** |
+
+**Verdict.** Stage 1 is a correctness and integrity change. The A/B shows no detectable change in win rate. It is far too small to resolve the 1.5–4 bb/100 that the regret numbers suggest.
+- 6-max is still dominated by the fallback (P3), so Stage 1 is not expected to move it much.
+- A powered A/B needs about 10× the hands, at caps=0.35 or overnight.
+
+**Not done.** `sim/bench/sessions/*` replays Phase 0 sessions against the HEAD code's internals (`eliteStore`), so run it against a HEAD copy.

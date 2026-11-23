@@ -19,8 +19,9 @@ P.EliteDiag = { onSolve: function (s, spec, t) {
   for (k = 0; k < 1326; k++) if (w[k] > mx) mx = w[k];
   var wt = w[combo] / mx, below = 0, tot = 0;
   for (k = 0; k < 1326; k++) { if (dead[C.COMBO_A[k]] || dead[C.COMBO_B[k]]) continue; tot += w[k]; if (w[k] < w[combo]) below += w[k]; else if (w[k] === w[combo]) below += w[k] / 2; }
-  var inH = s.H[tgt].pos[combo] >= 0;
-  print('BL ' + JSON.stringify({ kind: t.kind, street: s.tree.street, inSolve: inH, wRel: +wt.toFixed(4), pct: +(below / tot).toFixed(4), floorish: wt < 0.03,
+  if (t.kind === 'decide-forced') return; // same opponent list as the unforced decision solve just logged
+  var inH = s.H[tgt].pos[combo] >= 0, inMap = s.H[tgt].map ? s.H[tgt].map[combo] >= 0 : inH;
+  print('BL ' + JSON.stringify({ kind: t.kind, street: s.tree.street, inSolve: inH, inMap: inMap, nRep: s.H[tgt].nRep || 0, wRel: +wt.toFixed(4), pct: +(below / tot).toFixed(4), floorish: wt < 0.03,
     tier: game.bots[seat].tier, nH: s.H[tgt].n }));
 } };
 var tiers = DX.mixedTiers(N, N <= 4 ? 1 : 2, +(A.rot || 0));

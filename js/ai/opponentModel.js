@@ -152,9 +152,9 @@
 
   function RangeTracker(state, stats) {
     this.stats = stats;
-    this.w = [];
-    var N = state.seats ? state.seats.length : 5;
-    for (var i = 0; i < N; i++) { var a = new Float32Array(NC); a.fill(1); this.w.push(a); }
+    var N = state.seats ? state.seats.length : 5, i;
+    if (this.w && this.w.length === N) for (i = 0; i < N; i++) this.w[i].fill(1); // new hand: reuse the tables
+    else { this.w = []; for (i = 0; i < N; i++) { var a = new Float32Array(NC); a.fill(1); this.w.push(a); } }
     this.handId = state.hand ? state.hand.id : -1;
     this.processed = 0;
   }

@@ -10,7 +10,13 @@
    - cash-style play: every stack is reset to the chosen depth before every hand
    - duplicate deals: the button seat and the deck for hand k of block b depend only on (seed, b, k), so each
      rotation of the line-up replays exactly the same cards to the same seats
-   - AIVAT-lite chance correction (see aivatCorrections) */
+   - AIVAT-lite chance correction (see aivatCorrections)
+   - deterministic Elite (Stage 1): makeGame passes spec.eliteBench to the Game; with { iterCap: true } every Elite solve
+     stops at a fixed iteration count per street (P.Elite.CONFIG.iterCap, roughly what a laptop reaches at browser
+     settings) instead of on the wall clock, so a run is bit-reproducible whatever the machine load. dup.js uses it by
+     default (det=1).
+   - old Elite side by side (Stage 1 A/B): loadOld(dir) loads another copy of solver.js + elite.js (e.g. git HEAD) into
+     its own namespace; a seat with policy { tier: 'elite', impl: OLD } is then played by that copy (Game bot.impl). */
 var BENCH = (function () {
   'use strict';
   var FILES = ['js/core/rng.js', 'js/core/cards.js', 'js/core/evaluator.js', 'js/core/equity.js', 'js/core/engine.js', 'js/tourney.js', 'js/ai/preflop_data.js',
@@ -39,9 +45,37 @@ var BENCH = (function () {
       if (pol.factory) { tiers.push('intermediate'); archs.push('tag'); } else { tiers.push(pol.tier); archs.push(pol.arch || null); }
     });
     var g = new P.Game({ mode: 'sim', seed: spec.seed >>> 0, humanSeat: -1, tiers: tiers, archs: archs, trialScale: spec.scale || 1,
-      sb: 25, bb: 50, startStack: spec.depth * 50 });
-    spec.seats.forEach(function (pol, s) { if (pol.factory) { g.bots[s].bench = pol.factory(P, s, g); g.bots[s].benchName = pol.name; } });
+      sb: 25, bb: 50, startStack: spec.depth * 50, eliteBench: spec.eliteBench || null });
+    spec.seats.forEach(function (pol, s) {
+      if (pol.factory) { g.bots[s].bench = pol.factory(P, s, g); g.bots[s].benchName = pol.name; }
+      if (pol.impl) g.bots[s].impl = pol.impl;
+    });
     return g;
+  }
+
+  /* Load solver.js + elite.js from `dir` (e.g. an export of git HEAD) into a namespace of their own that inherits
+     everything else from Poker. Their solves are made deterministic too: iteration caps per kind and street
+     (`caps`, default = the medians the git-HEAD Elite (230 hands) reaches at browser settings under the same load as
+     the new caps in elite.js CONFIG.iterCap, sim/bench/diag/iters.js old=...), no wall clock. Returns that Elite. */
+  var OLD_CAPS = { decide: { 1: 240, 2: 240, 3: 260 }, obs: { 1: 130, 2: 150, 3: 150 } };
+  function loadOld(dir, caps, capScale) {
+    var P = loadAll(), NS = Object.create(P), INV = "(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}))";
+    globalThis.__OLDP = NS;
+    ['solver.js', 'elite.js'].forEach(function (f) {
+      var src = read(dir + '/' + f);
+      if (src.indexOf(INV) < 0) throw new Error('unexpected module wrapper in ' + f);
+      (0, eval)(src.split(INV).join('(globalThis.__OLDP)'));
+    });
+    if (NS.Solver === P.Solver || NS.Elite === P.Elite) throw new Error('old modules did not load into their own namespace');
+    caps = caps || OLD_CAPS;
+    var base = NS.Solver, sc = capScale || 1;
+    NS.Solver = Object.create(base);
+    NS.Solver.solve = function (spec) {
+      var street = spec.board.length === 3 ? 1 : spec.board.length === 4 ? 2 : 3, kind = spec.must && spec.must.some(function (m) { return m >= 0; }) ? 'decide' : 'obs';
+      if (caps !== 'clock') { spec.iters = Math.max(1, Math.round(caps[kind][street] * sc)); spec.msBudget = 0; }
+      return base.solve(spec);
+    };
+    return NS.Elite;
   }
 
   /* force the button to seat `btn` for the next hand and reset stacks (cash style) */
@@ -188,5 +222,5 @@ var BENCH = (function () {
   }
   function ci95(xs) { var s = meanSd(xs); var se = s.sd / Math.sqrt(s.n); return { n: s.n, mean: s.mean, se: se, lo: s.mean - 1.96 * se, hi: s.mean + 1.96 * se, sd: s.sd }; }
 
-  return { args: args, loadAll: loadAll, makeGame: makeGame, prepHand: prepHand, playHand: playHand, aivatCorrections: aivatCorrections, meanSd: meanSd, ci95: ci95, mix: mix };
+  return { args: args, loadAll: loadAll, loadOld: loadOld, OLD_CAPS: OLD_CAPS, makeGame: makeGame, prepHand: prepHand, playHand: playHand, aivatCorrections: aivatCorrections, meanSd: meanSd, ci95: ci95, mix: mix };
 })();

@@ -46,8 +46,11 @@
   var paused = false, TFMT = 'day', TRISE = false, TOPTS = null;
   async function gate() { while (paused) await sleep(150); }          // the table waits here while paused
   async function pace(key) { await sleep(PACE[key] * Math.max(0.25, speed())); await gate(); }
+  var pausedMs = 0, pauseStart = 0;                                      // total time spent paused (think-time logging)
+  function pausedTotal() { return pausedMs + (paused ? Date.now() - pauseStart : 0); }
   function togglePause() {
     paused = !paused;
+    if (paused) pauseStart = Date.now(); else pausedMs += Date.now() - pauseStart;
     $('btnPause').classList.toggle('on', paused);
     $('btnPause').innerHTML = paused ? '&#9654; Resume' : '&#10074;&#10074; Pause';
     var b = document.getElementById('pauseBanner');
@@ -500,7 +503,7 @@
   function shareDayLog(rec) {
     if (db.settings.shareLogs === false || !/^https?:$/.test(location.protocol) || /humantest|autotest/.test(location.search)) return;
     if (!db.settings.installId) { db.settings.installId = Math.random().toString(36).slice(2, 12); S.save(db); }
-    var payload = JSON.parse(JSON.stringify(rec));
+    var payload = P.Game.compactDayRecord(rec, 1400000); // under the function's 1.5 MB limit (netlify/functions/log.mjs)
     payload.client = { id: db.settings.installId, v: 1, screen: window.innerWidth + 'x' + window.innerHeight };
     try {
       fetch('/.netlify/functions/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), keepalive: payload.hands.length < 120 }).catch(function () {});
@@ -535,18 +538,22 @@
       var seat = game.toAct();
       if (seat === HUMAN && !spectating) {
         var L = En.legal(st);
-        var pre = null;
-        if ($('preCheckFold').checked) pre = L.toCall === 0 ? { type: 'check' } : { type: 'fold' };
-        else if ($('preCallAny').checked) pre = { type: L.toCall === 0 ? 'check' : 'call' };
+        var pre = null, preBox = null;
+        if ($('preCheckFold').checked) { pre = L.toCall === 0 ? { type: 'check' } : { type: 'fold' }; preBox = 'checkFold'; }
+        else if ($('preCallAny').checked) { pre = { type: L.toCall === 0 ? 'check' : 'call' }; preBox = 'callAny'; }
         $('preCheckFold').checked = false; $('preCallAny').checked = false; // a pre-action fires once
-        var action = pre;
+        var action = pre, thinkMs = 0;
         if (!action) {
           raiseTo = L.minTo; render();
+          // think time: from the moment the action buttons are live to the action, minus any time spent paused
+          var t0 = Date.now(), p0 = pausedTotal();
           action = await new Promise(function (r) { humanResolve = r; });
           if (myRun !== runId) return;
+          thinkMs = Math.max(0, Date.now() - t0 - (pausedTotal() - p0));
         }
         var snap = betSnapshot();
-        var sumH = game.apply(action);
+        // logged only (dayLog / exports); no bot can read it
+        var sumH = game.apply(action, { thinkMs: thinkMs, pre: preBox });
         persist();
         await present(snap, sumH, myRun);
         continue;

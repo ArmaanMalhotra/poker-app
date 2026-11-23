@@ -15,6 +15,7 @@
    solve(spec) -> { actions:[{kind,to}], strat(handIndexOrCombo) -> probs[], rootProbs(comboIdx), ev, iters, ms, ... }
    spec = { board:[cards], pot, bets:[b0,b1], stacks:[s0,s1], toAct:0|1, lastRaise, raises, checked,
             ranges:[Float32Array(1326), Float32Array(1326)], must:[combo0, combo1] (always kept), iters, maxHands,
+            resid (residual buckets for the tail beyond maxHands, see buildHands), iterCap (deterministic stop),
             sizes:{bet:[...], raise:[...]}, flopRunouts, rng } */
 (function (P) {
   'use strict';
@@ -28,25 +29,55 @@
   var MAX_RAISES = 3;     // bets+raises per street before only call/fold/all-in remain
   var ROUND = 5;
 
-  /* ------------------------------------------------------------------ hand lists */
-  function buildHands(range, dead, must, maxHands) {
-    var idx = [], k;
+  /* ------------------------------------------------------------------ hand lists
+     When the range has more combos than maxHands, the heaviest (maxHands - resid) are kept as themselves and the
+     rest (the low-weight tail: floor, bluffs, unlikely holdings) is not dropped: it is cut into `resid` buckets of
+     equal mass by board strength (str = Equity.comboStrengths), and each bucket is played by one representative
+     combo (its heaviest member) carrying the whole bucket's weight. So the solved root range keeps 100% of the
+     belief mass at bucket resolution; card removal of a bucket is approximated by its representative's cards.
+     H.map[k] = the solved hand that plays combo k (itself, or its bucket's representative; -1 = not in the range).
+     H.pos[k] = the hand that is literally combo k (-1 if k is not itself in the list). */
+  function buildHands(range, dead, must, maxHands, resid, str) {
+    var idx = [], k, i;
     for (k = 0; k < NC; k++) {
       if (dead[CA[k]] || dead[CB[k]]) continue;
       var w = range ? range[k] : 1;
       if (w > 1e-6 || k === must) idx.push(k);
     }
+    var groups = null; // [{rep, mass, members}]
     if (maxHands && idx.length > maxHands) {
-      idx.sort(function (a, b) { return (range[b] + (b === must ? 1e9 : 0)) - (range[a] + (a === must ? 1e9 : 0)); });
-      idx.length = maxHands;
+      idx.sort(function (a, b) { return (range[b] + (b === must ? 1e9 : 0)) - (range[a] + (a === must ? 1e9 : 0)) || a - b; });
+      var R = resid && str ? Math.min(resid, maxHands >> 1) : 0, keepN = maxHands - R;
+      var tail = idx.slice(keepN);
+      idx.length = keepN;
+      if (R > 0 && tail.length) {
+        tail.sort(function (a, b) { return str[a] - str[b] || a - b; });
+        var tot = 0; for (i = 0; i < tail.length; i++) tot += range[tail[i]];
+        groups = [];
+        var g = null, cum = 0;
+        for (i = 0; i < tail.length; i++) {
+          k = tail[i];
+          var gi = Math.min(R - 1, Math.floor(cum / tot * R));
+          if (!g || g.gi !== gi) { g = { gi: gi, rep: k, mass: 0, members: [] }; groups.push(g); }
+          g.mass += range[k]; g.members.push(k);
+          if (range[k] > range[g.rep]) g.rep = k;
+          cum += range[k];
+        }
+        groups.forEach(function (gr) { idx.push(gr.rep); });
+      }
     }
     idx.sort(function (a, b) { return a - b; });
-    var n = idx.length, H = { n: n, combo: new Int16Array(n), c1: new Uint8Array(n), c2: new Uint8Array(n), w: new Float64Array(n), pos: new Int16Array(NC) };
-    H.pos.fill(-1);
-    for (var i = 0; i < n; i++) {
+    var n = idx.length, H = { n: n, combo: new Int16Array(n), c1: new Uint8Array(n), c2: new Uint8Array(n), w: new Float64Array(n), pos: new Int16Array(NC), map: new Int16Array(NC), nRep: groups ? groups.length : 0 };
+    H.pos.fill(-1); H.map.fill(-1);
+    for (i = 0; i < n; i++) {
       k = idx[i]; H.combo[i] = k; H.c1[i] = CA[k]; H.c2[i] = CB[k];
-      H.w[i] = Math.max(range ? range[k] : 1, k === must ? 1e-4 : 0); H.pos[k] = i;
+      H.w[i] = Math.max(range ? range[k] : 1, k === must ? 1e-4 : 0); H.pos[k] = i; H.map[k] = i;
     }
+    if (groups) groups.forEach(function (gr) {
+      var hi = H.pos[gr.rep];
+      H.w[hi] = gr.mass;
+      gr.members.forEach(function (m) { H.map[m] = hi; }); // (members other than the representative keep pos = -1)
+    });
     return H;
   }
 
@@ -148,7 +179,8 @@
     var dead = new Uint8Array(52);
     spec.board.forEach(function (c) { dead[c] = 1; });
     var must = spec.must || [-1, -1];
-    this.H = [buildHands(spec.ranges[0], dead, must[0], spec.maxHands), buildHands(spec.ranges[1], dead, must[1], spec.maxHands)];
+    var str = spec.resid ? P.Equity.comboStrengths(spec.board).str : null;
+    this.H = [buildHands(spec.ranges[0], dead, must[0], spec.maxHands, spec.resid, str), buildHands(spec.ranges[1], dead, must[1], spec.maxHands, spec.resid, str)];
     var H = this.H;
     this.same = [new Int16Array(H[0].n), new Int16Array(H[1].n)];
     for (var q = 0; q < 2; q++) for (var h = 0; h < H[q].n; h++) this.same[q][h] = H[1 - q].pos[H[q].combo[h]];
@@ -350,7 +382,8 @@
     for (var a = 0; a < A; a++) out.push(st[h * A + a]);
     return out;
   };
-  /* the acting player's whole-range root strategy, as per-combo probability arrays (for belief updates) */
+  /* the acting player's whole-range root strategy, as per-combo probability arrays (for belief updates).
+     H.map gives the solved hand (itself or its residual bucket's representative) for every combo of the range. */
   Solver.prototype.rootRangeStrategy = function () {
     var R = this.tree.root, Hp = this.H[R.p], st = this.strategy(R, true), A = R.acts.length;
     return { H: Hp, A: A, st: st, acts: R.acts };

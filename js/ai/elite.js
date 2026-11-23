@@ -17,6 +17,8 @@
               Elite accuracy.
    Exploitation is always a capped deviation from equilibrium (restricted-Nash-response style fold-frequency lock
    inside the solver; range blending), scaled by each archetype's exploitWeight and by how much it has seen.
+   Integrity (Stage 1): each Elite bot sees only its seat view and keeps its own stats, tracker, profiles and beliefs;
+   observation updates never use a solve that forced a real hand in; opponents are modelled from behaviour only.
    Psychology: near tilt-proof, results-independent, reads opponents' tilt and adjusts, deliberate (not emotional)
    gear changes, image awareness, and timing that carries no information about its hand. */
 (function (P) {
@@ -26,7 +28,18 @@
   var CONFIG = {
     iters: 260, msBudget: 420,       // decision solves (browser)
     obsIters: 150, obsMsBudget: 220, // solves used only to update the actor's range after an opponent's action
-    maxHands: 230, flopRunouts: 49,
+    forcedFrac: 0.6,                  // budget share of the re-solve when the bot's own hand fell outside the solved list
+    // Deterministic bench mode (Poker.EliteBench = { iterCap: true } or { iterCap: {decide:{..}, obs:{..}} }): solves
+    // stop at a fixed iteration count per street instead of on the wall clock, so results are bit-reproducible.
+    // The defaults are the median iterations a decision / observation solve reaches at browser settings
+    // (trialScale 1, the budgets above, 300 hands) on a 10-core Apple-silicon laptop running 6 jsc processes
+    // (sim/bench/diag/iters.js, 20/50/100bb): research/elite-diagnosis.md, "Stage 1".
+    iterCap: { decide: { 1: 180, 2: 220, 3: 260 }, obs: { 1: 110, 2: 140, 3: 150 } },
+    // hands per side in a solve (observation solves: x obsHandsFrac). Of these, `resid` are residual strength buckets
+    // that carry the whole range tail beyond the cap (solver.js buildHands), so no belief mass is ever dropped.
+    // Stage 1: 230 -> 300 (pruning cost and the over-folding it caused, research/elite-diagnosis.md "Stage 1").
+    maxHands: 300, obsHandsFrac: 0.85, flopRunouts: 49,
+    resid: 30,
     uniformFloor: 0.015               // "mix 1-3% uniform into opponent ranges" (safety against range collapse)
   };
 
@@ -127,14 +140,15 @@
     if (!parent) return base ? base.probs(cls) : null;
     var Ntree = parent.near, rAct = null;
     Ntree.acts.forEach(function (a) { if (a.t === 'r') rAct = a; });
-    var potBefore = Math.max(1, tk.pot) / bb, curBefore = (tk.to - (tk.add || 0)) / bb, x = (tk.to / bb - curBefore) / potBefore;
+    // sizes as pot fractions of the raise increment over the bet it faced (tk.cur = the current bet before the raise)
+    var potBefore = Math.max(1, tk.pot) / bb, curBefore = tk.cur / bb, x = (tk.to / bb - curBefore) / potBefore;
     var jamTo = tk.stack / bb, B = (jamTo - curBefore) / potBefore;
     var A = rAct ? (rAct.to - curBefore) / potBefore : null;
     var alt = toks.slice(0, upto).map(function (t) { return { t: t.t }; });
     alt[j].t = tk.t === 'r' ? 'a' : 'r';
     var other = chart(ante, effBB, key(alt, upto));
     if (A === null || A >= B) return base ? base.probs(cls) : (other ? other.probs(cls) : null);
-    var wR = harmonic(A, B, x);              // weight on the "standard raise" branch
+    var wR = clamp(harmonic(Math.max(0, A), B, x), 0, 1); // weight on the "standard raise" branch (a valid mixture)
     if (P.EliteDiag && cls === 0) (P.EliteDiag.pfmap = P.EliteDiag.pfmap || []).push({ hand: state.hand.id, upto: upto, x: x, A: A, B: B, wR: wR, t: tk.t, seat: tk.seat, effBB: effBB, to: tk.to / bb, cur: tk.cur / bb, pot: potBefore, rTo: rAct ? rAct.to : null, jamTo: jamTo, facing: (tk.facing || 0) / bb, key: key(toks, j) });
     var pr = tk.t === 'r' ? base : other, pa = tk.t === 'a' ? base : other;
     if (!pr && !pa) return null;
@@ -170,16 +184,15 @@
     return w;
   }
 
-  /* ------------------------------------------------------------------ per-game store */
+  /* ------------------------------------------------------------------ per-bot store
+     Every function below receives `G`, the deciding / observing bot's own view (Game.eliteView): G.state is the seat
+     view (no deck, no RNG, no other hole cards), G.world() its private stats / tracker / store, G.tracker its own
+     range tracker, G.botSeed its private RNG seed. Nothing here can tell whether an opponent is a bot or which tier
+     it is: every opponent is modelled from observed behaviour only. */
   function store(world) { return world.elite || (world.elite = {}); }
   function prof(world, seat) {
     var S = store(world); S.prof = S.prof || {};
     return S.prof[seat] || (S.prof[seat] = { vS: 0.3, vL: 0.3, aS: 0.3, aL: 0.3, n: 0, lastBig: -999, tilt: 0, shownBluff: -999 });
-  }
-  function eliteIn(game) {
-    var h = game.state.hand;
-    for (var s in game.bots) if (game.bots[s].tier === 'elite' && h.p[s].inHand && !h.p[s].folded) return true;
-    return false;
   }
   function liveIn(h) { var o = []; for (var i = 0; i < h.p.length; i++) if (h.p[i].inHand && !h.p[i].folded) o.push(i); return o; }
 
@@ -230,8 +243,8 @@
         var tw = tracker ? normMax(Float32Array.from(tracker.w[s])) : null;
         if (w169) {
           w = normMax(comboFromClass(w169));
-          // how this player has actually been playing (only matters for non-elite players)
-          var bot = game.bots[s], alpha = bot && bot.tier === 'elite' ? 0 : exploitAlpha(game.world(), s, 0.45);
+          // how this player has actually been playing (by sample size; our own range is left at equilibrium)
+          var alpha = s === game.seat ? 0 : exploitAlpha(game.world(), s, 0.45);
           w = blendGeo(w, tw, alpha);
         } else w = tw || (function () { var u = new Float32Array(NC); u.fill(1); return u; })();
         b.push(floorU(w, CONFIG.uniformFloor));
@@ -272,7 +285,10 @@
   }
   function M() { return P.Model; }
 
-  function solveFor(game, actor, iters, ms, lockFor) {
+  /* forceOwn: put the bot's real combo into the hand list even if the cut would drop it. Without it the solve
+     depends only on public information (beliefs, stats, the bot's private seed), so it can also serve as this bot's
+     observation of its own action; a forced solve is used for the decision only. */
+  function solveFor(game, actor, iters, ms, lockFor, forceOwn) {
     var st = game.state, h = st.hand, L = En.legal(st), two = hu(h);
     var hb = handBeliefs(game);
     if (!two || !hb.b) return null;
@@ -281,17 +297,17 @@
     if (!ranges[0] || !ranges[1]) return null;
     var must = [-1, -1];
     var hole = h.holes[actor];
-    must[me] = C.comboIndex(hole[0], hole[1]);
-    if (P.EliteDiag) P.EliteDiag.kind = 'decide';
+    if (forceOwn) must[me] = C.comboIndex(hole[0], hole[1]);
+    if (P.EliteDiag) { P.EliteDiag.kind = forceOwn ? 'decide-forced' : 'decide'; P.EliteDiag.combo = C.comboIndex(hole[0], hole[1]); } // dev diagnostics only
     var spec = {
       board: h.board.slice(), pot: L.pot, bets: [h.p[oi[0]].bet, h.p[oi[1]].bet], stacks: [st.seats[oi[0]].stack, st.seats[oi[1]].stack],
       toAct: me, lastRaise: h.lastRaise, raises: h.raises, checked: me === 1 && L.toCall === 0 && streetChecked(h, oi[0]),
-      ranges: ranges, must: must, iters: iters, msBudget: ms, maxHands: CONFIG.maxHands, flopRunouts: CONFIG.flopRunouts,
-      bb: st.bb, noRaise: !L.canRaise, rng: new P.RNG((st.seed ^ (h.id * 2654435761) ^ (h.actions.length * 97)) >>> 0)
+      ranges: ranges, must: must, iters: iters, msBudget: ms, maxHands: CONFIG.maxHands, resid: CONFIG.resid, flopRunouts: CONFIG.flopRunouts,
+      bb: st.bb, noRaise: !L.canRaise, rng: new P.RNG((game.botSeed ^ (h.id * 2654435761) ^ (h.actions.length * 97)) >>> 0)
     };
     if (lockFor) spec.lock = { player: 1 - me, shift: foldShift(game.world(), lockFor, opp) };
     var sol = P.Solver.solve(spec);
-    sol.me = me; sol.seats = oi; sol.actionIndex = h.actions.length;
+    sol.me = me; sol.seats = oi; sol.actionIndex = h.actions.length; sol.forced = !!forceOwn;
     return sol;
   }
 
@@ -310,36 +326,57 @@
   }
 
   /* ------------------------------------------------------------------ action-observation hooks (Game.apply) */
+  /* game = the observing Elite bot's view. The actor may be an opponent or the observer itself (its own range as the
+     table sees it). Either way the update comes from an observation solve over the actor's whole belief range, which
+     never contains the actor's real cards: the observer's own decision solve (which forces its real combo in) is
+     never reused here. */
   function preAct(game, action) {
     var st = game.state, h = st.hand;
-    if (!h || h.done || h.street === 0 || !eliteIn(game)) return null;
+    if (!h || h.done || h.street === 0) return null;
     var actor = h.toAct, two = hu(h);
     var hb = handBeliefs(game);
     if (!hb.b) return null;
     var pend = { actor: actor, two: !!two };
     if (two) {
-      var last = store(game.world()).lastSolve, sol = null;
-      if (last && last.handId === h.id && last.actionIndex === h.actions.length && last.actor === actor) sol = last.sol;
-      else {
-        // opponent of an elite (human or other bot): solve its decision to know how each of its hands would act
-        var L = En.legal(st), extra = action.type === 'raise' ? [Math.min(action.to, L.maxTo)] : null;
-        sol = solveForExtra(game, actor, extra);
-      }
+      var L = En.legal(st), extra = action.type === 'raise' ? [Math.min(action.to, L.maxTo)] : null, sol = null;
+      // our own action: the unforced decision solve we just ran is already a public-information solve of this node
+      var last = actor === game.seat ? store(game.world()).lastSolve : null;
+      if (last && last.handId === h.id && last.actionIndex === h.actions.length && last.actor === actor && last.sol && !last.sol.forced) sol = last.sol;
+      else sol = solveForExtra(game, actor, extra);
       if (sol) {
         var a = matchAction(sol, action, En.legal(st));
-        if (a >= 0) {
-          var rr = sol.rootRangeStrategy(), lik = new Float32Array(NC), Hh = rr.H;
-          for (var x = 0; x < NC; x++) lik[x] = 0;
-          for (var hh = 0; hh < Hh.n; hh++) lik[Hh.combo[hh]] = rr.st[hh * rr.A + a];
-          pend.lik = lik;
-          // combos pruned from the solve keep their (tiny) weight unchanged-ish
-          pend.pruned = true;
-        }
+        if (a >= 0) pend.lik = actionLikelihood(sol, a, h.board);
       }
     }
     var tw = game.tracker && game.tracker.w[actor];
     pend.trBefore = tw ? Float32Array.from(tw) : null;
     return pend;
+  }
+  /* Likelihood of root action a for every combo of the actor's range. Never 0 just because a combo was not solved
+     individually: tail combos take their residual bucket's strategy (solver H.map); anything still unmapped (a range
+     too big without buckets) takes the strategy of the kept combo nearest in board strength, and combos the range
+     gives no weight at all take the action's aggregate frequency over the solved range. */
+  function actionLikelihood(sol, a, board) {
+    var rr = sol.rootRangeStrategy(), Hh = rr.H, A = rr.A, st = rr.st, lik = new Float32Array(NC), map = Hh.map || Hh.pos, x, hh;
+    var agg = 0, tw = 0;
+    for (hh = 0; hh < Hh.n; hh++) { agg += Hh.w[hh] * st[hh * A + a]; tw += Hh.w[hh]; }
+    agg = tw > 0 ? agg / tw : 1 / A;
+    var str = null, byStr = null;
+    for (x = 0; x < NC; x++) {
+      var m = map[x];
+      if (m >= 0) { lik[x] = st[m * A + a]; continue; }
+      if (Hh.nRep || !sol.spec || !sol.spec.ranges || !(sol.spec.ranges[sol.tree.root.p][x] > 1e-6)) { lik[x] = agg; continue; }
+      if (!byStr) { // nearest-strength kept combo
+        str = P.Equity.comboStrengths(board).str;
+        byStr = []; for (hh = 0; hh < Hh.n; hh++) byStr.push(hh);
+        byStr.sort(function (p, q) { return str[Hh.combo[p]] - str[Hh.combo[q]]; });
+      }
+      var lo = 0, hi = byStr.length - 1, v = str[x];
+      while (lo < hi) { var mid = (lo + hi) >> 1; if (str[Hh.combo[byStr[mid]]] < v) lo = mid + 1; else hi = mid; }
+      if (lo > 0 && Math.abs(str[Hh.combo[byStr[lo - 1]]] - v) < Math.abs(str[Hh.combo[byStr[lo]]] - v)) lo--;
+      lik[x] = byStr.length ? st[byStr[lo] * A + a] : agg;
+    }
+    return lik;
   }
   function solveForExtra(game, actor, extra) {
     var st = game.state, h = st.hand, L = En.legal(st), two = hu(h), hb = handBeliefs(game);
@@ -349,13 +386,23 @@
     var spec = {
       board: h.board.slice(), pot: L.pot, bets: [h.p[oi[0]].bet, h.p[oi[1]].bet], stacks: [st.seats[oi[0]].stack, st.seats[oi[1]].stack],
       toAct: me, lastRaise: h.lastRaise, raises: h.raises, checked: me === 1 && L.toCall === 0 && streetChecked(h, oi[0]),
-      ranges: [hb.b[oi[0]], hb.b[oi[1]]], iters: Math.round(CONFIG.obsIters * scale(game)), msBudget: CONFIG.obsMsBudget * scale(game),
-      maxHands: Math.round(CONFIG.maxHands * 0.85), flopRunouts: CONFIG.flopRunouts, bb: st.bb, noRaise: !L.canRaise, extraTo: extra,
-      rng: new P.RNG((st.seed ^ (h.id * 2246822519) ^ (h.actions.length * 31)) >>> 0)
+      ranges: [hb.b[oi[0]], hb.b[oi[1]]], iters: budget(game, 'obs', h.street).iters, msBudget: budget(game, 'obs', h.street).ms,
+      maxHands: Math.round(CONFIG.maxHands * CONFIG.obsHandsFrac), resid: CONFIG.resid, flopRunouts: CONFIG.flopRunouts, bb: st.bb, noRaise: !L.canRaise, extraTo: extra,
+      rng: new P.RNG((game.botSeed ^ (h.id * 2246822519) ^ (h.actions.length * 31)) >>> 0)
     };
     return P.Solver.solve(spec);
   }
   function scale(game) { return Math.max(0.15, Math.min(1, game.trialScale || 1)); }
+  /* iterations and wall-clock budget of a solve: kind 'decide' | 'obs', street 1..3 */
+  function budget(game, kind, street, frac) {
+    var B = game.bench || P.EliteBench, f = frac || 1;
+    if (B && B.iterCap) {
+      var caps = B.iterCap === true ? CONFIG.iterCap : B.iterCap, c = caps[kind] && caps[kind][street];
+      return { iters: Math.max(1, Math.round((c || CONFIG.iterCap[kind][street]) * f * (B.capScale || 1))), ms: 0 };
+    }
+    var sc = scale(game);
+    return kind === 'obs' ? { iters: Math.round(CONFIG.obsIters * sc * f), ms: CONFIG.obsMsBudget * sc * f } : { iters: Math.round(CONFIG.iters * sc * f), ms: CONFIG.msBudget * sc * f };
+  }
 
   function postAct(game, pend) {
     if (!pend) return;
@@ -363,7 +410,7 @@
     if (!hb.b || !hb.b[s]) return;
     if (h.p[s].folded) { hb.b[s] = null; return; }
     var w = hb.b[s], trA = game.tracker && game.tracker.w[s], k;
-    var bot = game.bots[s], alpha = bot && bot.tier === 'elite' ? 0 : exploitAlpha(game.world(), s, 0.4);
+    var alpha = s === game.seat ? 0 : exploitAlpha(game.world(), s, 0.4);
     // tracker likelihood = how the HUD-stat model thinks this player's hands take this action
     var trLik = null;
     if (pend.trBefore && trA) {
@@ -447,13 +494,13 @@
     var w = bot.p.exploitWeight || 0;
     if (w <= 0.01 || !P.Brain.optionEVs) return;
     var st = game.state, h = st.hand, W = game.world(), n = 0, k = 0;
-    for (var s = 0; s < h.p.length; s++) if (s !== bot.seat && h.p[s].inHand && !h.p[s].folded && !(game.bots[s] && game.bots[s].tier === 'elite')) { n += W.stats.sample(s); k++; }
+    for (var s = 0; s < h.p.length; s++) if (s !== bot.seat && h.p[s].inHand && !h.p[s].folded) { n += W.stats.sample(s); k++; }
     if (!k) return;
     var conf = (n / k) / (n / k + (bot.p.adaptHands || 60));
     var gamma = (+(P.Elite && P.Elite.CONFIG.gamma) || 1.4) * w * conf;
     if (gamma < 0.02) return;
-    var rng = new P.RNG((st.seed ^ (h.id * 7919) ^ bot.seat) >>> 0);
-    var A = P.Brain.optionEVs(bot, st, W, rng, 1), B = P.Brain.optionEVs(bot, st, W, new P.RNG((st.seed ^ (h.id * 7919) ^ bot.seat) >>> 0), 0);
+    var rng = new P.RNG((game.botSeed ^ (h.id * 7919) ^ bot.seat) >>> 0);
+    var A = P.Brain.optionEVs(bot, st, W, rng, 1), B = P.Brain.optionEVs(bot, st, W, new P.RNG((game.botSeed ^ (h.id * 7919) ^ bot.seat) >>> 0), 0);
     function best(opts) {
       var o = {};
       opts.forEach(function (x) { var t = x.cls === 'fold' ? 'f' : (x.cls === 'call' || x.cls === 'check') ? 'c' : x.jam ? 'a' : 'r'; if (o[t] === undefined || x.ev > o[t]) o[t] = x.ev; });
@@ -504,11 +551,11 @@
       if (!matchedIt) continue;
       var eff = effStackStart(st, s) / st.bb, w = pfRangeOf(st, s, eff, ante);
       var trW = jamRange(game, st, h, s, eff, ante, w) || R.classWeights(game.tracker.w[s], null);
-      var ob = game.bots[s], nS = game.world().stats.sample(s);
+      var nS = game.world().stats.sample(s);
       // all-in calls are pure range-vs-hand maths: lean on what this player has actually been doing as soon as
       // there is any sample at all (the population model already starts from sensible priors)
       var pjs = prof(game.world(), s), nJ = pjs.jo ? pjs.jo[0] + pjs.jo[1] + pjs.jo[2] : 0;
-      var alpha = ob && ob.tier === 'elite' ? 0.1 : clamp(0.25 + 0.65 * nJ / (nJ + 15), 0, 0.9);
+      var alpha = clamp(0.25 + 0.65 * nJ / (nJ + 15), 0, 0.9);
       var pr = prof(game.world(), s);
       if (pr.tilt > 0) alpha = Math.min(0.85, alpha + 0.3 * pr.tilt); // tilted: their range is whatever they are doing now
       if (!w) w = trW;
@@ -533,8 +580,6 @@
   /* A jammer's range from how often this player shoves at this raise level (shrunk toward the equilibrium
      frequency), taken as the top fraction of hands by all-in equity. Null when we have no reason to deviate. */
   function jamRange(game, st, h, s, eff, ante, eqW) {
-    var ob = game.bots[s];
-    if (ob && ob.tier === 'elite') return null;
     var lvl = 0, found = false;
     h.actions.forEach(function (a) {
       if (found || a.street !== 0 || a.seat < 0 || a.type === 'sb' || a.type === 'bb' || a.type === 'ante' || a.type === 'return' || a.type === 'deal') return;
@@ -562,20 +607,27 @@
   function postflopDecide(bot, game, rng, notes) {
     var st = game.state, h = st.hand, L = En.legal(st), two = hu(h);
     if (!two) { tag('post:fallback:multiway'); return null; }
-    var sc = scale(game);
-    var sol = solveFor(game, bot.seat, Math.round(CONFIG.iters * sc), CONFIG.msBudget * sc, bot);
+    var bd = budget(game, 'decide', h.street);
+    var sol = solveFor(game, bot.seat, bd.iters, bd.ms, bot, false), pub = sol;
     if (!sol) { tag('post:fallback:no-beliefs'); return null; }
     var hole = h.holes[bot.seat], combo = C.comboIndex(hole[0], hole[1]);
-    var probs = sol.rootProbs(combo);
+    var probs = sol.rootProbs(combo), forced = false;
+    if (!probs) { // our hand fell outside the solved list: re-solve with it forced in (for this decision only)
+      var bf = budget(game, 'decide', h.street, CONFIG.forcedFrac);
+      sol = solveFor(game, bot.seat, bf.iters, bf.ms, bot, true); forced = true;
+      probs = sol && sol.rootProbs(combo);
+    }
     if (!probs) { tag('post:fallback:combo-pruned'); return null; }
-    tag('post:solver');
+    tag(forced ? 'post:solver:forced' : 'post:solver');
+    var rawProbs = probs.slice();
     var acts = sol.tree.root.acts, mods = gearMods(bot), lean = (bot.p.aggTilt || 0) + (mods.aggr - 1);
     if (lean) {
       probs = probs.map(function (p, a) { var k = acts[a].kind; return (k === 'bet' || k === 'raise' || k === 'allin') ? p * (1 + lean) : p; });
       var t = probs.reduce(function (x, y) { return x + y; }, 0); probs = probs.map(function (p) { return p / t; });
     }
     var a = sample(probs, rng), A = acts[a];
-    store(game.world()).lastSolve = { handId: h.id, actionIndex: h.actions.length, actor: bot.seat, sol: sol };
+    // sol = the public-information solve (used for our own range update); decSol = the one we decided from
+    store(game.world()).lastSolve = { handId: h.id, actionIndex: h.actions.length, actor: bot.seat, sol: pub, decSol: sol };
     notes.push('solved ' + sol.t + ' it/' + sol.ms + 'ms, ' + sol.H[0].n + 'v' + sol.H[1].n + ' hands');
     var out = { probs: {}, cls: A.kind === 'fold' ? 'fold' : (A.kind === 'check' || A.kind === 'call') ? (L.toCall > 0 ? 'call' : 'check') : 'raise', solver: true };
     acts.forEach(function (x, i) { var nm = x.kind + (x.to && x.kind !== 'call' && x.kind !== 'check' ? ' ' + x.to : ''); out.probs[nm] = +(probs[i]).toFixed(3); });
@@ -583,6 +635,7 @@
     else if (A.kind === 'check' || A.kind === 'call') out.action = { type: L.toCall > 0 ? 'call' : 'check' };
     else out.action = { type: 'raise', to: legalTo(L, A.to) };
     out.frac = A.to ? (A.to - L.myBet) / Math.max(1, L.pot) : 0;
+    out.solverInfo = { raw: rawProbs.map(function (p) { return +p.toFixed(3); }), it: sol.t, ms: sol.ms, hands: [sol.H[0].n, sol.H[1].n], forced: forced };
     return out;
   }
 
@@ -605,19 +658,24 @@
 
   /* dev-only diagnostics (P.EliteDiag, default undefined): records which path produced each decision.
      Only writes to the diag object; never touches game state or any RNG. */
-  function tag(path) { var D = P.EliteDiag; if (D) D.path = path; }
+  /* The path tag is also logged with every decision (meta.path, game.js hand log). */
+  var curPath = null;
+  function tag(path) { curPath = path; var D = P.EliteDiag; if (D) D.path = path; }
   function decide(bot, game) {
     var st = game.state, h = st.hand, rng = game.aiRng, notes = [];
     var D = P.EliteDiag;
+    curPath = null;
     if (D) { D.path = null; D.pfx = null; }
     var res = h.street === 0 ? preflopDecide(bot, game, rng, notes) : postflopDecide(bot, game, rng, notes);
-    if (D && D.onDecision) D.onDecision({ bot: bot, game: game, path: D.path || (h.street === 0 ? 'pre:fallback:other' : 'post:fallback:other'), res: res, pfx: D.pfx, notes: notes });
-    if (!res) return fallback(bot, game);
+    var path = curPath || (h.street === 0 ? 'pre:fallback:other' : 'post:fallback:other');
+    if (D && D.onDecision) D.onDecision({ bot: bot, game: game, path: path, res: res, pfx: D.pfx, notes: notes });
+    if (!res) { var fb = fallback(bot, game); fb.meta.path = path; return fb; }
     var L = En.legal(st);
     var think = thinkTime(bot, game, res, rng);
     return {
       action: res.action, think: think,
-      meta: { eq: null, eqTrue: null, probs: res.probs, notes: notes, forced: false, cls: res.cls, street: h.street, potBB: L.pot / st.bb, tilt: bot.psyche.tilt, opts: [] }
+      meta: { eq: null, eqTrue: null, probs: res.probs, notes: notes, forced: false, cls: res.cls, street: h.street, potBB: L.pot / st.bb, tilt: bot.psyche.tilt, opts: [],
+        path: path, solver: res.solverInfo || undefined }
     };
   }
 
@@ -682,20 +740,18 @@
       pr.tilt = recent && score >= 1.0 ? clamp(score / 2.2, 0, 1) : pr.tilt * 0.85;
       if (pr.tilt < 0.05) pr.tilt = 0;
     }
-    // image: an elite bot that showed down a river bluff
+    // image: this bot showed down a river bluff (its own image only)
     if (!res.uncontested && h.board.length === 5) {
       var strs = P.Equity.comboStrengths(h.board);
       res.shown.forEach(function (s2) {
-        var b = game.bots[s2];
-        if (!b || b.tier !== 'elite') return;
+        if (s2 !== game.seat) return;
         var riverAgg = h.actions.some(function (a) { return a.seat === s2 && a.street === 3 && (a.type === 'bet' || a.type === 'raise'); });
         if (riverAgg && strs.made[C.comboIndex(h.holes[s2][0], h.holes[s2][1])] < 0.45) S.lastShowBluff = { seat: s2, hand: st.handNo };
       });
     }
-    // deliberate gears
-    for (var bs in game.bots) {
-      var bot = game.bots[bs];
-      if (bot.tier !== 'elite') continue;
+    // deliberate gears (this bot's own)
+    var bot = game.bot;
+    if (bot) {
       var ps = bot.psyche, g = ps.eliteGear, style = bot.p.gearStyle;
       if (g && --g.left <= 0) { ps.eliteGear = null; P.Psyche.logEvent(bot, st.handNo, 'shifts back to its baseline'); }
       if (!ps.eliteGear && style) {

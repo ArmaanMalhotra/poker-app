@@ -9,7 +9,12 @@ var DX = (function () {
   function loadAll(solverPath, elitePath) {
     CORE.forEach(function (f) { load(f); });
     load(solverPath || 'js/ai/solver.js'); load('js/ai/elite_preflop.js'); load(elitePath || 'js/ai/elite.js'); load('js/game.js');
-    return globalThis.Poker;
+    var Pk = globalThis.Poker;
+    // optional overrides: mh=<maxHands> resid=<buckets> det=1 (iteration-capped deterministic solves, CONFIG.iterCap)
+    if (args.mh) Pk.Elite.CONFIG.maxHands = +args.mh;
+    if (args.resid !== undefined) Pk.Elite.CONFIG.resid = +args.resid;
+    if (args.det === '1') Pk.EliteBench = { iterCap: true };
+    return Pk;
   }
   var TM = { B: 'beginner', I: 'intermediate', A: 'advanced', E: 'elite' };
   /* mixed table of n seats with nElite elites; the non-elite seats cycle A, I, B */

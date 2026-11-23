@@ -1,0 +1,7 @@
+Exception: TypeError: undefined is not an object (evaluating 'game.bots[s]')
+exploitPreflop@/private/tmp/claude-501/-Users-armaanmalhotra-astro205-claude/99f2618e-955d-455f-bf8c-fa92ca34af39/scratchpad/base/js/ai/elite.js:450:110
+preflopDecide@/private/tmp/claude-501/-Users-armaanmalhotra-astro205-claude/99f2618e-955d-455f-bf8c-fa92ca34af39/scratchpad/base/js/ai/elite.js:418:19
+decide@/private/tmp/claude-501/-Users-armaanmalhotra-astro205-claude/99f2618e-955d-455f-bf8c-fa92ca34af39/scratchpad/base/js/ai/elite.js:613:45
+@/Users/armaanmalhotra/astro205_claude/poker/js/game.js:182:65
+playHand@/Users/armaanmalhotra/astro205_claude/poker/sim/bench/diag/common.js:44:26
+global code@sim/bench/diag/iters.js:12:47

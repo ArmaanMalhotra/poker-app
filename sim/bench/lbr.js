@@ -12,9 +12,10 @@
      - postflop: Elite's real-time solve for the decision it just made is read back (store.lastSolve:
        rootRangeStrategy = probability of every root action for every combo the solve contains), with Elite's
        aggression lean re-applied. The observed action is matched to the root action of the same kind / nearest
-       size. Combos the solve pruned get the range-weighted average probability. Because Elite always keeps its
-       *own* hand in the solve, combos outside the top (maxHands-1) of Elite's own range belief are also given
-       the average, so the real hole cards never get special treatment (no leak).
+       size. Since Stage 1 that solve (lastSolve.sol) never contains Elite's real hand unless the range itself
+       does (Elite re-solves with its hand forced in separately when needed, lastSolve.decSol), so every combo is
+       read honestly: tail combos take their residual bucket's strategy (solver H.map), anything unmapped the
+       range-weighted average.
      - if Elite fell back to the reads engine postflop, the 169-class probe is used instead.
    Decision: for every action in the action set LBR computes its EV assuming that after a call/check the hand
    is checked down, and that after a bet/raise Elite folds with the probability its policy gives at that node
@@ -64,19 +65,19 @@ var LBR = (function () {
       var t = o.f + o.p + o.a; if (t > 0) { o.f /= t; o.p /= t; o.a /= t; }
       return o;
     }
-    function storeOf(g) { var W = g.world(); return W.elite || (W.elite = {}); }
+    function storeOf(g, eSeat) { return g.eliteStores[eSeat] || (g.eliteStores[eSeat] = {}); } // Elite's own store
     /* run Elite.decide on game-like g for each of the 169 classes; returns Float64Array(169*3) of f/p/a */
     function probeClasses(g, eSeat) {
       var h = g.state.hand, bot = g.bots[eSeat], dead = deadMask(h), out = new Float64Array(169 * 3).fill(-1);
       for (var q = 0; q < h.p.length; q++) if (q !== seat && q !== eSeat && h.p[q].inHand) { /* HU only */ }
-      var save = h.holes[eSeat], rs = g.aiRng.s, S = storeOf(g), ls = S.lastSolve;
+      var save = h.holes[eSeat], rs = g.aiRng.s, S = storeOf(g, eSeat), ls = S.lastSolve;
       for (var c = 0; c < 169; c++) {
         var list = C.CLASS_COMBO_LIST[c], combo = -1;
         for (var j = 0; j < list.length; j++) if (!dead[CA[list[j]]] && !dead[CB[list[j]]]) { combo = list[j]; break; }
         if (combo < 0) continue;
         h.holes[eSeat] = [CA[combo], CB[combo]];
         g.aiRng.s = rs;
-        var d = P.Elite.decide(bot, g); me.stats.probes++;
+        var d = P.Elite.decide(bot, g.eliteView(eSeat)); me.stats.probes++;
         var cp = catProbs(d.meta.probs || {});
         out[c * 3] = cp.f; out[c * 3 + 1] = cp.p; out[c * 3 + 2] = cp.a;
       }
@@ -92,25 +93,17 @@ var LBR = (function () {
     function solveTable(g, sol, eSeat) {
       var rr = sol.rootRangeStrategy(), Hh = rr.H, A = rr.A, bot = g.bots[eSeat];
       var acts = rr.acts, gear = bot.psyche.eliteGear, lean = (bot.p.aggTilt || 0) + ((gear ? gear.aggr : 1) - 1);
-      var maxH = P.Elite.CONFIG.maxHands, S = storeOf(g), b = S.hand && S.hand.b ? S.hand.b[eSeat] : null;
-      // which solved combos are "honest" (would be in the solve regardless of Elite's real hand)
-      var honest = new Uint8Array(Hh.n);
-      if (Hh.n >= maxH && b) {
-        var idx = []; for (var x = 0; x < Hh.n; x++) idx.push(x);
-        idx.sort(function (p1, p2) { return b[Hh.combo[p2]] - b[Hh.combo[p1]]; });
-        for (x = 0; x < idx.length && x < maxH - 1; x++) honest[idx[x]] = 1;
-      } else honest.fill(1);
-      var tab = new Float64Array(NC * A).fill(-1), avg = new Float64Array(A), tw = 0;
+      var tab = new Float64Array(NC * A).fill(-1), avg = new Float64Array(A), tw = 0, map = Hh.map || Hh.pos, prs = [];
       for (var hh = 0; hh < Hh.n; hh++) {
         var pr = [], t = 0, a;
         for (a = 0; a < A; a++) { var p = rr.st[hh * A + a]; var k = acts[a].kind; if (lean && (k === 'bet' || k === 'raise' || k === 'allin')) p *= 1 + lean; pr.push(p); t += p; }
         for (a = 0; a < A; a++) pr[a] = t > 0 ? pr[a] / t : 1 / A;
-        var wgt = b ? b[Hh.combo[hh]] : 1;
+        var wgt = Hh.w[hh];
         for (a = 0; a < A; a++) avg[a] += wgt * pr[a];
-        tw += wgt;
-        if (honest[hh]) for (a = 0; a < A; a++) tab[Hh.combo[hh] * A + a] = pr[a];
+        tw += wgt; prs.push(pr);
       }
       for (var a2 = 0; a2 < A; a2++) avg[a2] = tw > 0 ? avg[a2] / tw : 1 / A;
+      for (var k = 0; k < NC; k++) if (map[k] >= 0) for (a = 0; a < A; a++) tab[k * A + a] = prs[map[k]][a];
       return { tab: tab, avg: avg, A: A, acts: acts };
     }
     function matchAct(acts, action) {
@@ -133,8 +126,8 @@ var LBR = (function () {
     function actionLik(g, eSeat, action) {
       var st = g.state, h = st.hand, L = En.legal(st);
       if (h.street > 0) {
-        var S = storeOf(g), last = S.lastSolve;
-        if (last && last.handId === h.id && last.actionIndex === h.actions.length && last.actor === eSeat) {
+        var S = storeOf(g, eSeat), last = S.lastSolve;
+        if (last && last.handId === h.id && last.actionIndex === h.actions.length && last.actor === eSeat && last.sol && !last.sol.forced) {
           var T = solveTable(g, last.sol, eSeat), ai = matchAct(T.acts, action);
           if (ai >= 0) return tableLik(T, ai);
         }
@@ -158,13 +151,15 @@ var LBR = (function () {
     function shadowOf(g, eSeat, w) {
       var sh = Object.create(g);
       sh.state = JSON.parse(JSON.stringify(g.state));
-      var tr = Object.create(Object.getPrototypeOf(g.tracker));
-      tr.stats = g.tracker.stats; tr.w = g.tracker.w.map(function (a) { return Float32Array.from(a); }); tr.handId = g.tracker.handId; tr.processed = g.tracker.processed;
-      sh.tracker = tr;
-      var S = g.eliteStore || {}, S2 = {};
+      // Elite's own (per-bot) tracker and store are copied; its stats are only read during a hand
+      g.worldFor(eSeat); // make sure its tracker exists and is synced
+      var t0 = g.botTrackers[eSeat], tr = Object.create(Object.getPrototypeOf(t0));
+      tr.stats = t0.stats; tr.w = t0.w.map(function (a) { return Float32Array.from(a); }); tr.handId = t0.handId; tr.processed = t0.processed;
+      sh.botTrackers = {}; sh.botTrackers[eSeat] = tr;
+      var S = storeOf(g, eSeat), S2 = {};
       for (var k in S) S2[k] = S[k];
       if (S.hand) S2.hand = { id: S.hand.id, init: S.hand.init, b: S.hand.b ? S.hand.b.map(function (a) { return a ? Float32Array.from(a) : a; }) : S.hand.b };
-      sh.eliteStore = S2;
+      sh.eliteStores = {}; sh.eliteStores[eSeat] = S2;
       sh.aiRng = new P.RNG(g.aiRng.s);
       // the clone's Elite holds LBR's most likely combo, never the real one
       var best = -1, bw = -1; for (var c = 0; c < NC; c++) if (w[c] > bw) { bw = w[c]; best = c; }
@@ -173,16 +168,15 @@ var LBR = (function () {
     }
     function foldProbs(g, eSeat, action, w) {
       var sh = shadowOf(g, eSeat, w), st = sh.state;
-      var pend = P.Elite.preAct(sh, action);
+      var pend = P.Elite.preAct(sh.eliteView(eSeat), action);
       En.act(st, action);
-      sh.tracker.sync(st);
-      if (pend) P.Elite.postAct(sh, pend);
+      if (pend) P.Elite.postAct(sh.eliteView(eSeat), pend);
       me.stats.hypo++;
       var h = st.hand, f = new Float64Array(NC);
       if (h.done || h.toAct !== eSeat) return f; // opponent cannot respond (all-in etc.): never folds
       if (h.street > 0) {
-        var d = P.Elite.decide(sh.bots[eSeat], sh), S = storeOf(sh), last = S.lastSolve;
-        if (last && last.handId === h.id && last.actionIndex === h.actions.length && last.actor === eSeat) {
+        var d = P.Elite.decide(sh.bots[eSeat], sh.eliteView(eSeat)), S = storeOf(sh, eSeat), last = S.lastSolve;
+        if (last && last.handId === h.id && last.actionIndex === h.actions.length && last.actor === eSeat && last.sol && !last.sol.forced) {
           var T = solveTable(sh, last.sol, eSeat), fi = -1;
           for (var a = 0; a < T.acts.length; a++) if (T.acts[a].kind === 'fold') fi = a;
           if (fi < 0) return f;

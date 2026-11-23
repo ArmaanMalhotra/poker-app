@@ -20,6 +20,7 @@
     this.humanSeat = opts.humanSeat === undefined ? 0 : opts.humanSeat;
     this.format = opts.format || 'day';                       // 'day' (fixed blinds) | 'tourney' (rising blinds + payout)
     this.trialScale = opts.trialScale || 1;
+    this.eliteBench = opts.eliteBench || null;                // bench only: {iterCap: true | {...}} = deterministic Elite solves
     if (opts.restore) { this._restore(opts.restore); return; }
     var n = opts.tiers ? opts.tiers.length + (this.humanSeat >= 0 ? 1 : 0) : (opts.numPlayers || 5);
     n = Math.max(2, Math.min(10, n | 0));
@@ -48,9 +49,10 @@
     var lv0 = this.tour ? this.tour.levels[0] : this.sched ? this.sched.levels[0] : [this.sb, this.bb, this.ante];
     this.state = En.newGame(nm, this.humanSeat, this.seed, { n: n, stack: this.startStack, sb: lv0[0], bb: lv0[1], ante: this.tour ? 0 : lv0[2] || 0,
       tour: this.tour ? { handsPerLevel: this.tour.handsPerLevel, levels: this.tour.levels, prizes: this.tour.prizes } : null, sched: this.sched });
-    this.stats = new M.Stats(n);
+    this.stats = new M.Stats(n);           // public copy (UI, learner mode, exports): no bot reads it
     this.aiRng = new P.RNG(this.seed ^ 0x5bd1e995);
-    this.tracker = new M.RangeTracker(this.state, this.stats);
+    this.tracker = new M.RangeTracker(this.state, this.stats); // public copy (learner X-ray)
+    this._initBotModels(null);
     this.history = [];
     this.lastSummary = null;
     this.dayLog = [];      // full per-hand training records (kept out of toJSON; persisted separately by the UI)
@@ -58,9 +60,100 @@
     this._lastDecision = null;
   }
 
+  /* Public world: the shared copy of the HUD stats and range tracker, for the UI and learner mode only.
+     (eliteStore here is only used by bench-loaded external Elite implementations, see bot.impl.) */
   Game.prototype.world = function () {
     return { tracker: this.tracker, stats: this.stats, startStack: this.startStack, trialScale: this.trialScale, format: this.format,
       elite: this.eliteStore || (this.eliteStore = {}), handNo: this.state.handNo };
+  };
+
+  /* ---------- per-bot private models and seat views (no bot shares a model with another, none sees hidden data)
+     Every bot has its own Stats (HUD counters), its own RangeTracker and (Elite) its own store of profiles and
+     in-hand beliefs. All are built only from public information, so for the same code they hold the same numbers
+     as the public copy; they are separate objects so that no model is ever shared. The trackers are synced lazily
+     (only when the bot looks at them), which keeps 10-seat tables cheap: a bot that has folded never syncs again. */
+  Game.prototype._initBotModels = function (saved) {
+    var n = this.numPlayers, self = this;
+    this.botStats = {}; this.botTrackers = {}; this.eliteStores = {}; this._seeds = {};
+    var shared = saved && saved.stats ? JSON.stringify(saved.stats) : null;
+    var sharedProf = saved && saved.eliteProf ? JSON.stringify(saved.eliteProf) : null;
+    Object.keys(this.bots).forEach(function (s) {
+      var own = saved && saved.botStats && saved.botStats[s];
+      // old saves (one shared table): every bot starts from its own copy of it
+      self.botStats[s] = own ? M.Stats.fromJSON(own, n) : shared ? M.Stats.fromJSON(JSON.parse(shared), n) : new M.Stats(n);
+      var ep = saved && saved.eliteProfs && saved.eliteProfs[s];
+      if (ep) self.eliteStores[s] = { prof: ep };
+      else if (sharedProf && self.bots[s].tier === 'elite') self.eliteStores[s] = { prof: JSON.parse(sharedProf) };
+    });
+  };
+  /* what `seat` can see of the table: no deck, no deal pointer, no RNG state or seed, no other hole cards
+     (except hands tabled at showdown when `showdown` is set). Shallow copy: the bot code never writes to state. */
+  Game.prototype.seatView = function (seat, showdown) {
+    var st = this.state, v = {}, k;
+    for (k in st) if (k !== 'rng' && k !== 'seed' && k !== 'hand') v[k] = st[k];
+    var h = st.hand;
+    if (!h) { v.hand = null; return v; }
+    var hv = {};
+    for (k in h) if (k !== 'deck' && k !== 'dp' && k !== 'holes') hv[k] = h[k];
+    var shown = {};
+    if (showdown && h.result && !h.result.uncontested) h.result.shown.forEach(function (s) { shown[s] = true; });
+    hv.holes = h.holes.map(function (x, i) { return x && (i === seat || shown[i]) ? x.slice() : null; });
+    v.hand = hv;
+    return v;
+  };
+  /* the bot's own (private) world: its own stats, tracker and store */
+  Game.prototype.worldFor = function (seat, view) {
+    view = view || this.seatView(seat);
+    var tr = this.botTrackers[seat];
+    if (!tr) tr = this.botTrackers[seat] = new M.RangeTracker(view, this.botStats[seat]);
+    tr.sync(view);
+    return { tracker: tr, stats: this.botStats[seat], startStack: this.startStack, trialScale: this.trialScale, format: this.format,
+      elite: this.bots[seat].tier === 'elite' ? this.eliteStores[seat] || (this.eliteStores[seat] = {}) : undefined, handNo: this.state.handNo };
+  };
+  /* a private RNG seed per bot (the game seed itself never reaches a bot) */
+  Game.prototype._botSeed = function (seat) {
+    if (this._seeds[seat] === undefined) {
+      var r = new P.RNG((this.seed ^ 0x27d4eb2f ^ Math.imul(seat + 1, 0x165667b1)) >>> 0);
+      r.next(); this._seeds[seat] = (r.next() * 4294967296) >>> 0;
+    }
+    return this._seeds[seat];
+  };
+  /* everything an Elite bot's code may use: its seat view, its own world, the controller RNG, settings */
+  Game.prototype.eliteView = function (seat, showdown) {
+    var view = this.seatView(seat, showdown), W = this.worldFor(seat, view);
+    return { seat: seat, bot: this.bots[seat], state: view, world: function () { return W; }, tracker: W.tracker, aiRng: this.aiRng,
+      trialScale: this.trialScale, botSeed: this._botSeed(seat), bench: this.eliteBench || P.EliteBench || null };
+  };
+  /* bench hook: a bot carrying `impl` (an older Elite module with the shared-store API) is driven by it; it sees the
+     table through a proxy that lists only the impl bots (so it cannot tell which other seats are bots) */
+  Game.prototype._implGame = function () {
+    if (!this.__implG) { var g = Object.create(this), b = {}; for (var s in this.bots) if (this.bots[s].impl) b[s] = this.bots[s]; g.bots = b; this.__implG = g; }
+    return this.__implG;
+  };
+  Game.prototype._impls = function () {
+    var o = []; for (var s in this.bots) { var m = this.bots[s].impl; if (m && o.indexOf(m) < 0) o.push(m); }
+    return o;
+  };
+  /* Elite observation hooks: every Elite bot still in the hand updates its own beliefs from the public action */
+  Game.prototype._elitePre = function (action) {
+    var h = this.state.hand, out = [];
+    if (!P.Elite || !h || h.done || h.street === 0) return out;
+    for (var s in this.bots) {
+      var b = this.bots[s]; s = +s;
+      if (b.tier !== 'elite' || b.impl || b.bench || !h.p[s].inHand || h.p[s].folded) continue;
+      var pend = P.Elite.preAct(this.eliteView(s), action);
+      if (pend) out.push({ seat: s, pend: pend });
+    }
+    var self = this;
+    this._impls().forEach(function (m) { var pd = m.preAct(self._implGame(), action); if (pd) out.push({ impl: m, pend: pd }); });
+    return out;
+  };
+  Game.prototype._elitePost = function (pends) {
+    var self = this;
+    pends.forEach(function (x) {
+      if (x.impl) x.impl.postAct(self._implGame(), x.pend);
+      else P.Elite.postAct(self.eliteView(x.seat), x.pend);
+    });
   };
   /* tournament helpers */
   Game.prototype.isTourney = function () { return this.format === 'tourney'; };
@@ -84,23 +177,28 @@
     var seat = this.toAct();
     if (seat < 0 || !this.bots[seat]) return null;
     this.tracker.sync(this.state);
-    var bot = this.bots[seat];
-    var d = bot.tier === 'elite' && P.Elite ? P.Elite.decide(bot, this) : P.Brain.decide(bot, this.state, this.world(), this.aiRng);
+    var bot = this.bots[seat], d;
+    if (bot.impl) d = bot.impl.decide(bot, this._implGame());
+    else if (bot.tier === 'elite' && P.Elite) d = P.Elite.decide(bot, this.eliteView(seat));
+    else { var view = this.seatView(seat); d = P.Brain.decide(bot, view, this.worldFor(seat, view), this.aiRng); }
+    if (d && d.meta && !d.meta.path) d.meta.path = bot.impl ? 'impl' : 'brain:' + bot.tier;
     this._lastDecision = { seat: seat, dec: d };
     return d;
   };
-  Game.prototype.apply = function (action) {
+  /* humanInfo (UI only): {thinkMs, pre} = the human's think time and the pre-action box that produced the action, if
+     any. It goes into the training log only; no bot view contains it. */
+  Game.prototype.apply = function (action, humanInfo) {
     var h = this.state.hand, seat = h ? h.toAct : -1, idx = h ? h.actions.length : 0;
-    var elitePend = P.Elite ? P.Elite.preAct(this, action) : null; // elite range tracking sees the action first
+    var elitePend = this._elitePre(action); // elite range tracking sees the action first
     var ok = En.act(this.state, action);
     if (ok && seat >= 0) {
       var ld = this._lastDecision && this._lastDecision.seat === seat ? this._lastDecision.dec : null;
-      this._decisions.push({ i: idx, seat: seat, human: seat === this.humanSeat, dec: ld });
+      this._decisions.push({ i: idx, seat: seat, human: seat === this.humanSeat, dec: ld, hinfo: seat === this.humanSeat && humanInfo ? humanInfo : null });
       this._lastDecision = null;
     }
     if (!ok) return null;
     this.tracker.sync(this.state);
-    if (elitePend) P.Elite.postAct(this, elitePend);
+    if (elitePend.length) this._elitePost(elitePend);
     if (this.state.hand.done) return this.endHand();
     return null;
   };
@@ -111,6 +209,7 @@
     var nLeftBefore = h.startStacks.filter(function (x, i) { return h.p[i].inHand; }).length;
     var bustedNow = st.seats.map(function (s, i) { return s.bustHand === st.handNo ? i : -1; }).filter(function (i) { return i >= 0; });
     this.stats.recordHand(st);
+    for (var bs in this.bots) this.botStats[bs].recordHand(this.seatView(+bs, true)); // each bot's own HUD (shown cards only)
     // equity at the moment of all-in (for UI + bad-beat detection)
     var allinEq = {};
     if (h.allinSnapshot && h.allinSnapshot.seats.length >= 2 && h.allinSnapshot.board.length < 5) {
@@ -119,7 +218,9 @@
       h.allinSnapshot.seats.forEach(function (s, k) { allinEq[s] = eqs[k]; });
     }
     res.allinEq = allinEq;
-    if (P.Elite) P.Elite.afterHand(this); // elite opponent profiling (tilt, image), deliberate gears
+    // elite opponent profiling (tilt, image) and deliberate gears, each bot in its own store
+    for (var es in this.bots) if (this.bots[es].tier === 'elite' && !this.bots[es].impl && P.Elite) P.Elite.afterHand(this.eliteView(+es, true));
+    this._impls().forEach(function (m) { m.afterHand(self._implGame()); });
     var winners = res.winners.slice().sort(function (a, b) { return b.amount - a.amount; }).map(function (w) { return w.seat; });
     var winSet = {};
     winners.forEach(function (w) { winSet[w] = true; });
@@ -177,7 +278,10 @@
       busted: st.seats.map(function (s, i) { return s.bustHand === st.handNo ? i : -1; }).filter(function (i) { return i >= 0; })
     };
     this.lastSummary = summary;
-    try { this.dayLog.push(this.handRecord(summary)); } catch (e) { /* logging must never break play */ }
+    try { this.dayLog.push(this.handRecord(summary)); } catch (e) { // logging must never break play, but must not fail silently either
+      this.logErrors = (this.logErrors || 0) + 1;
+      if (typeof console !== 'undefined' && console.warn) console.warn('hand log failed', e);
+    }
     this.history.push({ hand: st.handNo, net: res.net.slice() });
     if (this.history.length > 400) this.history.shift();
     return summary;
@@ -195,10 +299,11 @@
         seat: i, name: nm(i), human: i === this.humanSeat, archetype: b ? b.arch : null, tier: b ? b.tier : null,
         position: En.positionInfo(st, i).name, startStack: h.startStacks[i], endStack: st.seats[i].stack, net: res.net[i],
         hole: h.holes[i].map(cs), folded: h.p[i].folded,
-        psyche: b ? { tilt: +b.psyche.tilt.toFixed(3), tiltType: b.psyche.tiltType, mood: b.psyche.mood, gear: b.psyche.gear ? b.psyche.gear.name : null,
-          fear: +b.psyche.fear.toFixed(3), regret: +b.psyche.regret.toFixed(3) } : null
+        psyche: b ? { tilt: n3(b.psyche.tilt), tiltType: b.psyche.tiltType, mood: b.psyche.mood, gear: b.psyche.gear ? b.psyche.gear.name : null,
+          fear: n3(b.psyche.fear), regret: n3(b.psyche.regret) } : null
       });
     }
+    function n3(x) { return typeof x === 'number' && isFinite(x) ? +x.toFixed(3) : null; } // null-safe (Elite leaves eq / eqTrue null)
     var decByIdx = {};
     this._decisions.forEach(function (d) { decByIdx[d.i] = d; });
     var actions = h.actions.map(function (a, k) {
@@ -206,14 +311,17 @@
       var r = { street: a.street, seat: a.seat, name: nm(a.seat), type: a.type, to: a.to, add: a.add, allIn: !!a.allIn, potBefore: a.pot };
       var d = decByIdx[k];
       if (d && d.dec) {
-        var m = d.dec.meta;
-        r.bot = { think: d.dec.think, eq: +m.eq.toFixed(3), eqTrue: +m.eqTrue.toFixed(3), probs: m.probs, notes: m.notes, forced: m.forced, tilt: +m.tilt.toFixed(3), options: m.opts };
+        var m = d.dec.meta || {};
+        // path: which part of the bot decided (Elite: chart / call-off / solver / fallback reason; others: their tier's engine)
+        r.bot = { think: d.dec.think, path: m.path || null, eq: n3(m.eq), eqTrue: n3(m.eqTrue), probs: m.probs, notes: m.notes, forced: m.forced, tilt: n3(m.tilt), options: m.opts };
+        if (m.solver) r.bot.solver = m.solver; // Elite: root strategy of its solve (before the archetype lean), iterations, ms, list sizes
       }
+      if (d && d.hinfo) r.human = { thinkMs: d.hinfo.thinkMs, pre: d.hinfo.pre || null };
       return r;
     });
     return {
       hand: h.id, time: new Date().toISOString(), level: st.level, blinds: [st.sb, st.bb, st.ante || 0], button: h.btn, sb: h.sbSeat, bb: h.bbSeat, players: players,
-      board: h.board.map(cs), actions: actions,
+      board: h.board.map(cs), actions: actions, nets: res.net.slice(), // chip result of every seat this hand
       result: {
         uncontested: res.uncontested, winners: res.winners.map(function (w) { return { seat: w.seat, name: nm(w.seat), amount: w.amount, hand: res.scores[w.seat] !== undefined ? P.Eval.describe(res.scores[w.seat]) : null }; }),
         shown: res.shown, allinEquity: res.allinEq, pots: res.pots.map(function (pt) { return { amount: pt.amount, eligible: pt.eligible, winners: pt.winners }; })
@@ -230,8 +338,26 @@
       result: entry, startStack: this.startStack, blinds: [this.state.sb, this.state.bb], numPlayers: this.numPlayers,
       stakes: { sb: this.sb, bb: this.bb, ante: this.ante },
       bots: Object.keys(this.bots).map(function (s) { var b = self.bots[s]; return { seat: +s, name: b.name, archetype: b.arch, label: b.label, tier: b.tier, params: b.p, tourneyDials: b.t, events: b.psyche.events, tiltEpisodes: b.psyche.tiltEpisodes }; }),
-      humanStats: this.stats.s[this.humanSeat], hands: this.dayLog
+      humanStats: this.stats.s[this.humanSeat], logErrors: this.logErrors || 0,
+      handNets: this.dayLog.map(function (r) { return [r.hand].concat(r.nets || []); }), // [hand, net seat 0, net seat 1, ...]
+      hands: this.dayLog
     };
+  };
+
+  /* Fit a day record under maxBytes (the Netlify log function rejects bodies over 1.5 MB): first drop the Brain
+     option lists, then the free-text notes, then the oldest hands (handNets always keeps every hand). Returns a copy
+     with `trimmed` describing what was removed; the original (downloaded / archived) record is untouched. */
+  Game.compactDayRecord = function (rec, maxBytes) {
+    var out = JSON.parse(JSON.stringify(rec)), size = function () { return JSON.stringify(out).length; };
+    if (size() <= maxBytes) return out;
+    out.trimmed = [];
+    function strip(field) { out.hands.forEach(function (r) { r.actions.forEach(function (a) { if (a.bot) delete a.bot[field]; }); }); out.trimmed.push(field); }
+    strip('options'); if (size() <= maxBytes) return out;
+    strip('notes'); if (size() <= maxBytes) return out;
+    var dropped = 0;
+    while (out.hands.length > 1 && size() > maxBytes) { var k = Math.max(1, Math.ceil(out.hands.length * 0.1)); out.hands.splice(0, k); dropped += k; }
+    out.trimmed.push('oldest ' + dropped + ' hands');
+    return out;
   };
 
   /* ---------- persistence ---------- */
@@ -241,8 +367,14 @@
     return {
       v: 2, numPlayers: this.numPlayers, sb: this.sb, bb: this.bb, ante: this.ante, mode: this.mode, format: this.format, tour: this.tour, sched: this.sched, seed: this.seed, humanSeat: this.humanSeat, startStack: this.startStack,
       state: this.state, bots: bots, stats: this.stats.toJSON(), aiRng: this.aiRng.s, history: this.history,
-      eliteProf: this.eliteStore && this.eliteStore.prof ? this.eliteStore.prof : undefined
+      botStats: this._botStatsJSON(), eliteProfs: this._eliteProfsJSON()
     };
+  };
+  Game.prototype._botStatsJSON = function () { var o = {}; for (var s in this.botStats) o[s] = this.botStats[s].toJSON(); return o; };
+  Game.prototype._eliteProfsJSON = function () {
+    var o = {}, any = false;
+    for (var s in this.eliteStores) if (this.eliteStores[s].prof) { o[s] = this.eliteStores[s].prof; any = true; }
+    return any ? o : undefined;
   };
   Game.prototype._restore = function (o) {
     this.mode = o.mode; this.seed = o.seed; this.humanSeat = o.humanSeat; this.startStack = o.startStack || 1000;
@@ -255,7 +387,8 @@
     if (this.state.ante === undefined) this.state.ante = 0;
     for (var s in o.bots) this.bots[+s] = o.bots[s];
     this.stats = M.Stats.fromJSON(o.stats, this.numPlayers);
-    this.eliteStore = o.eliteProf ? { prof: o.eliteProf } : {};
+    this.eliteStore = {};
+    this._initBotModels(o); // v2 saves without per-bot models: each bot gets its own copy of the shared stats / profiles
     this.aiRng = new P.RNG(o.aiRng);
     this.history = o.history || [];
     this.tracker = new M.RangeTracker(this.state, this.stats);

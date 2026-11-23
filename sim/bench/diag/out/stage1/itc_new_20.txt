@@ -1,0 +1,7 @@
+IT obs:1 n 19 iters med 150 p25 98 cut 42% ms med 209 hands med 510
+IT decide:1 n 22 iters med 260 p25 137 cut 45% ms med 415 hands med 600
+IT decide-forced:1 n 8 iters med 85 p25 80 cut 63% ms med 253 hands med 600
+IT obs:2 n 5 iters med 150 p25 150 cut 20% ms med 97 hands med 510
+IT decide:2 n 5 iters med 165 p25 132 cut 60% ms med 421 hands med 600
+IT obs:3 n 2 iters med 150 p25 150 cut 0% ms med 21 hands med 510
+IT decide:3 n 2 iters med 260 p25 260 cut 0% ms med 82 hands med 600
