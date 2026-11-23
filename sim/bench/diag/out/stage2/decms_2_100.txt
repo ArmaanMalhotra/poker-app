@@ -1,0 +1,1 @@
+DM {"n":2,"depth":100,"hands":60,"postflop":{"n":29,"p50":824,"p95":1357,"max":1836},"hu":{"n":29,"p50":824,"p95":1357,"max":1836},"three":{"n":0,"p50":null,"p95":null,"max":null},"preflop":{"n":45,"p50":0,"p95":5,"max":7},"obsPerAction":{"n":35,"p50":1,"p95":477,"max":513}}

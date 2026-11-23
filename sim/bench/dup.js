@@ -15,6 +15,7 @@
             (then `scale` sets them, as in Phase 0).
    caps     multiplier on the iteration caps in det mode (default 1 = browser-equivalent; 0.35 ~ the old sim scale)
    perdeal  1: also print the per-deal AIVAT values (bb), so runs on the same seed can be paired deal by deal
+   cfg      Stage 2.2 search switches, key:value list into P.Elite.CONFIG.search (leaf:eq, safe:off, three:false, ...)
    oldjs    directory holding an older solver.js + elite.js (e.g. `git archive HEAD js`): `old` can then be used as
             target or opponent (old Elite, loaded side by side in its own namespace, also iteration-capped)
    Reports bb/100 for the target with 95% CIs: naive (seat-hands as iid), duplicate, duplicate + all-in EV,
@@ -27,6 +28,8 @@ load('sim/bench/lbr.js');
   var N = +(A.n || 2), DEPTH = +(A.depth || 20), BLOCKS = +(A.blocks || 2), H = +(A.hands || 30), SEED = +(A.seed || 1), SCALE = +(A.scale || 0.35);
   var MC = +(A.mc || 1500), OPP = A.opp || 'advanced', TGT = A.target || 'elite', MAXSECS = +(A.maxsecs || 0);
   if (A.msmul) { P.Elite.CONFIG.msBudget *= +A.msmul; P.Elite.CONFIG.obsMsBudget *= +A.msmul; }
+  // Stage 2.2 switches for A/B runs: cfg=key:value,key:value sets P.Elite.CONFIG.search (e.g. cfg=three:false,safe:off,leaf:eq)
+  if (A.cfg) A.cfg.split(',').forEach(function (kv) { var p = kv.split(':'), v = p.slice(1).join(':'); try { v = JSON.parse(v); } catch (e) { /* plain string */ } P.Elite.CONFIG.search[p[0]] = v; });
   var DET = A.det !== '0', CAPS = +(A.caps || 1), EB = DET ? { iterCap: true, capScale: CAPS } : null;
   var OLD = A.oldjs ? BENCH.loadOld(A.oldjs, DET ? null : 'clock', CAPS) : null;
   var ELITE_ARCHS = P.Archetypes.BY_TIER.elite;

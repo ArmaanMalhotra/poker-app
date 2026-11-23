@@ -10,12 +10,15 @@
    Tree: UTG/CO/BTN open-raise or jam (no open limps), SB can also limp, BB can check/iso/jam vs a limp;
    facing an open: fold/call/3-bet/jam (squeezes size up per caller); facing a 3-bet: fold/call/4-bet/jam;
    facing a 4-bet: fold/call/jam; at most 3 players see a flop; non-all-in raises only while they are < 42% of
-   the stack.  usage: jsc sim/solve_preflop.js -- stack=20 ante=0 iters=4000000 seed=1 > /tmp/pf_20_0.json */
+   the stack.  usage: jsc sim/solve_preflop.js -- stack=20 ante=0 iters=4000000 seed=1 > /tmp/pf_20_0.json
+   Stage 2.1: n=<seats> (default 5; 6..10 = n-max tree: seats 0..n-3 open-raise/jam, n-2 = SB, n-1 = BB; n=5 output is
+   bit-identical to the original 5-max solver) and br=<deals> (after solving, a sampled best response against the
+   average strategy, per seat: in-sample and held-out gain in bb/hand; written to out.br). */
 ['js/core/rng.js', 'js/core/cards.js', 'js/ai/preflop_data.js'].forEach(function (f) { load(f); });
 var P = globalThis.Poker, C = P.Cards, D = P.PreflopData;
 var args = {};
 (typeof arguments !== 'undefined' ? arguments : typeof scriptArgs !== 'undefined' ? scriptArgs : []).forEach(function (a) { var kv = a.split('='); args[kv[0]] = kv[1]; });
-var S = +(args.stack || 20), ANTE = +(args.ante || 0), ITERS = +(args.iters || 2000000), rng = new P.RNG(+(args.seed || 1));
+var NP = +(args.n || 5), S = +(args.stack || 20), ANTE = +(args.ante || 0), ITERS = +(args.iters || 2000000), rng = new P.RNG(+(args.seed || 1));
 
 // ---- equity matrix
 var M = new Float32Array(169 * 169);
@@ -26,9 +29,9 @@ var OPEN = S <= 12 ? 2.0 : S <= 25 ? 2.1 : S <= 45 ? 2.3 : 2.5;
 var SB_OPEN = S <= 15 ? 2.5 : 3.0, ISO = S <= 15 ? 3.0 : 3.5;
 var RAISE_CAP = 0.42;
 var KAPPA = +(args.kappa || 1.15), SPRD = +(args.sprd || 3.5); // how strongly realisation tracks equity // non-all-in raises allowed while raise-to < 42% of stack
-var SBi = 3, BBi = 4;
+var SBi = NP - 2, BBi = NP - 1;
 // postflop order: SB, BB, UTG, CO, BTN
-var POST = [2, 3, 4, 0, 1]; // POST[seat] = postflop acting index (higher = later = more in position)
+var POST = []; for (var ps = 0; ps < NP; ps++) POST.push(ps < SBi ? ps + 2 : ps - SBi); // POST[seat] = postflop acting index (higher = later = more in position); n=5: [2,3,4,0,1]
 
 // ---- realisation factor per class
 var HF = new Float32Array(169);
@@ -49,15 +52,15 @@ var nodes = [], NA = 4;
 function State() {}
 function clone(s) { return { c: s.c.slice(), fold: s.fold.slice(), allin: s.allin.slice(), acted: s.acted.slice(), vol: s.vol.slice(), cur: s.cur, level: s.level, p: s.p, hist: s.hist.slice() }; }
 function nextToAct(s, from) {
-  for (var k = 1; k <= 5; k++) {
-    var q = (from + k) % 5;
+  for (var k = 1; k <= NP; k++) {
+    var q = (from + k) % NP;
     if (s.fold[q] || s.allin[q]) continue;
     if (!s.acted[q] || s.c[q] < s.cur) return q;
   }
   return -1;
 }
-function live(s) { var n = 0; for (var q = 0; q < 5; q++) if (!s.fold[q]) n++; return n; }
-function matched(s, except) { var n = 0; for (var q = 0; q < 5; q++) if (q !== except && !s.fold[q] && s.c[q] === s.cur && s.cur > 0) n++; return n; }
+function live(s) { var n = 0; for (var q = 0; q < NP; q++) if (!s.fold[q]) n++; return n; }
+function matched(s, except) { var n = 0; for (var q = 0; q < NP; q++) if (q !== except && !s.fold[q] && s.c[q] === s.cur && s.cur > 0) n++; return n; }
 
 function build(s) {
   // terminal?
@@ -65,7 +68,7 @@ function build(s) {
   var p = nextToAct(s, s.p);
   if (p < 0) {
     var anyAllin = false, withChips = 0;
-    for (var q = 0; q < 5; q++) if (!s.fold[q]) { if (s.allin[q]) anyAllin = true; else withChips++; }
+    for (var q = 0; q < NP; q++) if (!s.fold[q]) { if (s.allin[q]) anyAllin = true; else withChips++; }
     return { term: anyAllin || withChips <= 1 ? 'allin' : 'flop', c: s.c.slice(), fold: s.fold.slice(), cur: s.cur };
   }
   var node = { id: nodes.length, p: p, acts: [], kids: [], key: s.hist.join('') };
@@ -98,7 +101,7 @@ function build(s) {
     else if (a.t === 'c') { n.c[p] = Math.min(S, a.to); n.acted[p] = true; if (a.to > 1 || p !== BBi) n.vol[p] = true; if (n.c[p] >= S) n.allin[p] = true; }
     else {
       n.c[p] = a.to; n.cur = a.to; n.level++; n.vol[p] = true;
-      for (var q = 0; q < 5; q++) n.acted[q] = false;
+      for (var q = 0; q < NP; q++) n.acted[q] = false;
       n.acted[p] = true;
       if (a.to >= S) n.allin[p] = true;
     }
@@ -106,7 +109,9 @@ function build(s) {
   });
   return node;
 }
-var root = build({ c: [0, 0, 0, 0.5, 1], fold: [false, false, false, false, false], allin: [false, false, false, false, false], acted: [false, false, false, false, false], vol: [false, false, false, false, false], cur: 1, level: 0, p: 4, hist: [] });
+function fill(v) { var a = []; for (var q = 0; q < NP; q++) a.push(v); return a; }
+var c0 = fill(0); c0[SBi] = 0.5; c0[BBi] = 1;
+var root = build({ c: c0, fold: fill(false), allin: fill(false), acted: fill(false), vol: fill(false), cur: 1, level: 0, p: BBi, hist: [] });
 var NN = nodes.length;
 var REG = new Float64Array(NN * 169 * NA), SUM = new Float64Array(NN * 169 * NA);
 
@@ -126,12 +131,12 @@ function eqShares(players, cl) {
 }
 function util(t, i, cl) {
   var pot = ANTE, q;
-  for (q = 0; q < 5; q++) pot += t.c[q];
+  for (q = 0; q < NP; q++) pot += t.c[q];
   var cost = t.c[i] + (i === BBi ? ANTE : 0);
   if (t.fold[i]) return -cost;
   if (t.term === 'win') return pot - cost;
   var pl = [];
-  for (q = 0; q < 5; q++) if (!t.fold[q]) pl.push(q);
+  for (q = 0; q < NP; q++) if (!t.fold[q]) pl.push(q);
   var sh = eqShares(pl, cl);
   if (t.term === 'flop') {
     // equity realisation: in position realises more, weak hands realise much less (they get bluffed off /
@@ -150,10 +155,10 @@ function util(t, i, cl) {
 }
 
 // ---- MCCFR
-var cl = [0, 0, 0, 0, 0], used = new Uint8Array(52);
+var cl = fill(0), used = new Uint8Array(52);
 function deal() {
   used.fill(0);
-  for (var q = 0; q < 5; q++) {
+  for (var q = 0; q < NP; q++) {
     var a, b;
     do { a = rng.int(52); } while (used[a]); used[a] = 1;
     do { b = rng.int(52); } while (used[b]); used[b] = 1;
@@ -184,7 +189,7 @@ function walk(node, i) {
 var t0 = Date.now(), DISC = 100000;
 for (var it = 1; it <= ITERS; it++) {
   deal();
-  walk(root, it % 5);
+  walk(root, it % NP);
   if (it % DISC === 0) { var kk = it / DISC, df = kk / (kk + 1); for (var z = 0; z < REG.length; z++) { REG[z] *= df; SUM[z] *= df; } }
 }
 var secs = (Date.now() - t0) / 1000;
@@ -207,7 +212,7 @@ var reach = new Float64Array(NN);
   for (var a2 = 0; a2 < A; a2++) rr(node.kids[a2], pr * ws[a2]);
 })(root, 1);
 var DIG = '0123456789abcdefghijklmnopqrstuvwxyz';
-var out = { stack: S, ante: ANTE, open: OPEN, sbOpen: SB_OPEN, iso: ISO, iters: ITERS, secs: Math.round(secs), nodes: {} };
+var out = { n: NP, stack: S, ante: ANTE, open: OPEN, sbOpen: SB_OPEN, iso: ISO, iters: ITERS, secs: Math.round(secs), nodes: {} };
 var kept = 0;
 nodes.forEach(function (node) {
   if (reach[node.id] < 0.0004) return;
@@ -222,4 +227,56 @@ nodes.forEach(function (node) {
   out.nodes[node.key] = [node.acts.map(function (a) { return a.t + (a.t === 'r' ? a.to : ''); }).join(' '), s, +reach[node.id].toFixed(4)];
 });
 out.kept = kept; out.total = NN;
+if (NP === 5) delete out.n; // keep 5-max output byte-identical to the original solver
+
+/* ---- convergence: sampled best response (Stage 2.1). For seat i, every infoset is (public node, i's class), so given
+   sampled deals the best response is a tree DP per class: W[t][c] = sum over deals with i holding c of
+   (opponents' average-strategy reach to terminal t) x u_i(t); BR(c) = max at i's nodes, sum elsewhere. In-sample the
+   max over noisy estimates is biased up; the held-out number picks the BR policy on sample A and evaluates it on an
+   independent sample B (a lower bound on the true gain, up to noise). gain = BR value - value of the average strategy. */
+if (+(args.br || 0) > 0) {
+  var BRN = +args.br, BRMIN = +(args.brmin || 0.005), brRng = new P.RNG(+(args.seed || 1) * 7919 + 17), avgCache = {};
+  var terms = []; (function tt(node) { if (node.term) { node.tid = terms.length; terms.push(node); return; } node.kids.forEach(tt); })(root);
+  function avgOf(node, c) { var k = node.id * 169 + c; if (avgCache[k]) return avgCache[k]; var o = new Float64Array(node.acts.length); avg(node, c, o); avgCache[k] = o; return o; }
+  function dealBR() {
+    used.fill(0);
+    for (var q = 0; q < NP; q++) { var a, b; do { a = brRng.int(52); } while (used[a]); used[a] = 1; do { b = brRng.int(52); } while (used[b]); used[b] = 1; cl[q] = C.classOf(a, b); }
+  }
+  function accum(i, W, stat) { // one sampled deal: W[t*169+c] += pi_-i * u; stat.v += pi_i * pi_-i * u
+    var ci = cl[i];
+    (function go(node, po, pm) {
+      if (node.term) { var u = util(node, i, cl); W[node.tid * 169 + ci] += po * u; stat.v += po * pm * u; return; }
+      var st = avgOf(node, cl[node.p]), A = node.acts.length;
+      for (var a = 0; a < A; a++) {
+        if (node.p === i) go(node.kids[a], po, pm * st[a]);
+        else if (st[a] > BRMIN) go(node.kids[a], po * st[a], pm); // opponent branches below BRMIN are skipped (same truncation for BR and average strategy)
+      }
+    })(root, 1, 1);
+  }
+  function dp(i, W, c, pol, usePol) { // BR value for class c (pol records / applies argmax per node)
+    return (function go(node) {
+      if (node.term) return W[node.tid * 169 + c];
+      var A = node.acts.length, a;
+      if (node.p === i) {
+        if (usePol) return go(node.kids[pol[node.id * 169 + c]]);
+        var best = -1e18, ba = 0; for (a = 0; a < A; a++) { var v = go(node.kids[a]); if (v > best) { best = v; ba = a; } }
+        pol[node.id * 169 + c] = ba; return best;
+      }
+      var s2 = 0; for (a = 0; a < A; a++) s2 += go(node.kids[a]); return s2;
+    })(root);
+  }
+  var tb0 = Date.now(), brOut = { deals: BRN, seats: [] }, gIn = 0, gOut = 0;
+  for (var bi = 0; bi < NP; bi++) {
+    var WA = new Float64Array(terms.length * 169), WB = new Float64Array(terms.length * 169), sA = { v: 0 }, sB = { v: 0 }, pol = new Uint8Array(NN * 169);
+    for (var d1 = 0; d1 < BRN; d1++) { dealBR(); accum(bi, WA, sA); }
+    for (var d2 = 0; d2 < BRN; d2++) { dealBR(); accum(bi, WB, sB); }
+    var brA = 0, brB = 0;
+    for (var c4 = 0; c4 < 169; c4++) { brA += dp(bi, WA, c4, pol, false); brB += dp(bi, WB, c4, pol, true); }
+    var eqA = sA.v / BRN, inS = brA / BRN - eqA, held = brB / BRN - sB.v / BRN;
+    gIn += inS; gOut += held;
+    brOut.seats.push({ seat: bi, ev: +eqA.toFixed(4), gainIn: +inS.toFixed(4), gainHeld: +held.toFixed(4) });
+  }
+  brOut.nashConvIn = +gIn.toFixed(4); brOut.nashConvHeld = +gOut.toFixed(4); brOut.secs = Math.round((Date.now() - tb0) / 1000);
+  out.br = brOut;
+}
 print(JSON.stringify(out));

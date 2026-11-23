@@ -2,7 +2,7 @@
    For every n in 3..10 and three stake settings, plays a bot-only day (tiers incl. elite, trialScale 0.3) checking
    chip conservation, legal play, button/blind rotation with busts, blind/ante posting and a save/restore
    round-trip mid-day. Then: old 5-seat saves restore, rising blinds scale with the stakes, payouts by field size,
-   full 7- and 10-player tournaments pay 3 places summing to the pool, and the elite 5-max chart mapping. */
+   full 7- and 10-player tournaments pay 3 places summing to the pool, and the elite chart mapping (n-max charts, spare seats). */
 var FILES = ['js/core/rng.js', 'js/core/cards.js', 'js/core/evaluator.js', 'js/core/equity.js', 'js/core/engine.js', 'js/tourney.js', 'js/ai/preflop_data.js',
   'js/ai/ranges.js', 'js/ai/opponentModel.js', 'js/ai/psyche.js', 'js/ai/tourneyPsyche.js', 'js/ai/archetypes.js', 'js/ai/leaks.js', 'js/ai/timing.js',
   'js/ai/chat.js', 'js/ai/brain.js', 'js/ai/solver.js', 'js/ai/elite_preflop.js', 'js/ai/elite.js', 'js/game.js'];
@@ -85,29 +85,46 @@ for (var n = 3; n <= 10; n++) {
   });
 }
 
-// ---- elite 5-max chart mapping at big tables
-(function () {
+// ---- elite chart mapping at big tables (Stage 2.1): 8-handed uses the 9-max chart with one fold in front; with the
+// n-max charts off (CONFIG.pfN = false) the 5-max chart is used and the 3 spare early seats are absorbed by the first
+// folds: a spare seat first in falls back, an early-seat entry is mapped onto the chart instead of dropping it
+[true, false].forEach(function (pfN) {
+  P.Elite.CONFIG.pfN = pfN;
   var g = new P.Game({ mode: 'sim', seed: 4242, humanSeat: -1, tiers: ['elite', 'elite', 'elite', 'elite', 'elite', 'elite', 'elite', 'elite'], trialScale: 0.3 });
-  var checked = 0, offTree = 0, fb = 0, onChart = 0;
+  var checked = 0, offTree = 0, fb = 0, onChart = 0, mapped = 0, nmax = 0;
   for (var k = 0; k < 25 && g.liveCount() > 1; k++) {
     g.startHand();
-    var st = g.state, h = st.hand, ex = P.Elite.extraSeats(h), nIn = h.p.filter(function (p) { return p.inHand; }).length;
-    ok(ex.length === Math.max(0, nIn - 5), 'extraSeats = dealt-in minus 5');
+    var st = g.state, h = st.hand, nIn = h.p.filter(function (p) { return p.inHand; }).length;
+    var K0 = P.Elite.pfHistory(st).K, ex = P.Elite.extraSeats(h, K0);
+    ok(ex.length === Math.max(0, nIn - K0), 'extraSeats = dealt-in minus chart size');
+    if (pfN && nIn >= 6) ok(K0 === (nIn === 6 ? 6 : nIn <= 9 ? 9 : 10) || K0 === 9, 'n-max chart for ' + nIn + ' dealt in: ' + K0);
+    if (!pfN) ok(K0 === 5, 'pfN off: 5-max chart');
     while (!h.done) {
-      var seat = h.toAct, pre = h.street === 0, d = g.decideBot();
+      var seat = h.toAct, pre = h.street === 0, toks = pre ? P.Elite.pfHistory(st) : null, d = g.decideBot();
       if (pre) {
-        var toks = P.Elite.pfHistory(st), isEx = ex.indexOf(seat) >= 0, note = (d.meta.notes || []).join(' ');
-        if (isEx) { ok(/reads/.test(note), 'elite in an extra early seat uses the fallback'); fb++; }
+        var note = (d.meta.notes || []).join(' '), firstIn = toks && toks.spare > 0 && !toks.entered && seat !== h.sbSeat && seat !== h.bbSeat;
+        if (firstIn) { ok(/reads/.test(note), 'elite in a spare early seat, first in, uses the fallback'); fb++; }
         if (toks === null) offTree++;
-        else { checked++; ok(toks.every(function (t) { return ex.indexOf(t.seat) < 0; }), 'no extra-seat tokens in the history'); }
+        else {
+          checked++;
+          var front = 0; toks.forEach(function (t) { if (t.seat === -1) front++; });
+          ok(front === Math.max(0, toks.K - nIn), 'folds in front = chart size minus dealt in');
+          var real = toks.filter(function (t) { return t.seat >= 0 && !t.ghost; }), slots = {};
+          real.forEach(function (t) { slots[t.seat] = 1; });
+          ok(Object.keys(slots).length <= toks.K - front, 'no more seats on the chart than it has');
+          if (toks.mapped && /chart/.test(note)) mapped++;
+          if (toks.K !== 5 && /chart/.test(note)) nmax++;
+        }
         if (/chart/.test(note)) onChart++;
       }
       g.apply(d.action);
     }
   }
-  ok(fb > 0 && onChart > 0, 'elite: extra seats fell back (' + fb + '), others used the chart (' + onChart + ')');
-  print('elite 8-handed: chart decisions ' + onChart + ', extra-seat fallbacks ' + fb + ', off-tree histories ' + offTree);
-})();
+  if (pfN) ok(nmax > 0 && fb === 0, 'elite 8-handed uses the 9-max chart (' + nmax + ' decisions), no spare-seat fallbacks');
+  else ok(fb > 0 && onChart > 0 && mapped > 0, 'elite, 5-max chart: spare seats first in fell back (' + fb + '), others used the chart (' + onChart + ', mapped ' + mapped + ')');
+  print('elite 8-handed, pfN ' + pfN + ': chart decisions ' + onChart + ' (n-max ' + nmax + ', mapped ' + mapped + '), spare-seat fallbacks ' + fb + ', off-tree histories ' + offTree);
+});
+P.Elite.CONFIG.pfN = true;
 
 // ---- old saves (no numPlayers / stakes / state.n) restore as 5-seat 25/50 games
 (function () {

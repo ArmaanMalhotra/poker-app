@@ -1,0 +1,13 @@
+OS {"street":2,"depth":50,"spot":0,"potBB":11.6,"facing":false,"extActs":7,"baseActs":4,"extUse":0.279,"base":{"it":220,"ms":1525},"ext":{"it":220,"ms":2635,"gainPct":-0.261,"gainBB":-0.0302},"ext_t":{"it":128,"ms":1527,"gainPct":-0.277,"gainBB":-0.0321},"freeGainPct":-0.357,"secs":90}
+OS {"street":2,"depth":50,"spot":1,"potBB":15.4,"facing":true,"extActs":6,"baseActs":4,"extUse":0.069,"base":{"it":220,"ms":384},"ext":{"it":220,"ms":991,"gainPct":0.12,"gainBB":0.0185},"ext_t":{"it":80,"ms":385,"gainPct":0.035,"gainBB":0.0054},"freeGainPct":0.715,"secs":30}
+OS {"street":2,"depth":50,"spot":2,"potBB":15.7,"facing":false,"extActs":6,"baseActs":4,"extUse":0.129,"base":{"it":220,"ms":1407},"ext":{"it":220,"ms":2029,"gainPct":-0.042,"gainBB":-0.0067},"ext_t":{"it":154,"ms":1410,"gainPct":-0.074,"gainBB":-0.0117},"freeGainPct":1.441,"secs":83}
+OS {"street":2,"depth":50,"spot":3,"potBB":31.4,"facing":true,"extActs":3,"baseActs":3,"extUse":0,"base":{"it":220,"ms":195},"ext":{"it":220,"ms":186,"gainPct":0,"gainBB":0},"ext_t":{"it":228,"ms":196,"gainPct":0.001,"gainBB":0.0002},"freeGainPct":0.255,"secs":4}
+Exception: Error: reference lacks {"kind":"bet","to":435}
+lockRoot@sim/bench/diag/ownsizes.js:38:180
+@sim/bench/diag/ownsizes.js:48:106
+forEach@[native code]
+@sim/bench/diag/ownsizes.js:48:60
+forEach@[native code]
+@sim/bench/diag/ownsizes.js:43:24
+forEach@[native code]
+global code@sim/bench/diag/ownsizes.js:42:18

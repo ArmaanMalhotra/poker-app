@@ -1,8 +1,8 @@
 /* Elite tier: near-equilibrium play with a thin, safe layer of exploitation and "elite" psychology.
    (Research notes: research/elite_ai_techniques.md, gto_reference_numbers.md, elite_psychology.md.)
 
-   Table size: the preflop charts are 5-max; at 6-10 handed tables the last five seats use them and the earlier
-              seats are handled by the fallback (see extraSeats / pfHistory).
+   Table size: 5-max charts at 3-5 seats, 6-max at 6, 9-max at 7-10 (lazy-loaded from js/ai/pf/; spare early seats
+              are absorbed by the first folds, see pfSize / pfHistory).
    Preflop  - an equilibrium for the 5-max preflop game solved offline by external-sampling MCCFR at 11 stack
               depths (no ante) and 8 depths (big-blind ante), sim/solve_preflop.js -> js/ai/elite_preflop.js.
               Depths are interpolated; an opponent's off-tree raise size is mapped onto the neighbouring tree
@@ -13,7 +13,9 @@
               solver (js/ai/solver.js) over both players' ranges. Ranges are tracked Pluribus-style: every action
               multiplies the actor's range by the probability the solved strategy takes that action with each
               hand, blended (safely, by sample size) with the HUD-stat model of how that player really plays,
-              plus a small uniform floor. Multiway pots fall back to the regular hand-reading engine, run with
+              plus a small uniform floor. Stage 2.2 (CONFIG.search): depth-limited leaves with four continuation
+              strategies per player, safe (gadget) re-solving after off-tree bets, and a 3-player solve rooted at the
+              start of the street for 3-way pots; 4+ way pots fall back to the regular hand-reading engine, run with
               Elite accuracy.
    Exploitation is always a capped deviation from equilibrium (restricted-Nash-response style fold-frequency lock
    inside the solver; range blending), scaled by each archetype's exploitWeight and by how much it has seen.
@@ -40,21 +42,58 @@
     // Stage 1: 230 -> 300 (pruning cost and the over-folding it caused, research/elite-diagnosis.md "Stage 1").
     maxHands: 300, obsHandsFrac: 0.85, flopRunouts: 49,
     resid: 30,
-    uniformFloor: 0.015               // "mix 1-3% uniform into opponent ranges" (safety against range collapse)
+    uniformFloor: 0.015,              // "mix 1-3% uniform into opponent ranges" (safety against range collapse)
+    pfN: true                         // Stage 2.1: 6/9/10-max preflop charts (false = 5-max chart + seat mapping only)
   };
 
   /* ------------------------------------------------------------------ preflop chart lookup */
   var DIG = '0123456789abcdefghijklmnopqrstuvwxyz';
   var cache = {};
-  function table(ante) { var PF = P.ElitePreflop; return PF ? (ante ? PF.ante : PF.noante) : null; }
+  /* Stage 2.1: n-max charts (6, 9, 10-max; sim/solve_preflop.js n=..) live in js/ai/pf/pf<K><a|n><depth>.js, one file per
+     table size / ante / depth, loaded on demand by a script tag (works on file:// and on the site; plain load() under
+     jsc, which is synchronous, so sims stay deterministic). Until a file arrives the embedded 5-max chart is used with
+     the seat mapping below. P.ElitePreflopIndex (in elite_preflop.js) lists the solved depths. */
+  var PFN_BASE = (function () {
+    try { var cs = typeof document !== 'undefined' && document.currentScript; if (cs && cs.src) return cs.src.replace(/[^\/]*$/, '') + 'pf/'; } catch (e) { /* not a browser */ }
+    return 'js/ai/pf/';
+  })();
+  var pfnPending = {};
+  function pfnEntry(K, ante, depth) { // the loaded table for (size, ante, depth), or null (and a load is started)
+    var id = K + (ante ? 'a' : 'n') + depth, S = P.ElitePreflopN || (P.ElitePreflopN = {});
+    if (S[id] || pfnPending[id]) return S[id] || null;
+    pfnPending[id] = 1;
+    var file = PFN_BASE + 'pf' + id + '.js';
+    try {
+      if (typeof document !== 'undefined' && document.createElement) {
+        var el = document.createElement('script'); el.src = file; el.async = true;
+        (document.head || document.documentElement).appendChild(el);
+      } else if (typeof load === 'function') load(file);
+    } catch (e) { /* missing file: stay on the 5-max chart */ }
+    return S[id] || null;
+  }
+  function pfnDepths(K, ante) { var I = P.ElitePreflopIndex, e = I && I[K]; return e ? e[ante ? 'a' : 'n'] || null : null; }
+  function table(ante, K) {
+    if (K && K !== 5) { // a sparse view of the depths loaded so far
+      var ds = pfnDepths(K, ante), o = {}, S = P.ElitePreflopN || {};
+      if (ds) ds.forEach(function (d) { var e = S[K + (ante ? 'a' : 'n') + d]; if (e) o[d] = e; });
+      return Object.keys(o).length ? o : null;
+    }
+    var PF = P.ElitePreflop; return PF ? (ante ? PF.ante : PF.noante) : null;
+  }
   function depthsOf(tb) { return Object.keys(tb).map(Number).sort(function (a, b) { return a - b; }); }
-  function decode(ante, depth, key) {
-    var ck = (ante ? 'a' : 'n') + depth + ':' + key;
+  function decode(ante, depth, key, K) {
+    K = K || 5;
+    var ck = (K !== 5 ? K : '') + (ante ? 'a' : 'n') + depth + ':' + key;
     if (cache[ck] !== undefined) return cache[ck];
-    var tb = table(ante), d = tb && tb[depth], n = d && d.nodes[key];
-    if (!n) { cache[ck] = null; return null; }
+    var d = K !== 5 ? pfnEntry(K, ante, depth) : (table(ante) || {})[depth], n = d && d.nodes[key];
+    if (!n) { if (d) cache[ck] = null; return null; }
     var acts = n[0].split(' ').map(function (s) { return { t: s[0], to: s.length > 1 ? +s.slice(1) : 0 }; });
     var A = acts.length, pr = new Float32Array(169 * A), s = n[1];
+    if (s.indexOf('.') >= 0) { // n-max files: run-length coded ("<class token>.<repeat count in base 36>")
+      var ex = '', i = 0, tk = '';
+      while (i < s.length) { if (s[i] === '.') { for (var r = DIG.indexOf(s[i + 1]); r > 1; r--) ex += tk; i += 2; } else { tk = s.substr(i, A - 1); ex += tk; i += A - 1; } }
+      s = ex;
+    }
     for (var c = 0; c < 169; c++) {
       var left = 1;
       for (var a = 0; a < A - 1; a++) { var q = DIG.indexOf(s[c * (A - 1) + a]) / 35; pr[c * A + a] = q; left -= q; }
@@ -65,14 +104,20 @@
   }
   /* strategy at a tree key for a stack depth: interpolated in log-depth between the two nearest solved depths.
      returns {acts:[t...], probs(cls)->{f,c,r,a}, open,...} or null */
-  function chart(ante, effBB, key) {
-    var tb = table(ante);
+  function chart(ante, effBB, key, K) {
+    K = K || 5;
+    if (K !== 5) { // ask for the two solved depths around effBB first, so they are what gets used once loaded
+      var all = pfnDepths(K, ante) || [], j0;
+      for (j0 = 0; j0 < all.length && all[j0] < effBB; j0++);
+      pfnEntry(K, ante, all[Math.min(j0, all.length - 1)]); if (j0 > 0) pfnEntry(K, ante, all[j0 - 1]);
+    }
+    var tb = table(ante, K);
     if (!tb) return null;
     var ds = depthsOf(tb), lo = ds[0], hi = ds[ds.length - 1], k;
     for (k = 0; k < ds.length; k++) { if (ds[k] <= effBB) lo = ds[k]; if (ds[k] >= effBB) { hi = ds[k]; break; } }
     if (effBB <= ds[0]) lo = hi = ds[0];
     if (effBB >= ds[ds.length - 1]) lo = hi = ds[ds.length - 1];
-    var A = decode(ante, lo, key), B = decode(ante, hi, key);
+    var A = decode(ante, lo, key, K), B = decode(ante, hi, key, K);
     if (!A && !B) return null;
     if (!A) A = B; if (!B) B = A;
     var w = lo === hi ? 0 : (Math.log(effBB) - Math.log(lo)) / (Math.log(hi) - Math.log(lo));
@@ -90,35 +135,69 @@
     };
   }
 
-  /* Table size. The solved tree is 5-max (UTG, CO, BTN, SB, BB). With fewer than 5 dealt in, the missing seats are
-     folds in front. With more than 5 (6-10 handed), the LAST five seats in preflop order (UTG-equivalent .. BB)
-     map onto the tree and the earlier "extra" seats sit in front of it: their folds are dropped, and any voluntary
-     action by one of them takes the hand off the tree. extraSeats(h) = those early seats, in action order. */
-  function extraSeats(h) {
+  /* Table size (Stage 2.1). Chart size K for a hand with n dealt in: 3-5 -> the embedded 5-max chart; 6 -> 6-max;
+     7-9 -> 9-max; 10 -> 10-max (else 9-max). While an n-max file is still loading (or with CONFIG.pfN off) the 5-max
+     chart is used. With n < K the missing seats are folds in front (UTG.. of a 9-max table folded; exact up to the
+     card removal of the folded hands). With n > K there are n-K "spare" seats: the first n-K folds (or open-limps,
+     kept as dead money) by non-blind seats are absorbed, as if those players had never been dealt in, and every
+     other seat takes the next chart seat in order. So an early-seat open maps onto the chart's first open (UTG) and
+     everyone behind stays on the chart; only a line with more than K-2 non-blind entrants before n-K folds (a
+     non-blind seat would need a blind's chart seat) is off the tree. When all spare seats fold first this is the old
+     "extra seats' folds are dropped" mapping. extraSeats(h, K) = the first n-K seats in action order: when one of
+     them is first in (nobody has entered yet) it uses the fallback, as before. */
+  function seatOrder(h) {
     var N = h.p.length, order = [], k, s;
     for (k = 1; k <= N; k++) { s = (h.bbSeat + k) % N; if (h.p[s].inHand) order.push(s); } // UTG first .. BB last
-    return order.length > 5 ? order.slice(0, order.length - 5) : [];
+    return order;
   }
-  /* preflop action tokens so far, as the solved tree sees them (missing seats = folds in front);
-     null when an extra early seat (6+ handed) has acted voluntarily: the line is off the solved tree */
+  function extraSeats(h, K) { var order = seatOrder(h), k = K || 5; return order.length > k ? order.slice(0, order.length - k) : []; }
+  function pfnPrefetch(K, ante, effBB) { // the two solved depths around effBB
+    var all = pfnDepths(K, ante) || [], j;
+    if (!all.length) return;
+    for (j = 0; j < all.length && all[j] < effBB; j++);
+    pfnEntry(K, ante, all[Math.min(j, all.length - 1)]); if (j > 0) pfnEntry(K, ante, all[j - 1]);
+  }
+  function pfSize(state) {
+    var h = state.hand, n = 0, i, ante = state.ante > 0;
+    for (i = 0; i < h.p.length; i++) if (h.p[i].inHand) n++;
+    if (n <= 5 || CONFIG.pfN === false) return 5;
+    var want = n === 6 ? [6] : n <= 9 ? [9] : [10, 9];
+    for (var w = 0; w < want.length; w++) {
+      var K = want[w];
+      if (!pfnDepths(K, ante)) continue;
+      for (i = 0; i < h.p.length; i++) if (h.p[i].inHand) pfnPrefetch(K, ante, h.startStacks[i] / state.bb);
+      if (table(ante, K)) return K;
+    }
+    return 5;
+  }
+  /* preflop action tokens so far, as the solved tree sees them (see above); toks.K = chart size, toks.spare = spare
+     seats not yet absorbed, toks.entered = someone has voluntarily entered. null when the line is off the tree. */
   function pfHistory(state) {
-    var h = state.hand, n = 0, i, N = h.p.length;
-    for (i = 0; i < N; i++) if (h.p[i].inHand) n++;
-    var toks = [], extra = extraSeats(h), off = false;
-    for (i = 0; i < 5 - n; i++) toks.push({ t: 'f', seat: -1 });
+    var h = state.hand, K = pfSize(state), n = seatOrder(h).length, i;
+    var toks = [], off = false, spare = Math.max(0, n - K), nb = Math.max(0, K - n), seen = {}, entered = false, mapped = false;
+    for (i = 0; i < K - n; i++) toks.push({ t: 'f', seat: -1 });
     h.actions.forEach(function (a) {
       if (off || a.street !== 0 || a.seat < 0) return;
       if (a.type === 'sb' || a.type === 'bb' || a.type === 'ante' || a.type === 'return' || a.type === 'deal') return;
-      if (extra.indexOf(a.seat) >= 0) { if (a.type !== 'fold') off = true; return; }
       var t = a.type === 'fold' ? 'f' : (a.type === 'call' || a.type === 'check') ? 'c' : (a.allIn ? 'a' : 'r');
       // open-limps (not in the solved tree, where only the SB may limp): treat the limper as dead money and
       // play on as if it had folded (isolation raises are sized up per limper in raiseSize())
-      var limp = t === 'c' && a.raiseNum === 0 && a.seat !== h.sbSeat && a.seat !== h.bbSeat;
-      toks.push({ t: limp ? 'f' : t, limp: limp, seat: a.seat, to: a.to, pot: a.pot, cur: a.to - (a.add || 0), stack: h.startStacks[a.seat], facing: a.facing, raiseNum: a.raiseNum });
+      var limp = t === 'c' && a.raiseNum === 0 && a.seat !== h.sbSeat && a.seat !== h.bbSeat, ghost = false;
+      if (n > K && !seen[a.seat] && a.seat !== h.sbSeat && a.seat !== h.bbSeat) { // first action of a non-blind seat
+        seen[a.seat] = 1;
+        if (spare > 0 && (t === 'f' || limp)) { spare--; if (t === 'f') return; ghost = mapped = true; } // absorbed
+        else if (nb >= K - 2) { off = true; return; } // would need a blind's chart seat
+        else { nb++; if (spare > 0) mapped = true; } // an entrant ahead of an unabsorbed spare seat: shifted onto the chart
+      }
+      if (t !== 'f') entered = true;
+      toks.push({ t: limp ? 'f' : t, limp: limp, ghost: ghost, seat: a.seat, to: a.to, pot: a.pot, cur: a.to - (a.add || 0), stack: h.startStacks[a.seat], facing: a.facing, raiseNum: a.raiseNum });
     });
-    return off ? null : toks;
+    if (off) return null;
+    toks.K = K; toks.spare = spare; toks.entered = entered; toks.mapped = mapped;
+    return toks;
   }
-  function key(toks, upto) { var s = ''; for (var i = 0; i < upto; i++) s += toks[i].t; return s; }
+  function key(toks, upto) { var s = ''; for (var i = 0; i < upto; i++) if (!toks[i].ghost) s += toks[i].t; return s; } // absorbed limpers have no chart seat
+  function bbVsLimpKey(K) { var s = ''; for (var i = 0; i < K - 2; i++) s += 'f'; return s + 'c'; }
 
   /* pseudo-harmonic mapping: probability that a bet of x (pot fractions) is treated as the smaller size a (vs b) */
   function harmonic(a, b, x) {
@@ -129,14 +208,14 @@
   /* Strategy for a class at preflop decision index `upto` of the history (the decision *after* toks[0..upto-1]).
      If the last opponent raise was a non-standard size, blend the "raise" and "all-in" branches. */
   function pfStrategyAt(state, toks, upto, cls, effBB, ante) {
-    var k0 = key(toks, upto), base = chart(ante, effBB, k0);
+    var K = toks.K || 5, k0 = key(toks, upto), base = chart(ante, effBB, k0, K);
     // find the most recent aggressive token before upto
     var j = -1;
     for (var q = upto - 1; q >= 0; q--) if (toks[q].t === 'r' || toks[q].t === 'a') { j = q; break; }
     if (j < 0 || toks[j].seat < 0) return base ? base.probs(cls) : null;
     var tk = toks[j], bb = state.bb;
     // tree sizes at the node where that raise happened
-    var parent = chart(ante, effBB, key(toks, j));
+    var parent = chart(ante, effBB, key(toks, j), K);
     if (!parent) return base ? base.probs(cls) : null;
     var Ntree = parent.near, rAct = null;
     Ntree.acts.forEach(function (a) { if (a.t === 'r') rAct = a; });
@@ -144,9 +223,9 @@
     var potBefore = Math.max(1, tk.pot) / bb, curBefore = tk.cur / bb, x = (tk.to / bb - curBefore) / potBefore;
     var jamTo = tk.stack / bb, B = (jamTo - curBefore) / potBefore;
     var A = rAct ? (rAct.to - curBefore) / potBefore : null;
-    var alt = toks.slice(0, upto).map(function (t) { return { t: t.t }; });
+    var alt = toks.slice(0, upto).map(function (t) { return { t: t.t, ghost: t.ghost }; });
     alt[j].t = tk.t === 'r' ? 'a' : 'r';
-    var other = chart(ante, effBB, key(alt, upto));
+    var other = chart(ante, effBB, key(alt, upto), K);
     if (A === null || A >= B) return base ? base.probs(cls) : (other ? other.probs(cls) : null);
     var wR = clamp(harmonic(Math.max(0, A), B, x), 0, 1); // weight on the "standard raise" branch (a valid mixture)
     if (P.EliteDiag && cls === 0) (P.EliteDiag.pfmap = P.EliteDiag.pfmap || []).push({ hand: state.hand.id, upto: upto, x: x, A: A, B: B, wR: wR, t: tk.t, seat: tk.seat, effBB: effBB, to: tk.to / bb, cur: tk.cur / bb, pot: potBefore, rTo: rAct ? rAct.to : null, jamTo: jamTo, facing: (tk.facing || 0) / bb, key: key(toks, j) });
@@ -161,7 +240,7 @@
   /* equilibrium preflop range of a seat implied by its actions (class weights), or null if off the tree */
   function pfRangeOf(state, seat, effBB, ante) {
     var toks = pfHistory(state), w = new Float32Array(169), c, any = false;
-    if (!toks) return null; // off the tree (an extra early seat acted at a 6+ handed table)
+    if (!toks) return null; // off the tree
     for (c = 0; c < 169; c++) w[c] = 1;
     for (var i = 0; i < toks.length; i++) {
       if (toks[i].seat !== seat) continue;
@@ -255,6 +334,42 @@
   }
 
   /* ------------------------------------------------------------------ postflop solving */
+  /* Stage 2.2 postflop search (research/elite-diagnosis.md, "Stage 2.2"). Each piece can be switched off here.
+     leaf     depth-limited leaves of heads-up solves: 'k4' = four continuation strategies per player (Pluribus),
+              'eq' = the Stage 1 check-down leaf; obsLeaf the same for observation solves
+     k4FlopMinBB  flop solves use k4 leaves only when the smaller stack (behind + in front) is at least this many big
+              blinds; below it the check-down leaf (measured: k4 helps on every turn and on 50-100bb flops, hurts on 20bb
+              flops at every SPR)
+     deepen   iterative deepening for flop decisions that use the check-down leaf (shallow stacks): after the check-down solve, a flop+turn solve (deepTurns
+              sampled turn cards, k4 leaves at the turn end, deepHands per side) replaces it once it has deepMin iterations
+              (P.Solver.search). Promising in the reference test at 20bb but not benched: off.
+     msMul    wall-clock budget multiplier for heads-up solves with k4 leaves (k4 leaves cost about 2x per iteration)
+     safe     safe re-solving after an opponent's bet/raise: 'offtree' = only when the size is off Elite's tree,
+              'all' = every bet/raise, 'off' = plain (unsafe) Bayesian re-solve as in Stage 1
+     ownSizes extra sizes for Elite's OWN root options (null = the standard tree)
+     three    3-way pots: depth-limited 3-player solve (Solver3) instead of the brain.js fallback
+     iterCap  deterministic bench caps (Poker.EliteBench): iterations per street of each solve kind, medians reached at
+              browser settings (sim/bench/diag/iters.js; see the diagnosis doc) */
+  var SEARCH = CONFIG.search = {
+    leaf: 'k4', obsLeaf: 'k4', msMul: 1.9, k4FlopMinBB: 35,
+    deepen: false, deepTurns: 5, deepHands: 150, deepMin: 8, deepIters: { 1: 40 },
+    safe: 'offtree', safeTol: 0.05,
+    ownSizes: null,
+    three: true, threeLeaf: 'k4', threeHands: 100, threeResid: 10, threeRunouts: 10, threeRivers: 12, threeMsMul: 1.9, threeMinIters: 12,
+    iterCap: { decide: { 1: 180, 2: 220, 3: 260 }, obs: { 1: 110, 2: 140, 3: 150 }, decide3: { 1: 30, 2: 60, 3: 260 } }
+  };
+  /* beliefs at the start of the current street (for round-start rooted 3-way solves): taken before the street's first
+     action is applied, which is the first preAct / decision of the street */
+  function streetSnap(hb, h) {
+    if (hb.snapStreet === h.street || !hb.b) return;
+    hb.snapStreet = h.street; hb.snap = hb.b.map(function (w) { return w ? Float32Array.from(w) : null; });
+  }
+  /* the leaf used by a heads-up solve of this node; with 'eq' the k4 wall-clock multiplier is taken back */
+  function leafFor(mode, spec) {
+    if (mode !== 'k4' || spec.board.length !== 3) return mode;
+    return Math.min(spec.stacks[0] + spec.bets[0], spec.stacks[1] + spec.bets[1]) >= SEARCH.k4FlopMinBB * (spec.bb || 50) ? 'k4' : 'eq';
+  }
+  function setLeaf(mode, spec) { spec.leaf = leafFor(mode, spec); if (spec.leaf === 'eq' && mode === 'k4' && spec.msBudget) spec.msBudget /= SEARCH.msMul; }
   function hu(h) { var L = liveIn(h); return L.length === 2 ? L : null; }
   function oopIp(h, two) {
     var N = h.p.length, a = two[0], b = two[1], da = (a - h.btn + N - 1) % N, db = (b - h.btn + N - 1) % N; // seat after button acts first
@@ -306,8 +421,25 @@
       bb: st.bb, noRaise: !L.canRaise, rng: new P.RNG((game.botSeed ^ (h.id * 2654435761) ^ (h.actions.length * 97)) >>> 0)
     };
     if (lockFor) spec.lock = { player: 1 - me, shift: foldShift(game.world(), lockFor, opp) };
-    var sol = P.Solver.solve(spec);
-    sol.me = me; sol.seats = oi; sol.actionIndex = h.actions.length; sol.forced = !!forceOwn;
+    setLeaf(SEARCH.leaf, spec);
+    var own = SEARCH.ownSizes && SEARCH.ownSizes[h.street];
+    if (own) spec.rootSizes = own;
+    // safe re-solving: the opponent's last action was a bet/raise we observed; its whole prior range may "enter" (take that
+    // action) or opt out at the value of its best in-tree alternative from the observation solve (Resolve gadget)
+    var sf = hb.safe;
+    if (sf && sf.idx === h.actions.length && sf.seat === opp && SEARCH.safe !== 'off' && (SEARCH.safe === 'all' || sf.off)) {
+      var alt = new Float64Array(NC); for (var k = 0; k < NC; k++) alt[k] = sf.alt[k] + sf.added;
+      spec.ranges = me === 0 ? [ranges[0], sf.prior] : [sf.prior, ranges[1]];
+      spec.gadget = { p: 1 - me, alt: alt };
+    }
+    var sol;
+    if (SEARCH.deepen && h.street === 1 && spec.leaf === 'eq' && L.toCall >= 0) {
+      var B = game.bench || P.EliteBench, ms0 = spec.msBudget;
+      spec.msBudget = 0;
+      sol = P.Solver.search(spec, [{ iters: iters, frac: 0.35 }, { depth: 1, leaf: 'k4', chanceN: { 2: SEARCH.deepTurns }, sizesBy: { 2: { bet: [0.5, 1.0], raise: [3.0] } }, maxHands: SEARCH.deepHands,
+        resid: Math.round(SEARCH.deepHands / 10), iters: B && B.iterCap ? Math.round(SEARCH.deepIters[1] * (B.capScale || 1)) : 100000, min: SEARCH.deepMin }]).run(B && B.iterCap ? 0 : ms0 * SEARCH.msMul);
+    } else sol = P.Solver.solve(spec);
+    sol.me = me; sol.seats = oi; sol.actionIndex = h.actions.length; sol.forced = !!forceOwn; sol.safe = !!spec.gadget;
     return sol;
   }
 
@@ -336,6 +468,7 @@
     var actor = h.toAct, two = hu(h);
     var hb = handBeliefs(game);
     if (!hb.b) return null;
+    streetSnap(hb, h);
     var pend = { actor: actor, two: !!two };
     if (two) {
       var L = En.legal(st), extra = action.type === 'raise' ? [Math.min(action.to, L.maxTo)] : null, sol = null;
@@ -346,6 +479,7 @@
       if (sol) {
         var a = matchAction(sol, action, En.legal(st));
         if (a >= 0) pend.lik = actionLikelihood(sol, a, h.board);
+        if (a >= 0 && actor !== game.seat && action.type === 'raise' && SEARCH.safe !== 'off') pend.safe = safeInfo(sol, a, action, L, h, actor);
       }
     }
     var tw = game.tracker && game.tracker.w[actor];
@@ -378,6 +512,21 @@
     }
     return lik;
   }
+  /* safe re-solving data for an observed bet/raise (action index a of the observation solve): the actor's prior range,
+     and per combo the value (chips relative to the actor's node, per unit of compatible mass) of its best other root
+     action - what the hand was guaranteed without taking this one. off = the size is not one of the tree's sizes. */
+  function safeInfo(sol, a, action, L, h, actor) {
+    var ev = sol.rootActionEVs(), R = sol.tree.root, Hh = sol.H[R.p], alt = new Float64Array(NC), k, x, best;
+    var bestH = new Float64Array(Hh.n);
+    for (x = 0; x < Hh.n; x++) { best = -1e18; for (k = 0; k < R.acts.length; k++) if (k !== a && ev[k][x] > best) best = ev[k][x]; bestH[x] = best; }
+    for (k = 0; k < NC; k++) alt[k] = Hh.map[k] >= 0 ? bestH[Hh.map[k]] : 0;
+    var sp = {}, q; for (q in sol.spec) sp[q] = sol.spec[q];
+    sp.extraTo = null; sp.leaf = 'eq';
+    var tos = P.Solver.buildTree(sp).root.acts.filter(function (A) { return A.kind !== 'fold' && A.kind !== 'check' && A.kind !== 'call'; }).map(function (A) { return A.to; });
+    var to = Math.min(action.to, L.maxTo), dmin = 1e18;
+    tos.forEach(function (t) { dmin = Math.min(dmin, Math.abs(t - to)); });
+    return { seat: actor, prior: null, alt: alt, added: to - h.p[actor].bet, off: dmin > SEARCH.safeTol * L.pot, dist: dmin / Math.max(1, L.pot) };
+  }
   function solveForExtra(game, actor, extra) {
     var st = game.state, h = st.hand, L = En.legal(st), two = hu(h), hb = handBeliefs(game);
     if (!two || !hb.b) return null;
@@ -390,6 +539,7 @@
       maxHands: Math.round(CONFIG.maxHands * CONFIG.obsHandsFrac), resid: CONFIG.resid, flopRunouts: CONFIG.flopRunouts, bb: st.bb, noRaise: !L.canRaise, extraTo: extra,
       rng: new P.RNG((game.botSeed ^ (h.id * 2246822519) ^ (h.actions.length * 31)) >>> 0)
     };
+    setLeaf(SEARCH.obsLeaf, spec);
     return P.Solver.solve(spec);
   }
   function scale(game) { return Math.max(0.15, Math.min(1, game.trialScale || 1)); }
@@ -397,17 +547,21 @@
   function budget(game, kind, street, frac) {
     var B = game.bench || P.EliteBench, f = frac || 1;
     if (B && B.iterCap) {
-      var caps = B.iterCap === true ? CONFIG.iterCap : B.iterCap, c = caps[kind] && caps[kind][street];
-      return { iters: Math.max(1, Math.round((c || CONFIG.iterCap[kind][street]) * f * (B.capScale || 1))), ms: 0 };
+      var caps = B.iterCap === true ? SEARCH.iterCap : B.iterCap, c = caps[kind] && caps[kind][street];
+      return { iters: Math.max(1, Math.round((c || SEARCH.iterCap[kind][street]) * f * (B.capScale || 1))), ms: 0 };
     }
     var sc = scale(game);
-    return kind === 'obs' ? { iters: Math.round(CONFIG.obsIters * sc * f), ms: CONFIG.obsMsBudget * sc * f } : { iters: Math.round(CONFIG.iters * sc * f), ms: CONFIG.msBudget * sc * f };
+    if (kind === 'decide3') return { iters: Math.round(CONFIG.iters * 2 * sc * f), ms: CONFIG.msBudget * SEARCH.threeMsMul * sc * f };
+    var mm = (kind === 'obs' ? SEARCH.obsLeaf : SEARCH.leaf) === 'k4' ? SEARCH.msMul : 1;
+    return kind === 'obs' ? { iters: Math.round(CONFIG.obsIters * sc * f), ms: CONFIG.obsMsBudget * mm * sc * f } : { iters: Math.round(CONFIG.iters * sc * f), ms: CONFIG.msBudget * mm * sc * f };
   }
 
   function postAct(game, pend) {
     if (!pend) return;
     var hb = handBeliefs(game), s = pend.actor, h = game.state.hand;
     if (!hb.b || !hb.b[s]) return;
+    hb.safe = null;
+    if (pend.safe && !h.p[s].folded) { pend.safe.prior = Float32Array.from(hb.b[s]); pend.safe.idx = h.actions.length; hb.safe = pend.safe; } // prior = belief before this action
     if (h.p[s].folded) { hb.b[s] = null; return; }
     var w = hb.b[s], trA = game.tracker && game.tracker.w[s], k;
     var alpha = s === game.seat ? 0 : exploitAlpha(game.world(), s, 0.4);
@@ -445,15 +599,15 @@
     var st = game.state, h = st.hand, L = En.legal(st), seat = bot.seat, bb = st.bb;
     var hole = h.holes[seat], cls = C.classOf(hole[0], hole[1]), ante = st.ante > 0;
     var effBB = effStack(st, seat) / bb;
-    // extra early seat at a 6+ handed table: not on the 5-max tree -> reads engine (fallback)
-    if (extraSeats(h).indexOf(seat) >= 0) { notes.push('early seat outside the 5-max chart'); tag('pre:fallback:early-seat'); return null; }
     var toks = pfHistory(st);
-    if (!toks) { tag('pre:fallback:extra-seat-entered'); return null; } // an extra early seat entered the pot: off the solved tree
+    if (!toks) { tag('pre:fallback:extra-seat-entered'); return null; } // too many early entrants to map onto the chart
+    // a spare early seat (more dealt in than the chart has seats), first in: reads engine (fallback)
+    if (toks.spare > 0 && !toks.entered && seat !== h.sbSeat && seat !== h.bbSeat) { notes.push('early seat outside the ' + toks.K + '-max chart'); tag('pre:fallback:early-seat'); return null; }
     var facingAllIn = L.toCall > 0 && (L.toCall >= L.stack || !L.canRaise && othersAllIn(h, seat));
     if (facingAllIn || lastAggAllIn(h)) { var aic = allInCall(bot, game, cls, notes) || null; tag(aic ? 'pre:allin-call' : 'pre:fallback:allin-noranges'); return aic; }
     var pr = pfStrategyAt(st, toks, toks.length, cls, effBB, ante);
     var limpers = toks.filter(function (t) { return t.limp; }).length;
-    if (!pr && seat === h.bbSeat && L.toCall === 0 && limpers) { pr = (chart(ante, effBB, 'fffc') || { probs: function () { return null; } }).probs(cls); tag('pre:chart:bb-vs-limp'); }
+    if (!pr && seat === h.bbSeat && L.toCall === 0 && limpers) { pr = (chart(ante, effBB, bbVsLimpKey(toks.K), toks.K) || { probs: function () { return null; } }).probs(cls); tag('pre:chart:bb-vs-limp'); }
     if (!pr) { tag('pre:fallback:off-tree'); return null; } // off the solved tree (odd lines): caller falls back to the reads engine
     if (limpers && L.toCall > 0 && h.raises === 0) { pr.f += pr.c; pr.c = 0; } // never over-limp
     if (limpers) notes.push(limpers + ' limper' + (limpers > 1 ? 's' : '') + ' treated as dead money');
@@ -471,9 +625,10 @@
     var tot = 0; keys.forEach(function (t) { tot += pr[t] || 0; });
     if (tot <= 0) { tag('pre:fallback:no-legal-mass'); return null; }
     if (P.EliteDiag && !P.EliteDiag.path) tag(limpers ? 'pre:chart:limpers' : 'pre:chart');
+    if (P.EliteDiag) { P.EliteDiag.pfK = toks.K; P.EliteDiag.pfMapped = toks.mapped; }
     var probs = keys.map(function (t) { return (pr[t] || 0) / tot; });
     var t = keys[sample(probs, rng)];
-    notes.push('chart ' + Math.round(effBB) + 'bb');
+    notes.push('chart ' + (toks.K !== 5 ? toks.K + '-max ' : '') + Math.round(effBB) + 'bb');
     var out = { probs: {}, cls: t };
     keys.forEach(function (k, i) { out.probs[k === 'f' ? 'fold' : k === 'c' ? (L.toCall > 0 ? 'call' : 'check') : k === 'r' ? 'raise' : 'allin'] = probs[i]; });
     if (t === 'f') out.action = { type: 'fold' };
@@ -524,7 +679,7 @@
 
   /* the tree's raise size, applied to the real situation */
   function raiseSize(st, h, seat, toks, effBB, ante) {
-    var bb = st.bb, ch = chart(ante, effBB, key(toks, toks.length)), d = ch ? ch.near : null;
+    var bb = st.bb, ch = chart(ante, effBB, key(toks, toks.length), toks.K), d = ch ? ch.near : null;
     var level = 0; toks.forEach(function (t) { if (t.t === 'r' || t.t === 'a') level++; });
     var cur = h.currentBet;
     if (level === 0) {
@@ -606,7 +761,11 @@
 
   function postflopDecide(bot, game, rng, notes) {
     var st = game.state, h = st.hand, L = En.legal(st), two = hu(h);
-    if (!two) { tag('post:fallback:multiway'); return null; }
+    if (!two) {
+      var nLive = liveIn(h).length;
+      if (nLive === 3 && SEARCH.three) return decide3(bot, game, rng, notes);
+      tag(nLive >= 4 ? 'post:fallback:multiway4' : 'post:fallback:multiway'); return null;
+    }
     var bd = budget(game, 'decide', h.street);
     var sol = solveFor(game, bot.seat, bd.iters, bd.ms, bot, false), pub = sol;
     if (!sol) { tag('post:fallback:no-beliefs'); return null; }
@@ -618,7 +777,7 @@
       probs = sol && sol.rootProbs(combo);
     }
     if (!probs) { tag('post:fallback:combo-pruned'); return null; }
-    tag(forced ? 'post:solver:forced' : 'post:solver');
+    tag((forced ? 'post:solver:forced' : 'post:solver') + (sol.safe ? ':safe' : ''));
     var rawProbs = probs.slice();
     var acts = sol.tree.root.acts, mods = gearMods(bot), lean = (bot.p.aggTilt || 0) + (mods.aggr - 1);
     if (lean) {
@@ -635,7 +794,59 @@
     else if (A.kind === 'check' || A.kind === 'call') out.action = { type: L.toCall > 0 ? 'call' : 'check' };
     else out.action = { type: 'raise', to: legalTo(L, A.to) };
     out.frac = A.to ? (A.to - L.myBet) / Math.max(1, L.pot) : 0;
-    out.solverInfo = { raw: rawProbs.map(function (p) { return +p.toFixed(3); }), it: sol.t, ms: sol.ms, hands: [sol.H[0].n, sol.H[1].n], forced: forced };
+    out.solverInfo = { raw: rawProbs.map(function (p) { return +p.toFixed(3); }), it: sol.t, ms: sol.ms, hands: [sol.H[0].n, sol.H[1].n], forced: forced, safe: !!sol.safe };
+    return out;
+  }
+
+  /* 3-way pot: depth-limited 3-player solve rooted at the start of the street (Solver3), the street's actions replayed.
+     Ranges = beliefs at the start of the street; the bot's own combo is forced in (decision only, never an observation). */
+  function decide3(bot, game, rng, notes) {
+    var st = game.state, h = st.hand, L = En.legal(st), N = h.p.length, live = liveIn(h), k, i;
+    for (i = 0; i < live.length; i++) if (h.p[live[i]].allIn || st.seats[live[i]].stack === 0) { tag('post:fallback:multiway-allin'); return null; }
+    var hb = handBeliefs(game);
+    if (!hb.b) { tag('post:fallback:no-beliefs'); return null; }
+    streetSnap(hb, h);
+    var order = live.slice().sort(function (a, b) { return ((a - h.btn + N - 1) % N) - ((b - h.btn + N - 1) % N); });
+    var ranges = order.map(function (s) { return hb.snap && hb.snap[s] ? hb.snap[s] : hb.b[s]; });
+    if (ranges.some(function (r) { return !r; })) { tag('post:fallback:no-beliefs'); return null; }
+    for (k = h.actions.length - 1; k >= 0 && h.actions[k].type !== 'deal'; k--);
+    var path = [], off = false;
+    for (i = k + 1; i < h.actions.length; i++) {
+      var a = h.actions[i];
+      if (a.seat < 0 || a.type === 'return') continue;
+      if (order.indexOf(a.seat) < 0) { if (a.type === 'bet' || a.type === 'raise') off = true; continue; } // a player who has since folded: dead money
+      path.push({ kind: a.type === 'bet' || a.type === 'raise' ? 'raise' : a.type, to: a.to });
+    }
+    if (off) { tag('post:fallback:3way-offpath'); return null; }
+    var eff = Math.min.apply(null, order.map(function (s) { return st.seats[s].stack + h.p[s].bet; }));
+    var pot0 = L.pot; order.forEach(function (s) { pot0 -= h.p[s].bet; });
+    var me = order.indexOf(bot.seat), must = [-1, -1, -1], hole = h.holes[bot.seat], combo = C.comboIndex(hole[0], hole[1]);
+    must[me] = combo;
+    var bd = budget(game, 'decide3', h.street);
+    var spec = { board: h.board.slice(), pot: pot0, bets: [0, 0, 0], stacks: [eff, eff, eff], toAct: 0, ranges: ranges, must: must, path: path,
+      maxHands: SEARCH.threeHands, resid: SEARCH.threeResid, leaf: SEARCH.threeLeaf === 'k4' && (h.street !== 1 || eff >= SEARCH.k4FlopMinBB * st.bb) ? 'k4' : 'eq', flopRunouts: SEARCH.threeRunouts, rivers: SEARCH.threeRivers, bb: st.bb,
+      iters: bd.iters, msBudget: bd.ms, rng: new P.RNG((game.botSeed ^ (h.id * 2654435761) ^ (h.actions.length * 193)) >>> 0) };
+    if (P.EliteDiag) { P.EliteDiag.kind = 'decide3'; P.EliteDiag.combo = combo; }
+    var sol = P.Solver.solve3(spec), cur = sol.tree.cur;
+    if (!cur || cur.p !== me) { tag('post:fallback:3way-offpath'); return null; }
+    var probs = sol.curProbs(combo);
+    if (!probs || sol.t < Math.min(SEARCH.threeMinIters, bd.iters)) { tag('post:fallback:3way-budget'); return null; }
+    tag('post:solver3');
+    var rawProbs = probs.slice(), acts = cur.acts, mods = gearMods(bot), lean = (bot.p.aggTilt || 0) + (mods.aggr - 1);
+    if (lean) {
+      probs = probs.map(function (p, j) { var kd = acts[j].kind; return (kd === 'bet' || kd === 'raise' || kd === 'allin') ? p * (1 + lean) : p; });
+      var t = probs.reduce(function (x, y) { return x + y; }, 0); probs = probs.map(function (p) { return p / t; });
+    }
+    var A = acts[sample(probs, rng)];
+    notes.push('3-way solved ' + sol.t + ' it/' + sol.ms + 'ms, ' + sol.H.map(function (x) { return x.n; }).join('v') + ' hands');
+    var out = { probs: {}, cls: A.kind === 'fold' ? 'fold' : (A.kind === 'check' || A.kind === 'call') ? (L.toCall > 0 ? 'call' : 'check') : 'raise', solver: true };
+    acts.forEach(function (x, j) { var nm = x.kind + (x.to && x.kind !== 'call' && x.kind !== 'check' ? ' ' + x.to : ''); out.probs[nm] = +(probs[j]).toFixed(3); });
+    if (A.kind === 'fold') out.action = L.toCall > 0 ? { type: 'fold' } : { type: 'check' };
+    else if (A.kind === 'check' || A.kind === 'call') out.action = { type: L.toCall > 0 ? 'call' : 'check' };
+    else if (!L.canRaise) out.action = { type: L.toCall > 0 ? 'call' : 'check' };
+    else out.action = { type: 'raise', to: legalTo(L, A.to) };
+    out.frac = A.to ? (A.to - L.myBet) / Math.max(1, L.pot) : 0;
+    out.solverInfo = { raw: rawProbs.map(function (p) { return +p.toFixed(3); }), it: sol.t, ms: sol.ms, hands: sol.H.map(function (x) { return x.n; }), forced: true, three: true };
     return out;
   }
 
