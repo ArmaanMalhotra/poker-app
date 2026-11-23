@@ -1,0 +1,46 @@
+## depth 10 old=1
+== fffa depth 10
+  path pre:allin-call notes call-off EV 8.5bb (eq 87%)
+  call share of caller range: Elite 0.281  chart 0.353  BR-to-chart-jam-range 0.357
+== fffca depth 10
+  path pre:allin-call notes call-off EV 8.6bb (eq 88%)
+  call share of caller range: Elite 0.129  chart 0.215  BR-to-chart-jam-range 0.233
+== fffra depth 10
+  not on the chart at this depth
+== fffcra depth 10
+  path pre:allin-call notes call-off EV 9.0bb (eq 80%)
+  call share of caller range: Elite 0.264  chart 0.538  BR-to-chart-jam-range 0.703
+## depth 10 old=0
+== fffa depth 10
+  path pre:allin-chart notes call-off chart 100%
+  call share of caller range: Elite 0.353  chart 0.353  BR-to-chart-jam-range 0.357
+== fffca depth 10
+  path pre:allin-chart notes call-off chart 100%
+  call share of caller range: Elite 0.215  chart 0.215  BR-to-chart-jam-range 0.233
+== fffra depth 10
+  not on the chart at this depth
+== fffcra depth 10
+  path pre:allin-chart notes call-off chart 100%
+  call share of caller range: Elite 0.538  chart 0.538  BR-to-chart-jam-range 0.703
+## depth 50 old=1
+== fffa depth 50
+  not on the chart at this depth
+== fffca depth 50
+  not on the chart at this depth
+== fffra depth 50
+  path pre:allin-call notes call-off EV 39.0bb (eq 86%)
+  call share of caller range: Elite 0.099  chart 0.185  BR-to-chart-jam-range 0.211
+== fffcra depth 50
+  path pre:allin-call notes call-off EV 34.7bb (eq 81%)
+  call share of caller range: Elite 0.055  chart 0.207  BR-to-chart-jam-range 0.270
+## depth 50 old=0
+== fffa depth 50
+  not on the chart at this depth
+== fffca depth 50
+  not on the chart at this depth
+== fffra depth 50
+  path pre:allin-chart notes call-off chart 100%
+  call share of caller range: Elite 0.185  chart 0.185  BR-to-chart-jam-range 0.211
+== fffcra depth 50
+  path pre:allin-chart notes call-off chart 100%
+  call share of caller range: Elite 0.207  chart 0.207  BR-to-chart-jam-range 0.270

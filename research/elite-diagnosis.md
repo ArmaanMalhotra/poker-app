@@ -605,3 +605,240 @@ LBR cannot be run against the `oldjs` HEAD Elite: `lbr.js` calls `P.Elite` direc
 - Iterative deepening on shallow flops: promising in the reference test, needs a bench at full hand counts before it goes on.
 - 3-way pots with an all-in player (side pots), and 4+ way pots, stay on the fallback.
 - The continuation blueprint is a heuristic one-round model; a trained leaf (value net or solved-turn lookup) is the obvious upgrade for shallow flops.
+
+---
+
+# LBR regression investigation (2026-11-23)
+
+Question: Stage 2 measured LBR (fcpa, HU 20bb) beating Elite by 40 ± 24 bb/100, where Phase 0 had Elite winning by 16.5 ± 15.7. What changed?
+
+**Answer: mostly the measurement, not Elite.** When the Stage 1 port moved LBR to the per-bot API, it also gave LBR much better information about Elite's range. Phase 0's LBR had to blind itself: it gave every combo outside the top maxHands−1 of the range the range-average strategy, because the old decision solve contained Elite's real hand. Since Stage 1 the public solve never contains the real hand, so LBR reads every tail combo's residual-bucket strategy honestly. With that information LBR beats the Phase 0 Elite too. The engine fixes, deterministic caps, the forced re-solve and the Stage 2.2 search are not the cause. LBR is not leaking Elite's cards.
+
+The weakness it exposes is real: Elite's unsafe Bayesian re-solve after an opponent's bet. LBR value-bets on-tree sizes (pot, all-in) with a range Elite's posterior thinks is bluffier, and Elite pays off. The fix below (safe re-solving after every bet) removes most of it.
+
+## Method
+
+- Worktrees of 286dd19 (Phase 0), f340228 (engine), 37da9c2 (Stage 1) and 5a39f4c (Stage 2 HEAD), each running its own code and bench.
+- All runs: HU 20bb, `lbr:fcpa`, `hands=25`, seed 31 unless stated. Deals depend only on (seed, block, hand), so they are the same deal by deal in every version. AIVAT-lite bb/100 for Elite, 95% CI. "Paired" = difference of per-deal AIVAT values on the common deals.
+- Old code got `perdeal=1` and an `oldcaps=` switch in its worktree's bench: deterministic iteration caps (`OLD_CAPS` × 0.35) for the Phase 0 Elite, with no wall clock.
+- 8 processes at a time. "cap" = deterministic caps 0.35; "clk" = wall clock at scale 0.35.
+
+## 1. Bisect
+
+| run | code | deals | Elite bb/100 |
+|---|---|---|---|
+| w0_clk | 286dd19 (Phase 0 Elite + Phase 0 LBR), clock | 3,225 | **+16.0 ± 11.2** (reproduces Phase 0) |
+| w0_cap | 286dd19, det caps | 1,425 | +15.5 ± 16.6 (paired vs clk +5.6 ± 16.7) |
+| wf_cap | f340228 (engine fixes), det caps | 1,425 | +15.5 ± 16.6: **bit-identical to w0_cap**, so the engine fixes do nothing here |
+| w37_cap | 37da9c2 (Stage 1 Elite + ported LBR) | 850 | **−44.6 ± 18.8** (paired vs w0_cap −57.3 ± 26.6) |
+| w37_clk | 37da9c2, clock | 2,050 | −24.0 ± 11.1 (paired vs cap +5 ± 20, n.s.) |
+| h_cap | 5a39f4c (Stage 2), det caps | 725 | −45.3 ± 19.5 (paired vs w37_cap −5.8 ± 20.2: Stage 2 changes nothing) |
+| h_clk | 5a39f4c, clock | 1,825 | −9.2 ± 12.4 |
+
+The whole drop happens in 37da9c2. Suspects (2) caps, (5) engine and (6) Stage 2 are ruled out. Suspect (4), the preflop size fix, cannot matter for fcpa: LBR never raises preflop, and Elite's own raises are tree sizes.
+
+## 2. Inside 37da9c2: LBR's information vs Elite's play
+
+All on HEAD Elite, det caps, same deals as h_cap, varying one thing:
+
+| run | change | Elite bb/100 | paired vs h_cap |
+|---|---|---|---|
+| h_pos | **LBR only**: Phase 0 style belief (combos without their own solved entry, i.e. bucket members, get the average) | −13.1 ± 19.2 | **+44.0 ± 22.0** |
+| h_near | LBR only: bucket members take the nearest-strength literal combo's strategy (a proxy for buckets) | −29.9 ± 20.3 | +15.6 ± 20.0 |
+| h_ff | Elite: forced re-solve at full budget (`forcedFrac` 1) | −51.0 ± 19.8 | −3.1 ± 13.1 |
+| h_af | Elite: always decide from a full-budget forced solve (Phase 0 decision semantics) | −47.1 ± 21.6 | +1.9 ± 14.7 |
+| h_r0 | Elite: no residual buckets, 230 hands (Phase 0 pruning; LBR then also loses the bucket information) | −13.2 ± 17.1 | +27.7 ± 27.3 |
+| h_r0af | h_r0 + always forced | −7.3 ± 19.6 | +29.2 ± 28.2 |
+| h_c47 | caps 0.47 (= Phase 0 OLD_CAPS × 0.35 for the decision solve) | −31.9 ± 22.7 | +16.0 ± 23.3 |
+
+Then the decisive run in the other direction: **the Phase 0 Elite against an informed LBR.** In the 286dd19 worktree, LBR kept Phase 0's honesty mask, but masked combos took the nearest-strength honest combo's strategy instead of the average (`lbrtab=near`):
+
+| run | deals | Elite bb/100 | paired vs w0_cap (Phase 0 LBR) |
+|---|---|---|---|
+| w0_near | 1,150 | **−36.6 ± 17.8** | **−53.4 ± 19.5** |
+
+So the Phase 0 Elite loses to an informed LBR by as much as the current Elite does. On HEAD the same proxy recovers only about two thirds of the bucket LBR's edge (h_near vs h_cap), so the Phase 0 Elite is if anything more exploitable. The +16.5 of Phase 0 was a weak exploiter, not a strong Elite. Suspect (3) (Stage 1 Elite play: forced re-solve, buckets) is ruled out by h_ff/h_af. h_r0 moves both sides at once and is consistent with the LBR-information explanation.
+
+## 3. Suspect (1): no leak
+
+`sim/bench/diag/lbr_leak.js` plays a reference run (`mode=ref`). It then replays it in a **separate process** (`mode=swap`, so no module cache is shared). In the replay, Elite's hole cards are replaced by a random combo X, disjoint from LBR's cards and the board, from the deal until just before the hand's last action. Elite decides with X, so its stores, solves, forced re-solves and RNG all see X, but the reference action is applied. The real cards go back before the last action, so the showdown and every later public history are identical.
+
+Result (`mode=cmp`): every LBR likelihood vector, fold-probability vector and action EV was **bit-identical**:
+- seed 5: 60 hands, 403 entries;
+- seed 6: 60 hands, 469 entries.
+
+Negative control (`ctrl=1`: LBR reads the forced `decSol` instead of `sol`): 92 of 183 entries differ, and LBR's own actions diverge. LBR reaches Elite's real cards only through the public actions.
+
+## 4. Where LBR wins, and the fix
+
+`dup.js tags=1` splits AIVAT money by the street the hand ended, showdown or not, and the last aggressor. h_ff (HEAD):
+- **showdowns after LBR was the last aggressor: −47.7 bb/100**;
+- flop/turn folds to LBR bets: −30 / −21;
+- Elite's own bets: +51.
+
+With the Phase 0-style LBR (h_r0) the same showdown bucket was **+35**. The informed LBR bets a value-heavy range at pot and all-in, and Elite calls. Those sizes are on Elite's tree, so Stage 2.2's `safe: 'offtree'` used the plain Bayesian re-solve there. That re-solve trusts a posterior built from the observation solve's equilibrium betting range, and an exploiter chooses its range against exactly that.
+
+**Fix: `CONFIG.search.safe = 'all'`** (js/ai/elite.js). The Resolve gadget, over the bettor's prior range with its best in-tree alternative as the opt-out, is now used after every opponent bet or raise, not only after off-tree sizes. The gadget data come from the observing bot's own observation solve, so the integrity rules hold: no solve containing a real hand ever feeds an observation update.
+
+| run (safe 'all') | deals | Elite bb/100 | paired vs same deals with 'offtree' |
+|---|---|---|---|
+| fcpa seed 31 | 475 | −19.5 ± 23.3 | +27.9 ± 24.1 |
+| fcpa seed 41 | 400 | −11.1 ± 25.4 | +18.5 ± 28.2 |
+| fcpa+j seed 31 | 850 | −11.6 ± 15.2 | +10.0 ± 13.1 |
+| fcpa+j seed 41 | 825 | −16.0 ± 16.9 | **+15.6 ± 12.8** |
+
+With safe 'all' the showdown-after-LBR-bet bucket shrinks from −47.7 to −12.3 (seed 31) and −6.3 (seed 41).
+
+**The second component is exploitation.** Elite blends LBR's HUD-model range into its beliefs (`exploitAlpha`) and locks a fold shift into its solve (`foldShift`), and LBR, which reads Elite's policy exactly, punishes those deviations. A knob `CONFIG.noExploit` (default false) turns both off:
+- fcpa seed 31, noExploit alone: −14.9 ± 24.0 (paired vs h_cap +32.5 ± 23.6);
+- **safe 'all' + noExploit: +3.5 ± 22.8** (paired vs h_cap +50.9 ± 26.4; vs safe alone +22.9 ± 23.5).
+
+I did **not** make noExploit the default. Exploiting weak humans is the point of the Elite tier, and LBR is the worst case for any exploitative deviation. That is your call. A middle ground would be a smaller cap on alpha/shift, or keeping exploitation off until a larger sample.
+
+## 5. Confirmation with the fix as the default (safe 'all'), det caps 0.35
+
+| | seed 31 | seed 41 | seed 51 | seed 61 | pooled |
+|---|---|---|---|---|---|
+| fcpa, safe 'all' | −19.5 ± 23.3 | −11.1 ± 25.4 | +6.7 ± 31.8 | −3.0 ± 27.9 | **−8.9 ± 13.3** |
+| fcpa, 'offtree' (Stage 2.2 default) | −45.3 ± 19.5 | −31.7 ± 25.6 | −20.7 ± 30.7 | | −36.3 ± 13.8 |
+| fcpa+j, safe 'all' | −11.6 ± 15.2 | −16.0 ± 16.9 | −11.3 ± 18.3 | | **−12.9 ± 9.6** |
+| fcpa+j, 'offtree' | −22.6 ± 15.1 | −32.8 ± 18.0 | | | −26.8 ± 11.6 |
+| fcpa, safe 'all' + noExploit | +3.5 ± 22.8 | −13.0 ± 31.3 | +1.6 ± 29.7 | | −1.2 ± 15.7 |
+| fcpa+j, safe 'all' + noExploit | −7.0 ± 20.4 | −15.9 ± 20.4 | | | −11.5 ± 14.4 |
+
+Paired effect of safe 'all' vs 'offtree', pooled over the 5 paired runs: **+15.9 ± 7.9 bb/100**. That is significant.
+
+**Status: improved, not fully resolved.**
+- Every single run's CI includes 0, and fcpa pooled over four seeds is ≤ 0 within its CI.
+- **fcpa+j pooled over three seeds is still below 0, at −12.9 ± 9.6.** With exploitation also off it is −11.5 ± 14.4.
+- The remaining fcpa+j loss is probably preflop. LBR's +j jam meets Elite's call-off code at 20bb, and the gadget does not cover that.
+- It is not established that Elite is unexploitable. These runs are 300–850 deals each.
+
+Checks:
+- All 13 `sim/test_*.js` pass with safe 'all'.
+- `tier_hash.js` still gives `99d31d41` (9,164 actions).
+- The Stage 2.2 costs of the gadget still apply: 1–2% of the pot when the posterior is right, and extra solves. 6-max vs Advanced with safe 'all' has **not** been re-benched.
+
+## Files
+
+- `js/ai/elite.js`:
+  - `SEARCH.safe` default is now `'all'`.
+  - Bench-only knobs, all default off: `CONFIG.alwaysForce` (decide from a forced solve every time) and `CONFIG.noExploit` (exploitAlpha = 0, foldShift = 0).
+- `sim/bench/dup.js`:
+  - `econf=` sets `P.Elite.CONFIG` keys.
+  - `tags=1` gives per seat-hand (end street, showdown, last aggressor, AIVAT value).
+  - `paths` gives Elite decision-path counts.
+- `sim/bench/lbr.js`:
+  - `lbrtab=pos|near` gives investigation belief variants.
+  - `LBR_TRACE` is the hook for the leak test.
+  - `LBR_LEAK_CTRL` is the negative-control leak.
+- `sim/bench/diag/lbr_leak.js` is the leak test.
+- `sim/bench/out/lbrinv/`: raw JSONs (`perDealAivat`, `tagRows`), leak-test outputs, `sum.py` (summary plus paired differences: `python3 sum.py <dir> a-b ...`) and `tags.py`.
+- The old-code runs used worktree-only bench patches, not committed: `perdeal` and `oldcaps` in 286dd19/f340228 `dup.js` and `lib.js`, and `lbrtab=near` in 286dd19 `lbr.js`.
+
+## Next
+
+- Phase 0's LBR numbers (fcpa +16.5, fchpa +14.4, fcpa+j +0.3) came from a blinded LBR. Treat them as void. The informed LBR is the gate.
+- Close the fcpa+j gap. Candidates:
+  - preflop: Elite's call-off range vs a jam-capable opponent, plus its preflop exploit blend against LBR's fold/call-only stats;
+  - a partial exploitation cap.
+- Re-bench 6-max vs Advanced with safe 'all' to price the gadget.
+
+---
+
+# Preflop jam hole (2026-11-23)
+
+Not committed. Question: LBR with a preflop jam (fcpa+j, HU 20bb) beat Elite by 12.9 ± 9.6 bb/100 even with safe 'all' and noExploit. Is it the preflop jam / call-off code?
+
+**Answer: yes. Elite folded to jams about twice as often as its own chart.** Facing an all-in, `preflopDecide` never used the chart's vs-jam nodes (`fffa`, `fffca`, `fffra`, `fffcra` all exist at 20bb). It went to `allInCall`, which best-responds to a jam range built in two steps:
+- `pfRangeOf` treats every class whose jam probability is < 0.002 as jamming with half its raise probability, even at nodes where the tree does jam. That adds half of the (strong) raise range to the jam range.
+- `jamRange` then blends in a "top f% by HU equity" range with alpha ≥ 0.25 even with zero sample, where f comes from pooled per-raise-level counts. The chart's jam ranges are polarised (weak suited aces and kings jam as bluffs), and that model removes them.
+
+`CONFIG.noExploit` did not touch any of this, nor `exploitPreflop`.
+
+## 1. Decomposition (baseline, seeds 31/41/51, 2,025 deals, -14.2 ± 10.3)
+
+From `dup.js tags=1`, which now also records the preflop line, the position and the call probability. Script: `sim/bench/out/pfjam/lines.py`.
+
+| line (Elite position) | hands | Elite calls | contribution bb/100 |
+|---|---|---|---|
+| LBR jams first in, Elite BB folds | 486 | 13% of jams | -13.7 |
+| Elite limps SB, LBR jams, Elite folds | 711 | 12% | -13.2 |
+| LBR limps, Elite isos, LBR jams, Elite folds | 107 | 33% | -10.1 |
+| Elite opens SB, LBR jams, Elite folds | 142 | 27% | -9.8 |
+| the same four lines, Elite calls | 274 | | +36.3 |
+| LBR limps, Elite checks BB (postflop) | 948 | | -11.0 (also -23.7 in fcpa: a limped-pot postflop leak, not preflop) |
+
+LBR jammed over 805 of Elite's roughly 1,000 SB limps.
+
+## 2. Elite vs the chart vs Nash (`sim/bench/diag/pfjam.js`)
+
+Share of the caller's range that calls at each 20bb node. "Before" is the old code with an empty profile.
+
+| node | chart | Elite before | Elite now | caller's best response to the chart's jam range |
+|---|---|---|---|---|
+| fffa (BB vs SB jam) | 18.9% | 9.5% | 18.9% | 23.2% |
+| fffca (SB limp, BB jams) | 16.0% | 8.1% | 16.0% | 20.5% |
+| fffra (SB open, BB jams) | 34.6% | 18.9% | 34.6% | 35.5% |
+| fffcra (iso, then jam) | 45.0% | 22.3% | 45.0% | 47.0% |
+
+- **Exact HU push/fold Nash** (fictitious play on 169 classes, `nash=1`): at 20bb the SB jams 40.1% and the BB calls 21.7%.
+- **SB jam/fold best response** (bb per hand):
+  - vs the Nash BB: -0.183;
+  - vs the chart BB: -0.144;
+  - vs the old Elite BB: **+0.207**. Any two cards jammed profitably.
+- **10bb:** fffa calls were 28.1% before against 35.3% for the chart, and fffcra 26.4% against 53.8%.
+- **50bb:** fffa and fffca are pruned from the chart. With them missing, the size mapping answered a 50bb shove with the BB's **vs-3bb-open** node.
+
+**Empirical check** (`pfjam_emp.js`). For each line I took LBR's actually dealt jam classes and compared Elite's calls against an in-sample best-response caller. The gap in bb per jam:
+
+| line | before | after |
+|---|---|---|
+| over limp | 1.30 | 0.19 |
+| over open | 3.48 | 0.61 |
+| over iso | 4.31 | no jams any more |
+| first in | 0.02 | 0.12 |
+
+The first-in gap before was small because the old frequency adaptation had caught up there.
+
+## 3. Fix (js/ai/elite.js, preflop/all-in code only)
+
+- **`chartCallOff`.** When the vs-jam node itself is on the chart, call with the chart's own call probability. Mass on r/a counts as a call.
+- **Exploitation, gated** (`jamNode`, per-node counts `prof.jn[key@depthBucket]` updated in `afterHand`, decay 0.97):
+  - Deviation happens only when the equilibrium jam frequency f0 at that node is outside the 95% Wilson interval of the observed frequency. The nearest end of that interval is used.
+  - **Wider:** the extra jams are the strongest hands the jammer did not jam. That is the worst case for a caller.
+  - **Tighter:** the weakest jams go first.
+  - The chart probability is shifted by the change in the soft best response (model vs equilibrium range), multiplied by min(1, 2 × exploitWeight). With no evidence the shift is exactly 0.
+  - `noExploit` turns it off, and now also turns off `exploitPreflop`.
+  - Bubble factors enter as an always-on shift.
+- **Jam fudge.** The "jam ≈ half the raise" rule applies only when the node as a whole has no jam.
+- **Off-chart jams** (pruned nodes) still use `allInCall`, now with an extra cap: on an unraised single-opponent jam, call no wider than the HU push/fold Nash caller at that depth. That caller calls about 4.3/depth of hands, top by HU equity. At 50bb the share falls from 16.7% to 9.6%.
+- **`CONFIG.pfJamChart = false`** restores the pre-fix behaviour exactly.
+
+## 4. Verification (det=1, caps 0.35)
+
+| run | deals | Elite bb/100 (AIVAT) |
+|---|---|---|
+| fcpa+j 20bb, seeds 31 / 41 / 51 | 700 / 725 / 750 | -12.7 ± 16.7 / -3.9 ± 16.8 / -10.5 ± 18.2 |
+| **fcpa+j pooled** | 2,175 | **-9.0 ± 10.0** (baseline on the same seeds -14.2 ± 10.3; paired +5.4 ± 11.6) |
+| fcpa 20bb seed 31 | 250 | bit-identical deal by deal to the pre-fix run (no preflop all-in is ever faced), so it cannot regress |
+| fcpa+j 10bb seed 31 | 475 | +2.3 ± 10.1 |
+| fcpa+j 50bb seed 31 | 100 | -39.5 ± 111.5 (0.09 hands/s, uninformative) |
+| 6-max 20bb vs Advanced, new - old paired (seed 23) | 1,760 | -1.0 ± 1.2 (new +6.6 ± 3.4) |
+| HU 20bb vs Advanced, new - old paired (seed 21) | 225 | -0.7 ± 6.1 (new +12.5 ± 19.3) |
+
+- The 6-max "old" run had the push/fold cap; it matters only on off-chart jams.
+- All 13 `sim/test_*.js` pass.
+- `tier_hash.js` gives `99d31d41`.
+
+**Reading:**
+- The pooled CI now includes 0, but only just. The paired gain is not significant.
+- LBR now jams about a third as often over opens and isos, and the remaining preflop best-response gap is small.
+- What is left of fcpa+j's loss is mostly the BB's limped pots (`Oc Ek`, -12 bb/100). That loss also appears in fcpa, so it is postflop or limp-strategy, not call-off.
+- The chart's calls are 2–4 pp tighter than the best response to its own jam ranges (table in section 2). This is probably MCCFR noise at low-reach jam nodes. A targeted re-solve of the vs-jam nodes, or calling with the best response to the chart's own jam range, is the next preflop step.
+
+Files:
+- `sim/bench/diag/pfjam.js` (node comparison, Nash solver, `jn=` profiles)
+- `sim/bench/diag/pfjam_emp.js`
+- `sim/bench/dup.js` (tags extended)
+- `sim/bench/out/pfjam/` (raw JSONs, `lines.py`, `tests.txt`)

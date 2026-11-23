@@ -30,6 +30,8 @@ load('sim/bench/lbr.js');
   if (A.msmul) { P.Elite.CONFIG.msBudget *= +A.msmul; P.Elite.CONFIG.obsMsBudget *= +A.msmul; }
   // Stage 2.2 switches for A/B runs: cfg=key:value,key:value sets P.Elite.CONFIG.search (e.g. cfg=three:false,safe:off,leaf:eq)
   if (A.cfg) A.cfg.split(',').forEach(function (kv) { var p = kv.split(':'), v = p.slice(1).join(':'); try { v = JSON.parse(v); } catch (e) { /* plain string */ } P.Elite.CONFIG.search[p[0]] = v; });
+  // investigation: econf=key:value,... sets P.Elite.CONFIG directly (e.g. econf=forcedFrac:1,alwaysForce:true)
+  if (A.econf) A.econf.split(',').forEach(function (kv) { var p = kv.split(':'), v = p.slice(1).join(':'); try { v = JSON.parse(v); } catch (e) { } P.Elite.CONFIG[p[0]] = v; });
   var DET = A.det !== '0', CAPS = +(A.caps || 1), EB = DET ? { iterCap: true, capScale: CAPS } : null;
   var OLD = A.oldjs ? BENCH.loadOld(A.oldjs, DET ? null : 'clock', CAPS) : null;
   var ELITE_ARCHS = P.Archetypes.BY_TIER.elite;
@@ -49,7 +51,7 @@ load('sim/bench/lbr.js');
   var K = BLOCKS * H;
   var dRaw = new Float64Array(K), dAll = new Float64Array(K), dAiv = new Float64Array(K), naive = [], naiveAiv = [];
   var blockRaw = [], blockAiv = [];
-  var implDec = 0;
+  var implDec = 0, paths = {}, tagRows = [], pfCall = {};
   var t0 = Date.now(), hands = 0, eliteDec = 0, eliteMs = 0, solved = 0, budgetHit = 0, maxMs = 0, oppDiag = {};
   var rng = new P.RNG(BENCH.mix(SEED, 0xabc));
   var hooks = {
@@ -57,6 +59,8 @@ load('sim/bench/lbr.js');
       var g = curGame; if (g.bots[seat].impl) implDec++;
       if (g.bots[seat].tier !== 'elite' || seat !== tgtSeat) return;
       eliteDec++; eliteMs += ms; if (ms > maxMs) maxMs = ms;
+      var pth = (d.meta && d.meta.path) || '?'; paths[pth] = (paths[pth] || 0) + 1;
+      if ((pth === 'pre:allin-call' || pth === 'pre:allin-chart') && d.meta.probs) pfCall[g.state.hand.id] = d.meta.probs.call || 0;
       var nt = (d.meta.notes || []).join(' '), m = /solved (\d+) it\/(\d+)ms/.exec(nt);
       if (m && DET) solved++;
       else if (m) { solved++; var itTarget = Math.round(P.Elite.CONFIG.iters * Math.max(0.15, Math.min(1, SCALE))); if (+m[1] < itTarget) budgetHit++; }
@@ -83,6 +87,16 @@ load('sim/bench/lbr.js');
         var idx = b * H + k;
         dRaw[idx] += net / N; dAll[idx] += (net + cAll) / N; dAiv[idx] += (net + cAiv) / N;
         naive.push(net); naiveAiv.push(net + cAiv);
+        if (A.tags === '1') { // investigation: where the target's (AIVAT) money goes - street the hand ended, showdown, last aggressor
+          var la = -1, lst = 0; h.actions.forEach(function (x) { if (x.type === 'deal') lst++; else if (x.seat >= 0 && (x.type === 'raise' || x.type === 'bet')) la = x.seat === r ? 1 : 0; });
+          // + preflop line (E = target, O = opponent; f/c/k/r/a), target position (HU: sb/bb), target's call-off
+          // probability when it faced a preflop all-in (-1 if none), both hole classes (evaluator side, after the hand)
+          var line = [], posT = h.sbSeat === r ? 'sb' : h.bbSeat === r ? 'bb' : 'o';
+          h.actions.forEach(function (x) { if (x.street !== 0 || x.seat < 0 || x.type === 'sb' || x.type === 'bb' || x.type === 'ante' || x.type === 'deal' || x.type === 'return') return; line.push((x.seat === r ? 'E' : 'O') + (x.type === 'fold' ? 'f' : x.type === 'call' ? 'c' : x.type === 'check' ? 'k' : x.allIn ? 'a' : 'r')); });
+          var ho = h.holes[r], oq = (r + 1) % N;
+          tagRows.push([h.board.length, h.result && !h.result.uncontested ? 1 : 0, la, +(net + cAiv).toFixed(3), line.join(' '), posT, pfCall.hasOwnProperty(h.id) ? +pfCall[h.id].toFixed(3) : -1, P.Cards.classOf(ho[0], ho[1]), P.Cards.classOf(h.holes[oq][0], h.holes[oq][1])]);
+          pfCall = {};
+        }
         bR += net; bA += net + cAiv;
       }
       for (var q in g.bots) if (g.bots[q].bench && g.bots[q].bench.diag) { var dg = g.bots[q].bench.diag(); for (var dk in dg) oppDiag[dk] = (oppDiag[dk] || 0) + dg[dk]; }
@@ -99,8 +113,9 @@ load('sim/bench/lbr.js');
     naive: f(BENCH.ci95(naive)), naiveAivat: f(BENCH.ci95(naiveAiv)),
     dup: f(BENCH.ci95(Array.prototype.slice.call(dRaw))), dupAllin: f(BENCH.ci95(Array.prototype.slice.call(dAll))), dupAivat: f(BENCH.ci95(Array.prototype.slice.call(dAiv))),
     blockMeansRaw: blockRaw.length > 1 ? f(BENCH.ci95(blockRaw)) : null, blockMeansAivat: blockAiv.length > 1 ? f(BENCH.ci95(blockAiv)) : null,
-    oppDiag: oppDiag
+    oppDiag: oppDiag, paths: paths
   };
+  if (A.tags === '1') res.tagRows = tagRows;
   if (A.perdeal === '1') res.perDealAivat = Array.prototype.map.call(dAiv, function (x) { return +x.toFixed(4); }); // bb per deal (pair runs on the same seed)
   var line = JSON.stringify(res);
   print(line);

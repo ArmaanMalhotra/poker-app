@@ -1,0 +1,14 @@
+actions 9164 hash 99d31d41
+sim/test_button.js: hand 14 live 13 btn 3 sb 3 bb 1 first 3
+sim/test_elite.js: ALL OK
+sim/test_engine.js: [{"amount":300,"eligible":[0,1,2],"winners":[0]},{"amount":400,"eligible":[1,2],
+sim/test_eval.js: 0.16138763197586728 AKs A7o
+sim/test_learn.js:  - PF: Kenji raised to 4bb over 1 limper from BTN: an "iso-raise", punishing wea
+sim/test_misc.js: mixed hands 13 bots Celine/reveler Odette/grinder Paulo/chameleon Tariq/shark st
+sim/test_ranges.js: {"n":3,"maxSuit":2,"monotone":false,"flushPossible":false,"fourFlush":false,"pai
+sim/test_rising.js: ALL OK
+sim/test_search.js: ALL OK
+sim/test_solver.js: ALL OK
+sim/test_stage1.js: ALL OK
+sim/test_tablesize.js: ALL OK
+sim/test_tourney.js: tournaments 40, antes 436, max level 7, all OK

@@ -1,0 +1,38 @@
+## depth 10 old=1
+== fffa depth 10
+  call share of caller range: Elite 0.281  chart 0.353  BR-to-chart-jam-range 0.357
+== fffca depth 10
+  call share of caller range: Elite 0.129  chart 0.215  BR-to-chart-jam-range 0.233
+== fffra depth 10
+## depth 10 old=0
+== fffa depth 10
+  call share of caller range: Elite 0.353  chart 0.353  BR-to-chart-jam-range 0.357
+== fffca depth 10
+  call share of caller range: Elite 0.215  chart 0.215  BR-to-chart-jam-range 0.233
+== fffra depth 10
+## depth 20 old=1
+== fffa depth 20
+  call share of caller range: Elite 0.095  chart 0.189  BR-to-chart-jam-range 0.232
+== fffca depth 20
+  call share of caller range: Elite 0.081  chart 0.160  BR-to-chart-jam-range 0.205
+== fffra depth 20
+  call share of caller range: Elite 0.189  chart 0.346  BR-to-chart-jam-range 0.355
+== fffcra depth 20
+  call share of caller range: Elite 0.223  chart 0.450  BR-to-chart-jam-range 0.470
+== Nash push/fold HU 20bb: SB jams 0.401, BB calls 0.217
+  SB jam/fold best-response value (bb/hand): vs Nash BB -0.183, vs chart BB -0.144, vs Elite BB 0.207
+## depth 20 old=0
+== fffa depth 20
+  call share of caller range: Elite 0.189  chart 0.189  BR-to-chart-jam-range 0.232
+== fffca depth 20
+  call share of caller range: Elite 0.160  chart 0.160  BR-to-chart-jam-range 0.205
+== fffra depth 20
+  call share of caller range: Elite 0.346  chart 0.346  BR-to-chart-jam-range 0.355
+== fffcra depth 20
+  call share of caller range: Elite 0.450  chart 0.450  BR-to-chart-jam-range 0.470
+== Nash push/fold HU 20bb: SB jams 0.401, BB calls 0.217
+  SB jam/fold best-response value (bb/hand): vs Nash BB -0.183, vs chart BB -0.144, vs Elite BB -0.144
+## depth 50 old=1
+== fffa depth 50
+## depth 50 old=0
+== fffa depth 50

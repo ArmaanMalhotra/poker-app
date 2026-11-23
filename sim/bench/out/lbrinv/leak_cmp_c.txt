@@ -1,0 +1,1 @@
+{"hands":30,"entries":183,"kinds":{"obs":70,"act":62,"fold":51},"differing":92,"maxAbsDiff":null,"firstBad":{"hand":0,"entry":5,"k":"obs","idx":6,"d":0.9992028207900289}}

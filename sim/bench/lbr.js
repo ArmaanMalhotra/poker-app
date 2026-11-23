@@ -33,6 +33,7 @@
 var LBR = (function () {
   'use strict';
   function make(set, P, seat, game, seed) {
+    var TABMODE = (globalThis.BENCH && BENCH.args.lbrtab) || 'map';
     var En = P.Engine, C = P.Cards, R = P.Ranges, E = P.Eval, NC = C.NCOMBO, CA = C.COMBO_A, CB = C.COMBO_B;
     var parts = set.split('+'), post = parts[0], pfJam = parts.indexOf('j') > 0;
     var rng = new P.RNG(seed >>> 0 || 11);
@@ -103,7 +104,21 @@ var LBR = (function () {
         tw += wgt; prs.push(pr);
       }
       for (var a2 = 0; a2 < A; a2++) avg[a2] = tw > 0 ? avg[a2] / tw : 1 / A;
-      for (var k = 0; k < NC; k++) if (map[k] >= 0) for (a = 0; a < A; a++) tab[k * A + a] = prs[map[k]][a];
+      if (TABMODE === 'pos' || TABMODE === 'near') { // investigation: Phase 0 style belief (literal kept combos only, everything else the average)
+        var cnt = new Int32Array(Hh.n); for (k = 0; k < NC; k++) if (map[k] >= 0) cnt[map[k]]++;
+        for (k = 0; k < NC; k++) if (Hh.pos[k] >= 0 && cnt[Hh.pos[k]] <= 1) for (a = 0; a < A; a++) tab[k * A + a] = prs[Hh.pos[k]][a];
+      } else for (var k = 0; k < NC; k++) if (map[k] >= 0) for (a = 0; a < A; a++) tab[k * A + a] = prs[map[k]][a];
+      if (TABMODE === 'near') { // investigation: combos without their own entry take the nearest-strength entry (a proxy for residual buckets)
+        var strN = P.Equity.comboStrengths(g.state.hand.board).str, have = [];
+        for (var kq = 0; kq < NC; kq++) if (tab[kq * A] >= 0) have.push(kq);
+        have.sort(function (p1, p2) { return strN[p1] - strN[p2]; });
+        if (have.length) for (kq = 0; kq < NC; kq++) if (tab[kq * A] < 0) {
+          var lo = 0, hi = have.length - 1, v = strN[kq];
+          while (lo < hi) { var mid = (lo + hi) >> 1; if (strN[have[mid]] < v) lo = mid + 1; else hi = mid; }
+          if (lo > 0 && Math.abs(strN[have[lo - 1]] - v) < Math.abs(strN[have[lo]] - v)) lo--;
+          for (var aq = 0; aq < A; aq++) tab[kq * A + aq] = tab[have[lo] * A + aq];
+        }
+      }
       return { tab: tab, avg: avg, A: A, acts: acts };
     }
     function matchAct(acts, action) {
@@ -128,7 +143,7 @@ var LBR = (function () {
       if (h.street > 0) {
         var S = storeOf(g, eSeat), last = S.lastSolve;
         if (last && last.handId === h.id && last.actionIndex === h.actions.length && last.actor === eSeat && last.sol && !last.sol.forced) {
-          var T = solveTable(g, last.sol, eSeat), ai = matchAct(T.acts, action);
+          var T = solveTable(g, globalThis.LBR_LEAK_CTRL ? last.decSol : last.sol, eSeat), ai = matchAct(T.acts, action); // (LBR_LEAK_CTRL: deliberate leak, negative control for lbr_leak.js only)
           if (ai >= 0) return tableLik(T, ai);
         }
         me.stats.fallbackObs++;
@@ -141,6 +156,7 @@ var LBR = (function () {
       if (actor === seat) return;
       var t0 = Date.now();
       var lik = actionLik(g, actor, action);
+      if (globalThis.LBR_TRACE) globalThis.LBR_TRACE.push({ k: 'obs', i: h.actions.length, v: Array.prototype.slice.call(lik) }); // leak test (lbr_leak.js)
       for (var k = 0; k < NC; k++) me.w[k] *= lik[k];
       var t = 0; for (k = 0; k < NC; k++) t += me.w[k];
       if (t < 1e-12) initHand(h); // belief collapsed (should not happen): restart from uniform
@@ -240,6 +256,7 @@ var LBR = (function () {
         var eTot = st.seats[e].stack + h.p[e].bet;
         Object.keys(tos).map(Number).forEach(function (to) {
           var act = { type: 'raise', to: to }, f = foldProbs(g, e, act, w);
+          if (globalThis.LBR_TRACE) globalThis.LBR_TRACE.push({ k: 'fold', i: h.actions.length, to: to, v: Array.prototype.slice.call(f) });
           var X = Math.min(to, eTot), add = X - L.myBet, oc = X - h.p[e].bet, ev = 0;
           for (var c = 0; c < NC; c++) if (w[c] > 0) ev += w[c] * (f[c] * pot + (1 - f[c]) * (eq[c] * (pot + add + oc) - add));
           opts.push({ a: act, ev: ev });
@@ -252,6 +269,7 @@ var LBR = (function () {
       }
       if (best.a.type === 'raise') me.stats.raises++; else if (best.a.type === 'fold') me.stats.folds++; else me.stats.calls++;
       me.stats.ms += Date.now() - t0;
+      if (globalThis.LBR_TRACE) globalThis.LBR_TRACE.push({ k: 'act', i: h.actions.length, v: opts.map(function (o) { return o.ev; }), a: best.a });
       return best.a;
     };
     me.handEnd = function () { };

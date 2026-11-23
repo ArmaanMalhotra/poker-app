@@ -43,7 +43,12 @@
     maxHands: 300, obsHandsFrac: 0.85, flopRunouts: 49,
     resid: 30,
     uniformFloor: 0.015,              // "mix 1-3% uniform into opponent ranges" (safety against range collapse)
-    pfN: true                         // Stage 2.1: 6/9/10-max preflop charts (false = 5-max chart + seat mapping only)
+    pfN: true,                        // Stage 2.1: 6/9/10-max preflop charts (false = 5-max chart + seat mapping only)
+    // Preflop jam hole (research/elite-diagnosis.md): facing an all-in on the chart, call with the chart's own vs-jam
+    // node; deviate only when the jammer's per-node jam frequency is outside a 95% interval around the equilibrium one.
+    // pfJamChart false = the pre-fix call-off everywhere (allInCall, no push/fold cap); pfJamDecay = per-opportunity decay of
+    // the per-node counts (memory ~1/(1-d) opportunities).
+    pfJamChart: true, pfJamDecay: 0.97
   };
 
   /* ------------------------------------------------------------------ preflop chart lookup */
@@ -288,6 +293,7 @@
 
   /* How much this player's own observed tendencies should override the equilibrium model (0..cap) */
   function exploitAlpha(world, seat, cap) {
+    if (CONFIG.noExploit) return 0; // investigation knob (bench only)
     var n = world.stats.sample(seat);
     return clamp(cap * n / (n + 60), 0, cap);
   }
@@ -345,7 +351,9 @@
               (P.Solver.search). Promising in the reference test at 20bb but not benched: off.
      msMul    wall-clock budget multiplier for heads-up solves with k4 leaves (k4 leaves cost about 2x per iteration)
      safe     safe re-solving after an opponent's bet/raise: 'offtree' = only when the size is off Elite's tree,
-              'all' = every bet/raise, 'off' = plain (unsafe) Bayesian re-solve as in Stage 1
+              'all' = every bet/raise, 'off' = plain (unsafe) Bayesian re-solve as in Stage 1. 'all' since the LBR
+              investigation: an exploiter that bets a value-heavy range at on-tree sizes beat the unsafe re-solve
+              (research/elite-diagnosis.md, "LBR regression investigation")
      ownSizes extra sizes for Elite's OWN root options (null = the standard tree)
      three    3-way pots: depth-limited 3-player solve (Solver3) instead of the brain.js fallback
      iterCap  deterministic bench caps (Poker.EliteBench): iterations per street of each solve kind, medians reached at
@@ -353,7 +361,7 @@
   var SEARCH = CONFIG.search = {
     leaf: 'k4', obsLeaf: 'k4', msMul: 1.9, k4FlopMinBB: 35,
     deepen: false, deepTurns: 5, deepHands: 150, deepMin: 8, deepIters: { 1: 40 },
-    safe: 'offtree', safeTol: 0.05,
+    safe: 'all', safeTol: 0.05,
     ownSizes: null,
     three: true, threeLeaf: 'k4', threeHands: 100, threeResid: 10, threeRunouts: 10, threeRivers: 12, threeMsMul: 1.9, threeMinIters: 12,
     iterCap: { decide: { 1: 180, 2: 220, 3: 260 }, obs: { 1: 110, 2: 140, 3: 150 }, decide3: { 1: 30, 2: 60, 3: 260 } }
@@ -385,7 +393,7 @@
   }
   /* exploit lock for the solver: how much more (or less) than equilibrium this opponent folds to bets */
   function foldShift(world, bot, opp) {
-    var w = bot.p.exploitWeight || 0;
+    var w = CONFIG.noExploit ? 0 : bot.p.exploitWeight || 0;
     if (w <= 0) return 0;
     var st = world.stats, n = st.s[opp].facedBet;
     var conf = clamp(n / (n + (bot.p.adaptHands || 60) * 0.35), 0, 1);
@@ -604,7 +612,11 @@
     // a spare early seat (more dealt in than the chart has seats), first in: reads engine (fallback)
     if (toks.spare > 0 && !toks.entered && seat !== h.sbSeat && seat !== h.bbSeat) { notes.push('early seat outside the ' + toks.K + '-max chart'); tag('pre:fallback:early-seat'); return null; }
     var facingAllIn = L.toCall > 0 && (L.toCall >= L.stack || !L.canRaise && othersAllIn(h, seat));
-    if (facingAllIn || lastAggAllIn(h)) { var aic = allInCall(bot, game, cls, notes) || null; tag(aic ? 'pre:allin-call' : 'pre:fallback:allin-noranges'); return aic; }
+    if (facingAllIn || lastAggAllIn(h)) {
+      var cco = CONFIG.pfJamChart !== false ? chartCallOff(bot, game, toks, cls, effBB, ante, notes) : null;
+      if (cco) { tag('pre:allin-chart'); return cco; }
+      var aic = allInCall(bot, game, cls, notes) || null; tag(aic ? 'pre:allin-call' : 'pre:fallback:allin-noranges'); return aic;
+    }
     var pr = pfStrategyAt(st, toks, toks.length, cls, effBB, ante);
     var limpers = toks.filter(function (t) { return t.limp; }).length;
     if (!pr && seat === h.bbSeat && L.toCall === 0 && limpers) { pr = (chart(ante, effBB, bbVsLimpKey(toks.K), toks.K) || { probs: function () { return null; } }).probs(cls); tag('pre:chart:bb-vs-limp'); }
@@ -646,7 +658,7 @@
      Delta = EV(observed stats) - EV(population priors) from the regular EV model; using the difference cancels the
      model's own biases, so against a "typical" player the chart is left alone. Tilt = exp(gamma * delta / bb). */
   function exploitPreflop(bot, game, pr, notes) {
-    var w = bot.p.exploitWeight || 0;
+    var w = CONFIG.noExploit ? 0 : bot.p.exploitWeight || 0; // (noExploit: bench knob, now also covers preflop)
     if (w <= 0.01 || !P.Brain.optionEVs) return;
     var st = game.state, h = st.hand, W = game.world(), n = 0, k = 0;
     for (var s = 0; s < h.p.length; s++) if (s !== bot.seat && h.p[s].inHand && !h.p[s].folded) { n += W.stats.sample(s); k++; }
@@ -727,7 +739,105 @@
     if (st.tour && P.Tourney) { var v = h.lastAggressor >= 0 ? h.lastAggressor : -1; bf = P.Tourney.bubbleFactor(st, seat, v); }
     var ev = eq * winPot - callAmt * bf - (bf - 1) * 0;
     var evBB = ev / st.bb, pCall = 1 / (1 + Math.exp(-evBB / 0.35));
+    // off the chart (Preflop jam hole): an unraised jam the solve never makes (deep first-in or over-a-limp shoves are
+    // pruned from the tree). Call no wider than the heads-up push/fold Nash caller at this depth (sim/bench/diag/
+    // pfjam.js nash=1: BB calls 21.7 / 14.7 / 11.4 / 8.9 / 4.2% at 20 / 30 / 40 / 50 / 100bb, ~4.3bb / depth, top
+    // hands by HU equity): that caller faces the widest jam range that is ever right, so any real jammer is tighter
+    if (CONFIG.pfJamChart !== false && ranges.length === 1 && h.raises <= 1 && R.huPercentile) {
+      var effB = effStackStart(st, seat) / st.bb, share = clamp(4.3 / Math.max(1, effB), 0.02, 1), pc = R.huPercentile[cls];
+      if (pc > share) { var capP = clamp(1 - (pc - share) / 0.02, 0, 1); if (capP < pCall) { pCall = capP; notes.push('off-chart jam: push/fold cap ' + Math.round(share * 100) + '%'); } }
+    }
     notes.push('call-off EV ' + evBB.toFixed(1) + 'bb (eq ' + Math.round(eq * 100) + '%)');
+    var call = game.aiRng.next() < pCall;
+    return { action: { type: call ? 'call' : 'fold' }, probs: { call: pCall, fold: 1 - pCall }, cls: call ? 'call' : 'fold' };
+  }
+
+  /* Facing an all-in on the solved tree (Preflop jam hole fix). The chart's own vs-jam node is the equilibrium
+     response, so the jammer cannot gain by changing which hands it jams (allInCall instead best-responded to a
+     top-x%-by-equity model of the jam range, which drops the chart's polarised bluff jams and folded ~half of the
+     chart's calls: LBR then jammed any two cards). Exploitation: the jammer's jam frequency at this very node (decayed
+     per-node counts, profile `jn`) moves the modelled range only when the equilibrium frequency f0 lies outside the
+     95% Wilson interval of the observations; the frequency used is the nearest end of that interval. Wider than f0:
+     the extra jams are the strongest hands (HU equity) of the rest of its range at the node, the worst case for a
+     caller, so an opponent cannot profit by jamming more often with value; tighter: the weakest jams go first.
+     The chart's call probability is then shifted by the change in the (soft) best response, model range vs the
+     equilibrium range, scaled by the bot's exploitWeight (x2, capped at 1); with no evidence the shift is exactly 0.
+     Tournament bubble factors enter through the same shift. Null when the line or a live range is off the tree. */
+  var jamCache = { k: null, v: null };
+  function jamNode(st, toks, effBB, ante) { // public part, shared by every observer: {s, wb, pa, f0, w0, key} or null
+    var j = -1, q, c;
+    for (q = toks.length - 1; q >= 0; q--) if (toks[q].t === 'r' || toks[q].t === 'a') { j = q; break; }
+    if (j < 0 || toks[j].seat < 0) return null;
+    var ck = toks.K + '|' + (ante ? 1 : 0) + '|' + effBB.toFixed(3) + '|' + toks.map(function (t) { return t.t + t.seat + ':' + (t.to || 0) + (t.ghost ? 'g' : ''); }).join(',');
+    if (jamCache.k === ck) return jamCache.v;
+    var s = toks[j].seat, wb = new Float64Array(169), pa = new Float64Array(169), pR = new Float64Array(169), ok = true, ma = 0;
+    for (c = 0; c < 169; c++) wb[c] = 1;
+    for (var i = 0; i <= j && ok; i++) {
+      if (toks[i].seat !== s) continue;
+      if (toks[i].limp) { ok = false; break; }
+      for (c = 0; c < 169; c++) {
+        var pr = pfStrategyAt(st, toks, i, c, effBB, ante);
+        if (!pr) { ok = false; break; }
+        var t = toks[i].t, x = pr[t] || 0;
+        if (i === j) { pa[c] = x; pR[c] = pr.r || 0; ma += C.CLASS_COMBOS[c] * x; } else wb[c] *= x;
+      }
+    }
+    // a jam where the tree has (almost) none: treat like its raise, as pfRangeOf does per class. Only for the node as
+    // a whole: per class (pfRangeOf) it adds half of the raise range to a jam range the tree does have (stronger hands)
+    if (ok && toks[j].t === 'a' && ma < 0.002 * 1326) for (c = 0; c < 169; c++) pa[c] += pR[c] * 0.5;
+    var v = null;
+    if (ok) {
+      var m = 0, mj = 0, w0 = new Float64Array(169);
+      for (c = 0; c < 169; c++) { w0[c] = wb[c] * pa[c]; m += C.CLASS_COMBOS[c] * wb[c]; mj += C.CLASS_COMBOS[c] * w0[c]; }
+      if (m > 0 && mj > 0) v = { s: s, wb: wb, pa: pa, w0: w0, f0: mj / m, key: key(toks, j) };
+    }
+    jamCache.k = ck; jamCache.v = v;
+    return v;
+  }
+  function jamBucket(bbs) { return bbs <= 12 ? 's' : bbs <= 27 ? 'm' : bbs <= 45 ? 'd' : 'D'; }
+  function wilson(x, n) { var z = 1.96, z2 = z * z; if (n <= 0) return [0, 1]; var ctr = (x + z2 / 2) / (n + z2), hw = z * Math.sqrt(Math.max(0, x * (n - x) / n) + z2 / 4) / (n + z2); return [Math.max(0, ctr - hw), Math.min(1, ctr + hw)]; }
+  function chartCallOff(bot, game, toks, cls, effBB, ante, notes) {
+    var st = game.state, h = st.hand, L = En.legal(st), seat = bot.seat;
+    // the vs-jam node itself must be on the chart: when a deep jam was pruned from the solve (never reached), the
+    // size mapping would answer with the node behind the standard raise instead (a 50bb shove read as a 3bb open)
+    for (var q = toks.length - 1; q >= 0; q--) if (toks[q].t === 'r' || toks[q].t === 'a') { if (toks[q].t === 'a' && !chart(ante, effBB, key(toks, toks.length), toks.K)) return null; break; }
+    var pr = pfStrategyAt(st, toks, toks.length, cls, effBB, ante);
+    if (!pr) return null;
+    var tot = (pr.f || 0) + (pr.c || 0) + (pr.r || 0) + (pr.a || 0);
+    if (!(tot > 0)) return null;
+    var p0 = 1 - (pr.f || 0) / tot; // raising is not possible (or not modelled) facing an all-in: r/a count as a call
+    var J = jamNode(st, toks, effBB, ante);
+    if (!J) return null;
+    // the other live ranges: anyone who has matched the bet (as allInCall), from the chart
+    var others = [];
+    for (var s = 0; s < h.p.length; s++) {
+      if (s === seat || s === J.s || !h.p[s].inHand || h.p[s].folded) continue;
+      if (!(h.p[s].allIn || h.p[s].bet >= h.currentBet)) continue;
+      var wo = pfRangeOf(st, s, effStackStart(st, s) / st.bb, ante);
+      if (!wo) return null;
+      others.push(wo);
+    }
+    var callAmt = Math.min(L.toCall, L.stack), myFinal = h.p[seat].total + callAmt, winPot = 0;
+    for (var j = 0; j < h.p.length; j++) if (h.p[j].inHand) winPot += j === seat ? myFinal : Math.min(h.p[j].total, myFinal);
+    var bf = 1;
+    if (st.tour && P.Tourney) bf = P.Tourney.bubbleFactor(st, seat, h.lastAggressor >= 0 ? h.lastAggressor : -1);
+    function soft(w, b) { var rs = [w].concat(others), eq = rs.length === 1 ? R.eqVsClassWeights(cls, w) : R.multiwayEq(cls, rs); return 1 / (1 + Math.exp(-((eq * winPot - callAmt * b) / st.bb) / 0.35)); }
+    var pCall = p0, fUse = J.f0, lam = CONFIG.noExploit ? 0 : clamp(2 * (bot.p.exploitWeight || 0), 0, 1);
+    if (lam > 0) {
+      var pj = prof(game.world(), J.s), cnt = pj.jn && pj.jn[J.key + '@' + jamBucket(effStackStart(st, J.s) / st.bb)];
+      if (cnt) { var ci = wilson(cnt[1], cnt[0]); fUse = clamp(J.f0, ci[0], ci[1]); }
+    }
+    var model = null, c;
+    if (fUse > J.f0 + 1e-9 && J.f0 < 1) { // wider: the extra jams are the strongest hands it did not jam (worst case for a caller)
+      var rest = new Float64Array(169); for (c = 0; c < 169; c++) rest[c] = J.wb[c] * (1 - J.pa[c]);
+      var ext = R.topOf(rest, (fUse - J.f0) / (1 - J.f0), true); model = new Float64Array(169);
+      for (c = 0; c < 169; c++) model[c] = J.w0[c] + ext[c];
+    } else if (fUse < J.f0 - 1e-9) model = R.topOf(J.w0, fUse / J.f0, true); // tighter: the weakest jams go first
+    var shift = 0, s0 = model || bf !== 1 ? soft(J.w0, 1) : 0, sb = bf !== 1 ? soft(J.w0, bf) : s0;
+    if (bf !== 1) shift = sb - s0; // bubble pressure: always
+    if (model) shift += lam * (soft(model, bf) - sb);
+    pCall = clamp(p0 + shift, 0, 1);
+    notes.push('call-off chart ' + Math.round(p0 * 100) + '%' + (model ? ', jam freq ' + Math.round(J.f0 * 100) + '% -> ' + Math.round(fUse * 100) + '%' : '') + (shift ? ', shift ' + (shift >= 0 ? '+' : '') + Math.round(shift * 100) + '%' : ''));
     var call = game.aiRng.next() < pCall;
     return { action: { type: call ? 'call' : 'fold' }, probs: { call: pCall, fold: 1 - pCall }, cls: call ? 'call' : 'fold' };
   }
@@ -771,6 +881,7 @@
     if (!sol) { tag('post:fallback:no-beliefs'); return null; }
     var hole = h.holes[bot.seat], combo = C.comboIndex(hole[0], hole[1]);
     var probs = sol.rootProbs(combo), forced = false;
+    if (CONFIG.alwaysForce) probs = null; // investigation knob (bench only): decide from a forced solve every time
     if (!probs) { // our hand fell outside the solved list: re-solve with it forced in (for this decision only)
       var bf = budget(game, 'decide', h.street, CONFIG.forcedFrac);
       sol = solveFor(game, bot.seat, bf.iters, bf.ms, bot, true); forced = true;
@@ -922,6 +1033,16 @@
       var stackBB = h.startStacks[a.seat] / st.bb;
       if (stackBB <= 40) { pj.jo[L2]++; if ((a.type === 'raise' || a.type === 'bet') && a.allIn) pj.jx[L2]++; }
       if (a.type === 'raise' || a.type === 'bet') lvl++;
+    });
+    // per-node jam frequency (chartCallOff): at every chart node a seat acted at, one decayed opportunity, and a jam if
+    // it went all-in there; keyed by the chart key and a depth bucket of its effective starting stack
+    var toksH = pfHistory(st), dec = CONFIG.pfJamDecay || 0.97;
+    if (toksH) toksH.forEach(function (t, i) {
+      if (t.seat < 0 || t.ghost) return;
+      var pj = prof(W, t.seat), kk = key(toksH, i) + '@' + jamBucket(effStackStart(st, t.seat) / st.bb);
+      pj.jn = pj.jn || {};
+      var e = pj.jn[kk] || (pj.jn[kk] = [0, 0]);
+      e[0] = e[0] * dec + 1; e[1] = e[1] * dec + (t.t === 'a' ? 1 : 0);
     });
     if (!res.uncontested) res.shown.forEach(function (sh) {
       var jammed = h.actions.some(function (a) { return a.seat === sh && a.street === 0 && a.allIn && (a.type === 'raise' || a.type === 'bet'); });

@@ -1,0 +1,6 @@
+Exception: SyntaxError: JSON Parse error: Unexpected identifier "Exception"
+at sim/bench/diag/lbr_leak.js:17
+parse@[native code]
+map@[native code]
+@sim/bench/diag/lbr_leak.js:17:97
+global code@sim/bench/diag/lbr_leak.js:68:3
