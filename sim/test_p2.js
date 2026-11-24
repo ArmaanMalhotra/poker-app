@@ -77,6 +77,7 @@ function run(seed, hands, cfg) {
   P.Elite.postAct = orig; P.Elite.CONFIG.noExploit = nx;
   return { hash: hsh, g: g, sawEl: sawEl, sawPre: sawPre };
 }
+P.Elite.CONFIG.p2.on = true; // (shipped off; exercise the whole layer)
 var A1 = run(21, 45, { restore: true }), A2 = run(21, 45), A3 = run(21, 45);
 ok(A2.hash === A3.hash, 'deterministic with Phase 2 on');
 ok(A1.sawEl > 0 && A1.sawPre === 0, 'elapsed time visible (' + A1.sawEl + '), pre-action box not (' + A1.sawPre + ')');
@@ -91,6 +92,8 @@ var old = JSON.parse(JSON.stringify(js)); Object.keys(old.eliteProfs).forEach(fu
 var g2 = P.Game.fromJSON(old); g2.startHand(); var guard = 0;
 while (!g2.state.hand.done && guard++ < 200) { if (g2.isHumanTurn()) g2.apply({ type: 'call' }, { thinkMs: 900 }); else g2.apply(g2.decideBot().action); }
 ok(g2.state.hand.done, 'old save without models plays on');
+P.Elite.CONFIG.p2.on = false; var B1 = run(21, 25), B2 = run(21, 25);
+ok(B1.hash === B2.hash && B1.g.eliteStores[seats[0]].prof[0].om.h > 0, 'p2 off: deterministic, model still kept');
 var N1 = run(21, 25, { noExploit: true });
 ok(!N1.g.eliteStores[seats[0]].prof || !N1.g.eliteStores[seats[0]].prof[0] || !N1.g.eliteStores[seats[0]].prof[0].om, 'noExploit: no model built');
 print(fails ? fails + ' FAILURES' : 'ALL OK');

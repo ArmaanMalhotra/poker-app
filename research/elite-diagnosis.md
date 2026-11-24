@@ -1258,3 +1258,164 @@ So cumulative exposure ≤ loan + ½ Σ expected gains. An over-budget deviation
   - `deploy.sh` (the branch is WIP).
   - The 9-max re-solve.
   - Off-chart (`allInCall`) jams and dead-money limpers' iso *width* are still Stage 2 logic. Only the iso size is exploited.
+
+---
+
+# Phase 2 postflop exploitation (2026-11-23)
+
+Committed only as part of the WIP branch `phase2-wip`. Follows `research/phase2_research.md` recommendations 2, 3, 4 and 6 (with 1 and 7 as their prerequisites).
+
+**Verdict: built, measured, and shipped OFF (`CONFIG.p2.on = false`).** Paired long-memory runs showed no significant gain against any opponent, and a significant loss against the calling station (−43 ± 20 bb/100) compared with the pre-Phase-2 exploitation. With Phase 2 off, Elite decides exactly as before (checked bit-for-bit). The opponent model is still maintained (`CONFIG.p2.model`), so the leak sheet and the `P.EliteDiag` log work in the shipped build.
+
+**Files.**
+- `js/ai/opponentModel.js`: new Elite-only section `P.OppModel` (appended; the HUD `Stats` / `RangeTracker` above it are untouched, so no load list changes).
+- `js/ai/elite.js` (postflop and opponent-model code only): `CONFIG.p2`, `p2Pre` / `p2Post` (observation hooks), `exploitPlan` / `exploitDecide` / `p2Commit` / `xsolOf` (decision), the Phase 2 block of `afterHand`; small hooks in `solveFor`, `preAct`, `postAct`, `postflopDecide`.
+- `js/ai/solver.js`: per-node fold locks (`spec.lock.sh`), the confidence-weighted gadget (`spec.gadget.pg`, `.e`), `brValue(i)`; nodes carry `st` / `nb` / `fx`.
+- `js/ai/compute.js`: the worker returns `brValue` and root EVs when a spec asks (`wantBR`, `wantEV`), `Remote.brValue`, the plain solve leaves part of the turn to the exploit solve (`spec.share`), new spec fields are in the replay fingerprint.
+- `js/game.js`: public elapsed time per action, `hand.el[action index] = ms` (the human's think time, 0 for a pre-action box, which box is never stored; a bot's drawn think time; none for bench-driven seats).
+- New: `sim/test_p2.js`, `sim/bench/diag/p2log.js` (one long session with the leak sheet and exploit decisions printed), `sim/bench/diag/dupx.js` (dup.js with `p2=` switches, `nxopp=1` head-to-head against a noExploit Elite, and an LBR that reads Elite's real exploit-adjusted policy).
+
+## What was built
+
+| piece | what it does | with no data |
+|---|---|---|
+| node model (`P.OppModel`) | per opponent, in each Elite's own profile of it: decayed (0.995/hand, 0.95 while the tilt score > 0.5) action counts at public spots, key street \| role (preflop aggressor / caller / limped) \| IP-OOP \| facing-size bucket \| bets this street \| pot type, categories fold / check-call / bet-raise by 5 size buckets; back-off k3 → k2 → k1 | empty |
+| shrinkage | DBBR: each level's prior centre = ½ Elite's equilibrium frequency at that spot (EWMA of the observation solves' range-weighted root strategy) + ½ the parent posterior; k1's parent = the population fold-vs-bet-by-size table scaled by the archetype mixture (5 low-pool clusters, Beta-binomial posterior from the HUD counts, temperature 1.5); N0 = 6 (k2, k3), 12 (k1) | posterior = equilibrium |
+| showdowns | per spot and category, shown bluffs (river made < 0.45, flop/turn strength < 0.45 at half weight) against the equilibrium's own bluff share of that action (EWMA), prior strength 5 | none |
+| sizing tell | Fisher-z of corr(log size, shown strength), prior N(0.2, 0.3²), confidence (n−3)/(n+7) | 0 |
+| timing | per action class a log-time baseline of the player's own (20+ actions); instant (< 0.4 s) / fast / normal / slow; likelihood ratios strong-vs-weak per bucket from showdowns plus fold-after-instant-check, neutral priors, clamped [0.67, 1.5] until 15 informative events, then [0.4, 2.5] | LR = 1 |
+| tilt score | BOCPD-lite: P(change) from the last 10 hands' VPIP / PFR / aggression under a short vs a long window, hazard 1/250, 1/20 for 15 hands after a big loss or bad beat; only used to forget faster | 0 |
+| leak sheet | `OppModel.leaks(om)`: every spot frequency, shown-bluff share and the sizing tell that deviates from equilibrium, with size, posterior, n and confidence | empty |
+| model → ranges | after an opponent's action its range is multiplied by (1−α)σ_eq + α·l, l = the two-parameter value/bluff odds tilt (λ_V, λ_Bl by bisection) that gives the action the model's frequency (odds ratio vs equilibrium at that spot) and the model's bluff share (else the sizing-tell offset), times the timing LR; α = P_max·n/(n+s). Replaces the old HUD-tracker blend (`exploitAlpha`) in `postAct` | α = 0: σ_eq, as before |
+| confidence-weighted gadget | P(enter \| h) = pg·e_model(h) + (1−pg)·regret matching, e_model = posterior/prior normalised to max 1, pg = P_max·n/(n+s) at the bet's spot | pg = 0: the Resolve gadget, bit-identical |
+| budgeted spot locks | fold frequency of the opponent facing Elite's bets inside the solve, per street / bets / size bucket: shift = confidence × (posterior − equilibrium), only if P(deviation has that sign) ≥ the archetype gate, hysteresis 1 sd; never at unexplored spots. Replaces the single global `foldShift` | no lock |
+| budget | RWYWE with an SPS loan: gifts per observed action = least regret per instance of the hands that must take it at the model's frequency (cheapest hands first; minus the same at equilibrium frequency, which removes the observation solve's own convergence noise), corrected with the real hand at showdown; loan k0·stack·0.99^hands. Each exploit decision prices its locks with one BR pass: ε = opponent BR value vs the exploit solve − vs the plain solve; the exploit policy is mixed in with t = min(1, allow/ε), allow = min(0.25·budget, 0.05·pot) (exploitability is convex in the mix, so t·ε bounds it) | no exploit solve |
+| piKL | π ∝ τ·exp((Q − max Q)/λ), τ = the plain solve's strategy for the hand with a κ·c share (κ = 0.5) of the exploit solve's, λ = λ_arch·pot/max(0.05, c), Q = the exploit solve's root EVs; `CONFIG.p2.maxSpeed` plays the exploit solve directly (P_max 1, s/3, gate 0.5, no budget) | — |
+| dev log | `P.EliteDiag.p2[]` per exploit decision: top-3 leaks, plan (gadget weight, locks), confidence, tilt score, t, ε, allowance, EV gain vs the plain solve, budget / gifts / spent; also a decision note and `meta.solver.p2` | — |
+
+Per archetype (research §2.4 table): Machine P_max 0.35 / s 20 / gate 0.95 / k0 0.05 / λ 0.25; Ghost 0.5/15/0.9/0.10/0.15; Pressure 0.6/12/0.9/0.15/0.10; Showman 0.7/10/0.85/0.15/0.10; Predator 0.9/6/0.8/0.25/0.05.
+
+Switches (all under `CONFIG.p2`):
+- `on`: false (shipped) = the pre-Phase-2 exploitation, bit-identical.
+- `model`: true (shipped) = keep the model and leak sheet even when `on` is false.
+- `tilt`, `gadget`, `locks`, `budget`, `pikl`, `timing`: the individual pieces.
+- `offEq`: the off-equilibrium share in the range model (below).
+- `hud`: keep the old HUD-tracker blend alongside the model.
+- `legacy`: keep the old global fold shift.
+- `maxSpeed`: dev, maximum-speed exploitation.
+
+`CONFIG.noExploit` still turns everything off, and then no model is built.
+
+**Added during measurement: the off-equilibrium share.** The odds tilt can never give weight to a hand whose equilibrium probability of the action is 0, for example a station's junk calls. A learned share z is therefore added: z = the fraction of shown hands at that spot and action whose equilibrium probability was below 2% (prior 0.04, strength 4). The likelihood becomes (1−z)·tilt + z·F. This did not fix the station result in 400 hands (table below).
+
+**Integrity.** Each Elite keeps its own `om` per opponent (inside `store.prof[seat]`, saved with `eliteProfs`; old saves start empty). Only public data: actions, sizes, shown hands, elapsed time. The exploit solve forces the bot's own hand in and is used for that decision only; observation updates still use the public solve (`lastSolve.sol`). All new RNG use is seeded (none was added), so det-mode runs are reproducible.
+
+**Decision flow.** `exploitPlan` (no side effects) → plain solve as today (+ one BR pass when there is a plan) → if a plan: the exploit solve (0.6× budget, own hand forced, gadget weight and locks, one BR pass, root EVs) → piKL → budget mix → `p2Commit` (spend, lock hysteresis, log). Cost: about 1.15–1.2× bench wall time per hand at caps 0.35.
+
+## Measurements
+
+**Setup.**
+- `sim/bench/diag/dupx.js` (dup.js plus `p2=` switches), det=1, caps=0.35, HU 20bb, target `elite:predator` (the most exploitative archetype), seed 7.
+- One block of 1,000 hands per seat rotation (500 for Beginner and Intermediate). The model lives for the whole session.
+- AIVAT bb/100 with 95% CIs. "Diff" is paired deal by deal against "off" (the pre-Phase-2 exploitation, `p2.on:false`), on the same deals.
+- Shorter variants (400 hands) are paired on the first 400 deals of the same sessions. Those are identical deal sequences, because each session is deterministic.
+- Every run in a table used the same code snapshot. The only differences between snapshots were my own files.
+- Wall time was about 25 min per 1,000-hand session.
+
+**Phase 2 on (all pieces) vs off:**
+
+| opponent | deals | on | off | diff (on − off) |
+|---|---|---|---|---|
+| river over-bluffer | 1,000 | +4.1 ± 12.8 | +10.7 ± 12.4 | −6.6 ± 13.4 |
+| river under-bluffer | 1,000 | +9.2 ± 12.0 | +8.1 ± 11.2 | +1.1 ± 12.7 |
+| calling station | 1,000 | +25.6 ± 16.1 | +68.9 ± 21.1 | **−43.3 ± 20.3** |
+| over-folder | 1,000 | +9.0 ± 12.4 | +7.5 ± 11.3 | +1.5 ± 12.4 |
+| size-teller | 1,000 | +12.2 ± 11.8 | +4.2 ± 11.8 | +8.0 ± 12.4 |
+| stabber (limps, stabs 85%) | 1,000 | +16.1 ± 15.1 | +14.8 ± 15.1 | +1.3 ± 15.4 |
+| Beginner | 500 | +22.9 ± 20.5 | +16.3 ± 23.2 | +6.5 ± 26.7 |
+| Intermediate | 500 | +24.0 ± 17.3 | +15.2 ± 16.8 | +8.9 ± 19.7 |
+| counter-exploiter (station for 300 hands, then attacks the moved stat) | 600 | +12.4 ± 17.0 | +44.8 ± 21.1 | **−32.4 ± 23.3** |
+
+**Reading.**
+- Pooled without the station, the mean gain is about +2.6 bb/100, which is noise at these CIs.
+- Pairing removes little variance here. Once the two arms' behaviour diverges, the deals stop being correlated, so each paired CI is ±12–27 even at 1,000 deals.
+- Detecting the +3 to +8 bb/100 the research expected would need roughly 10–20k deals per opponent.
+
+**Station ablations** (400 deals, diff vs off):
+
+| variant | diff vs off |
+|---|---|
+| all on | −54.5 ± 34.0 |
+| `maxSpeed` (no budget, no piKL, P_max 1) | −48.9 ± 36.0 |
+| `pikl:false` | −45.3 ± 34.7 |
+| `locks:false, gadget:false` (range tilt only) | −44.6 ± 34.6 |
+| `offEq` (off-equilibrium share) | −51.8 ± 36.2 |
+| `tilt:false` | −30.6 ± 32.2 |
+| `offEq + hud` (old HUD blend restored) | −37.4 ± 33.7 |
+| hybrid: `legacy + hud`, tilt and locks off (old exploitation, plus the gadget weight, budget and piKL) | **+0.0 ± 0.7** |
+
+**Why the station result goes wrong.** The old layer wins against the station through two crude but robust pieces:
+- the HUD-tracker likelihood, which keeps the junk the station calls with in its range;
+- one global fold shift measured against a population constant (0.42).
+
+The new model measures every deviation against Elite's own equilibrium frequency at that spot, computed on Elite's beliefs. Those beliefs are circular against a station:
+- Each call multiplies the range by σ_eq(call | h), so the junk is dropped and the believed range gets stronger.
+- Against a stronger believed range, the equilibrium fold frequency is low, so "folds much less than equilibrium" never shows up.
+- The per-spot fold locks therefore stay small.
+
+That is why even max-speed exploitation does not recover it. The off-equilibrium share is the principled fix, but it learns only from showdowns and had too few of them in 400 hands. The hybrid, which keeps the old pieces and adds only the gadget weight, ties the old layer exactly against the station: the station rarely bets, so the gadget almost never fires.
+
+**Other hybrid checks** (400 deals, diff vs off):
+- over-bluffer −12.1 ± 16.5;
+- stabber −2.0 ± 22.0;
+- size-teller +0.7 ± 15.0;
+- Intermediate +2.7 ± 19.0.
+
+The hybrid shows no gain either.
+
+**Safety.**
+
+| check | result |
+|---|---|
+| LBR fcpa, seeds 41+51, hands=25 (800 deals): Phase 2 on | **+11.8 ± 18.3** (bar: −5.7) |
+| same deals, off (current code) | −0.1 ± 18.4; paired on − off **+11.9 ± 15.9** |
+| seed 41 alone: hybrid / on / off | −7.3 / +7.5 / −8.5 (hybrid − off +1.2 ± 8.9) |
+| LBR fcpa+j seed 31 (700 deals): on / off | **−7.8 ± 16.3** (bar: −9.0) / −9.9 ± 17.0; paired +2.1 ± 13.8 |
+| seed 51 alone: hybrid − off | −2.6 ± 12.4 |
+| Elite (Phase 2 on) vs Elite (noExploit), HU 20bb, 500 deals, both predator (`nxopp=1`) | −2.6 ± 12.5: not significantly negative |
+
+In these runs LBR uses Elite's real exploit-adjusted policy (`lastSolve.xsol`, see below). Phase 2 on is, if anything, *safer* against LBR than the old layer. With models of at most 25 hands, the old HUD blend and fold shift are deviations LBR can punish, which is the same effect `noExploit` showed in the LBR investigation (+22). Phase 2's confidence gates keep it near equilibrium at that sample size.
+
+**So it is a trade-off, and the measurements don't settle it in Phase 2's favour.**
+- Phase 2 is safer against a best responder: +11.9 ± 15.9, not significant.
+- It loses the old layer's large, significant edge against the calling station: −43 ± 20. The same holds against the counter-exploiter, whose first 300 hands are station play: −32 ± 23.
+- It shows no detectable gain anywhere else.
+
+Per the brief ("if an idea doesn't pay off, leave it off behind a flag"), it ships off.
+
+## Integrity and checks
+
+- **Tests.** All `sim/test_*.js` pass, including the new `sim/test_p2.js`, which covers:
+  - spot keys, shrinkage and the tilt hitting its targets;
+  - zero gadget weight and zero locks being bit-identical to the plain solve;
+  - `brValue`;
+  - elapsed time visible to the seat views while the pre-action box is not;
+  - separate per-bot models;
+  - the save round trip and old saves without models;
+  - determinism with Phase 2 on and off;
+  - no model under noExploit.
+- **Other tiers.** `tier_hash.js` gives **99d31d41**.
+- **`p2.on:false` vs `p2.on:false, model:false`.** Identical per-deal results (40-hand dup check), so keeping the model changes no decision.
+- **Headless Chrome** (file://), with Phase 2 *on* so that the worker serialisation of `wantBR`, `wantEV`, the gadget weights and the per-node locks is exercised: `?autotest=elite` (5 exploit decisions solved in the worker), `&players=9`, `?autotest=mixed&tourney=1`, `&compute=slice`. No `Uncaught` and no `JSERROR`; every day finished.
+- **Pre-existing, not from this work.** Two games restored from the same save *within one jsc process* can diverge. git HEAD (959f9f3) does this too. `test_p2` therefore checks determinism without a mid-run restore.
+- **LBR and exploitation.** Since LBR reads Elite's policy from `lastSolve.sol`, an exploiting Elite would be modelled wrongly: the plain solve, not the exploit mix it plays. `lastSolve.xsol` now holds the exploit-adjusted root policy of every hand, and `sim/bench/diag/dupx.js` evaluates a copy of `lbr.js` that prefers it. `sim/bench/lbr.js` itself is unchanged. **The bench owner should switch `lbr.js` to `last.xsol || last.sol` at its three read sites.**
+- **Not done.**
+  - The 100bb runs were not done.
+  - A bot-pool refit of the archetype priors was not done: the clusters are the 2009 human ones.
+  - The optional Exp3 bandit over strengths was not done.
+
+## Next
+
+1. Fix the circular equilibrium reference. Compute locks and frequency deviations against an equilibrium of the *untilted*, wider prior range, or against the population prior, the way the old shift does. Learn the off-equilibrium share from frequency excess as well as from showdowns.
+2. Bench at powered sizes: 10k+ deals per opponent, with the bench's `gates.sh`.
+3. Candidate shipping config once that is fixed: the hybrid (old layer plus the gadget weight) for its safety properties. It has to be benched against LBR and fcpa+j first.

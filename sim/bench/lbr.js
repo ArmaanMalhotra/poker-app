@@ -143,7 +143,7 @@ var LBR = (function () {
       if (h.street > 0) {
         var S = storeOf(g, eSeat), last = S.lastSolve;
         if (last && last.handId === h.id && last.actionIndex === h.actions.length && last.actor === eSeat && last.sol && !last.sol.forced) {
-          var T = solveTable(g, globalThis.LBR_LEAK_CTRL ? last.decSol : last.sol, eSeat), ai = matchAct(T.acts, action); // (LBR_LEAK_CTRL: deliberate leak, negative control for lbr_leak.js only)
+          var T = solveTable(g, globalThis.LBR_LEAK_CTRL ? last.decSol : (last.xsol || last.sol), eSeat), ai = matchAct(T.acts, action); // (LBR_LEAK_CTRL: deliberate leak, negative control for lbr_leak.js only)
           if (ai >= 0) return tableLik(T, ai);
         }
         me.stats.fallbackObs++;
@@ -193,7 +193,7 @@ var LBR = (function () {
       if (h.street > 0) {
         var d = P.Elite.decide(sh.bots[eSeat], sh.eliteView(eSeat)), S = storeOf(sh, eSeat), last = S.lastSolve;
         if (last && last.handId === h.id && last.actionIndex === h.actions.length && last.actor === eSeat && last.sol && !last.sol.forced) {
-          var T = solveTable(sh, last.sol, eSeat), fi = -1;
+          var T = solveTable(sh, last.xsol || last.sol, eSeat), fi = -1;
           for (var a = 0; a < T.acts.length; a++) if (T.acts[a].kind === 'fold') fi = a;
           if (fi < 0) return f;
           return tableLik(T, fi);

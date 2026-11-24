@@ -380,7 +380,7 @@
   function fresh() { return { v: 1, h: 0, k: {}, sz: [0, 0, 0, 0, 0, 0], tm: { b: {}, lr: {}, fi: [0, 0], fo: [0, 0] }, cp: { r: [], S: [0.3, 0.15, 0.3], Lg: [0.3, 0.15, 0.3], n: 0, trig: -999, score: 0, dir: 0 }, bud: { k: 0, g: 0, s: 0, n: 0 }, lk: {} }; }
   function get(pr) { if (!pr.om || pr.om.v !== 1) pr.om = fresh(); return pr.om; }
   function zeros() { return [0, 0, 0, 0, 0, 0, 0]; }
-  function rec(om, key) { return om.k[key] || (om.k[key] = { c: zeros(), e: null, en: 0, sn: zeros(), sb: zeros(), be: null }); }
+  function rec(om, key) { var R = om.k[key] || (om.k[key] = { c: zeros(), e: null, en: 0, sn: zeros(), sb: zeros(), be: null }); if (!R.sq) { R.sq = zeros(); R.so = zeros(); } return R; }
   function r4(x) { return Math.round(x * 1e4) / 1e4; }
 
   /* equilibrium frequency (and bluff share) of each category at a spot, from an observation solve */
@@ -457,6 +457,14 @@
     if (sn < 0.5) return null;
     return { b: (sb + CFG.sdK * be) / (sn + CFG.sdK), beq: be, n: sn };
   }
+  /* share of the hands taking category `cat` at a spot that the equilibrium (almost) never takes it with (shown hands
+     whose equilibrium probability of that action was < 2%): the off-equilibrium part of the range, which no odds tilt of
+     sigma_eq can reach (a station's junk calls, a maniac's pure-check hands that bet). Prior 0.04 with strength 4. */
+  function offEqPost(om, nd, cat) {
+    var R2 = om.k[nd.k2], R1 = om.k[nd.k1], n = R2 && R2.sq ? R2.sq[cat] : 0, x = R2 && R2.so ? R2.so[cat] : 0;
+    if (R1 && R1.sq) { n += 0.5 * Math.max(0, R1.sq[cat] - n); x += 0.5 * Math.max(0, R1.so[cat] - x); }
+    return { z: (x + 4 * 0.04) / (n + 4), n: n };
+  }
   /* sizing tell: posterior Fisher-z of corr(log size, shown strength) and the size scale, or null */
   function sizeTell(om) {
     var S = om.sz, n = S[0];
@@ -524,11 +532,11 @@
 
   /* ---------------- end of hand: decay, counts, showdowns, timing, change point */
   function boardAt(h, idx) { for (var k = idx; k >= 0; k--) if (h.actions[k] && h.actions[k].type === 'deal') return h.actions[k].board; return []; }
-  function endHand(om, h, seat, shownCombo, trigger) {
+  function endHand(om, h, seat, shownCombo, trigger, offEq) { // offEq: {action index: 1 if the shown hand had ~0 equilibrium probability of that action}
     var C = P.Cards, Eq = P.Equity, dec = om.cp.score > 0.5 ? CFG.decayFast : CFG.decay, key, a, k, i;
     for (key in om.k) {
       var R = om.k[key];
-      for (a = 0; a < NA; a++) { R.c[a] = r4(R.c[a] * dec); R.sn[a] = r4(R.sn[a] * dec); R.sb[a] = r4(R.sb[a] * dec); }
+      for (a = 0; a < NA; a++) { R.c[a] = r4(R.c[a] * dec); R.sn[a] = r4(R.sn[a] * dec); R.sb[a] = r4(R.sb[a] * dec); if (R.sq) { R.sq[a] = r4(R.sq[a] * dec); R.so[a] = r4(R.so[a] * dec); } }
       if (sum(R.c) < 0.03 && sum(R.sn) < 0.03 && R.en < 3) delete om.k[key];
     }
     for (i = 0; i < 6; i++) om.sz[i] = r4(om.sz[i] * dec);
@@ -551,7 +559,8 @@
         }
         if (shownCombo >= 0 && cat >= 1) {
           var S = Eq.comboStrengths(boardAt(h, k)), river = a.street === 3, sv = river ? S.made[shownCombo] : S.str[shownCombo], bl = sv < CFG.bluffMade ? 1 : 0, wt = river ? 1 : CFG.earlyW;
-          [nd.k1, nd.k2].forEach(function (kk) { var R2 = rec(om, kk); R2.sn[cat] += wt; R2.sb[cat] += wt * bl; });
+          var oe = offEq && offEq[k] !== undefined ? offEq[k] : -1;
+          [nd.k1, nd.k2].forEach(function (kk) { var R2 = rec(om, kk); R2.sn[cat] += wt; R2.sb[cat] += wt * bl; if (oe >= 0) { R2.sq[cat] += 1; R2.so[cat] += oe; } });
           if (ag) { var x = Math.log(Math.max(0.05, sizeOf(a))), y = S.str[shownCombo]; om.sz[0] += 1; om.sz[1] += x; om.sz[2] += y; om.sz[3] += x * x; om.sz[4] += y * y; om.sz[5] += x * y; }
           if (tb >= 0) { var c = tclass(a.street, a.type), L = om.tm.lr[c] || (om.tm.lr[c] = [0, 0, 0, 0, 0, 0, 0, 0]); L[tb * 2]++; if (S.str[shownCombo] >= CFG.valueStr) L[tb * 2 + 1]++; }
         }
@@ -624,6 +633,6 @@
   function fromOdds(o) { return o / (1 + o); }
 
   P.OppModel = { CFG: CFG, NA: NA, CATN: CATN, bucket: bucket, sizeOf: sizeOf, catOf: catOf, catOfTo: catOfTo, nodeAt: nodeAt, keyFor: keyFor,
-    get: get, recordEq: recordEq, archMix: archMix, post: post, bluffPost: bluffPost, sizeTell: sizeTell,
+    get: get, recordEq: recordEq, archMix: archMix, post: post, bluffPost: bluffPost, offEqPost: offEqPost, sizeTell: sizeTell,
     tBucket: tBucket, tLR: tLR, endHand: endHand, leaks: leaks, tilt: tilt, odds: odds, fromOdds: fromOdds, phi: phi };
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));

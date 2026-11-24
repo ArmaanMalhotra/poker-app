@@ -385,8 +385,11 @@
               the exploit solve's, lambda = lam_arch x pot / max(0.05, c) (Jacob et al. 2022)
      timing   per-opponent elapsed-time likelihood ratios (OppModel.tLR), tie-breaker weight
      maxSpeed dev flag: no budget, no piKL (the exploit solve is played), P_max 1, s / 3, gate 0.5 */
+  // Shipped OFF (research/elite-diagnosis.md "Phase 2 postflop exploitation"): on long-memory paired runs no opponent showed a
+  // significant gain over the pre-Phase-2 exploitation, and the calling station lost 43 +- 20 bb/100; the model itself is
+  // still kept (p2.model) for the leak sheet and the P.EliteDiag log. p2.on = true turns the whole layer on.
   var P2 = CONFIG.p2 = {
-    on: true, tilt: true, gadget: true, locks: true, budget: true, pikl: true, timing: true, maxSpeed: false,
+    on: false, tilt: true, gadget: true, locks: true, budget: true, pikl: true, timing: true, maxSpeed: false, offEq: true, hud: false, legacy: false, model: true,
     exploitFrac: 0.6, epsB: 0.25, epsPot: 0.05, kappa: 0.5, minConf: 0.02, minShift: 0.01, loanDecay: 0.99,
     arch: { // research §2.4: P_max, s (opportunities to half confidence), lock gate, k0 (x start stack), piKL lambda (pot units)
       machine: { pmax: 0.35, s: 20, gate: 0.95, k0: 0.05, lam: 0.25 },
@@ -397,6 +400,9 @@
     }
   };
   function p2on() { return P2.on && !CONFIG.noExploit && !!P.OppModel; }
+  // the model itself (counts, equilibrium EWMAs, showdowns, timing, leak sheet) is kept whenever p2.model is set, even with
+  // p2.on false (then nothing in it reaches a decision: the pre-Phase-2 exploitation decides, bit-identically)
+  function p2model() { return (P2.on || P2.model) && !CONFIG.noExploit && !!P.OppModel; }
   function archP(bot) {
     var a = P2.arch[bot && bot.p && bot.p.arch] || P2.arch.pressurer;
     return P2.maxSpeed ? { pmax: 1, s: a.s / 3, gate: 0.5, k0: a.k0, lam: a.lam } : a;
@@ -429,7 +435,7 @@
   function p2Pre(game, sol, a, L, h, actor) {
     var nd = P.OppModel.nodeAt(h, h.actions.length, actor), ev = eqVector(sol, L, h.board);
     var o = { nd: nd, eq: ev.eq, be: ev.be, cat: ev.cats[a], idx: h.actions.length };
-    if (P2.budget) {
+    if (P2.budget && p2on()) {
       var E = evOf(sol), Hh = sol.H[sol.tree.root.p], gap = new Float32Array(Hh.n), x, k;
       if (E && E.length === ev.cats.length) {
         for (x = 0; x < Hh.n; x++) { var b = -1e18; for (k = 0; k < E.length; k++) if (E[k][x] > b) b = E[k][x]; gap[x] = Math.max(0, b - E[a][x]); }
@@ -442,7 +448,7 @@
   function p2Post(game, hb, pend) {
     var o = pend.p2, s = pend.actor, h = game.state.hand, OM = P.OppModel, om = OMof(game.world(), s), ap = archP(game.bot);
     var r = hb.b[s], sig = pend.lik, arch = archOf(game, s), k;
-    var ps = OM.post(om, o.nd, o.eq, arch), alpha = P2.tilt ? confOf(ps, ap) : 0;
+    var ps = OM.post(om, o.nd, o.eq, arch), alpha = P2.tilt && p2on() ? confOf(ps, ap) : 0;
     var S = P.Equity.comboStrengths(h.board), river = h.board.length === 5, isBl = new Uint8Array(NC);
     for (k = 0; k < NC; k++) isBl[k] = (river ? S.made[k] : S.str[k]) < OM.CFG.bluffMade ? 1 : 0;
     var tot = 0, fa = 0, fbl = 0;
@@ -457,16 +463,18 @@
         var tz = OM.sizeTell(om), x = Math.log(Math.max(0.05, OM.sizeOf(h.actions[o.idx])));
         if (tz.conf > 0) d = clamp(2 * tz.z * tz.conf * (x - tz.mx) / Math.max(0.2, tz.sx), -3, 3);
       }
-      var T = OM.tilt(sig, r, isBl, F, B, d);
-      if (T) { mix = new Float32Array(NC); for (k = 0; k < NC; k++) mix[k] = (1 - alpha) * sig[k] + alpha * T.l[k]; o.lv = T.lv; o.lb = T.lb; o.F = F; o.B = B; }
+      var T = OM.tilt(sig, r, isBl, F, B, d), zq = P2.offEq ? OM.offEqPost(om, o.nd, c).z : 0;
+      // (1 - z) of the takers follow the tilted equilibrium, z are off-equilibrium hands (any hand, at frequency F)
+      if (T) { mix = new Float32Array(NC); for (k = 0; k < NC; k++) mix[k] = (1 - alpha) * sig[k] + alpha * ((1 - zq) * T.l[k] + zq * F); o.lv = T.lv; o.lb = T.lb; o.F = F; o.B = B; o.z = zq; }
     }
     // elapsed time of the action against this player's own baseline (public; tie-breaker weight, OppModel.tLR clamps)
-    var ms = P2.timing && h.el ? h.el[o.idx] : undefined, a0 = h.actions[o.idx];
+    var ms = P2.timing && p2on() && h.el ? h.el[o.idx] : undefined, a0 = h.actions[o.idx];
     if (ms !== undefined && a0) {
       var lr = OM.tLR(om, a0.street, a0.type, OM.tBucket(om, a0.street, a0.type, ms));
       if (lr) { if (!mix) mix = Float32Array.from(sig); for (k = 0; k < NC; k++) mix[k] *= S.str[k] >= OM.CFG.valueStr ? lr.s : S.str[k] < 0.45 ? lr.w : 1; o.tlr = lr; }
     }
     o.mix = mix;
+    (hb.sigs || (hb.sigs = [])).push({ seat: s, idx: o.idx, sig: sig }); // for the off-equilibrium share at showdown
     OM.recordEq(om, o.nd, o.eq, o.be);
     if (P2.budget && o.gap) {
       // gifts: the least regret per instance of the hands that must take this action at the model's frequency (cheapest
@@ -606,7 +614,7 @@
       ranges: ranges, must: must, iters: iters, msBudget: ms, maxHands: CONFIG.maxHands, resid: CONFIG.resid, flopRunouts: CONFIG.flopRunouts,
       bb: st.bb, noRaise: !L.canRaise, rng: new P.RNG((game.botSeed ^ (h.id * 2654435761) ^ (h.actions.length * 97)) >>> 0)
     };
-    if (lockFor && !p2on()) spec.lock = { player: 1 - me, shift: foldShift(game.world(), lockFor, opp) };
+    if (lockFor && (!p2on() || P2.legacy)) spec.lock = { player: 1 - me, shift: foldShift(game.world(), lockFor, opp) }; // (p2.legacy: keep the global fold shift)
     var xp = x2 && x2.xp;
     if (xp && xp.sh) spec.lock = { player: 1 - me, shift: 0, sh: xp.sh }; // Phase 2 budgeted spot locks (exploit solve only)
     if (x2 && x2.br) spec.wantBR = 1 - me;   // one BR pass of the opponent (budget); the worker returns it with the result
@@ -671,7 +679,7 @@
         var a = matchAction(sol, action, En.legal(st));
         if (a >= 0) pend.lik = actionLikelihood(sol, a, h.board);
         if (a >= 0 && actor !== game.seat && action.type === 'raise' && SEARCH.safe !== 'off') pend.safe = safeInfo(sol, a, action, L, h, actor);
-        if (a >= 0 && actor !== game.seat && p2on() && !sol.empty) pend.p2 = p2Pre(game, sol, a, L, h, actor);
+        if (a >= 0 && actor !== game.seat && p2model() && !sol.empty) pend.p2 = p2Pre(game, sol, a, L, h, actor);
       }
     }
     var tw = game.tracker && game.tracker.w[actor];
@@ -757,7 +765,7 @@
     if (pend.p2 && pend.lik) p2Post(game, hb, pend); // Phase 2 model (needs the range before the update)
     if (h.p[s].folded) { hb.b[s] = null; return; }
     var w = hb.b[s], trA = game.tracker && game.tracker.w[s], k;
-    var alpha = s === game.seat || p2on() ? 0 : exploitAlpha(game.world(), s, 0.4); // Phase 2: the node model replaces the HUD blend
+    var alpha = s === game.seat || (p2on() && !P2.hud) ? 0 : exploitAlpha(game.world(), s, 0.4); // Phase 2: the node model replaces the HUD blend (unless p2.hud)
     // tracker likelihood = how the HUD-stat model thinks this player's hands take this action
     var trLik = null;
     if (pend.trBefore && trA) {
@@ -765,7 +773,7 @@
       for (k = 0; k < NC; k++) trLik[k] = pend.trBefore[k] > 1e-9 ? trA[k] / pend.trBefore[k] : 0;
       normMax(trLik);
     }
-    if (pend.lik && pend.p2 && pend.p2.mix) { var MX = pend.p2.mix; for (k = 0; k < NC; k++) w[k] *= MX[k]; }
+    if (pend.lik && pend.p2 && pend.p2.mix) { var MX = pend.p2.mix; for (k = 0; k < NC; k++) w[k] *= (1 - alpha) * MX[k] + alpha * (trLik ? trLik[k] : MX[k]); }
     else if (pend.lik) {
       for (k = 0; k < NC; k++) {
         var le = pend.lik[k], lt = trLik ? trLik[k] : le;
@@ -1550,6 +1558,7 @@
     var rawProbs = probs.slice();
     var X = xa ? exploitDecide(game, bot, sol, probs, combo, xa, oi2, me2, L) : null;
     if (xp) p2Commit(game, bot, xp, X, oi2[1 - me2], L, notes);
+    else if (P.EliteDiag && p2model()) p2Commit(game, bot, { desc: [], conf: 0, evk: [], lk: {}, off: true }, null, oi2[1 - me2], L, notes);
     if (X && X.t > 0) probs = X.probs;
     tag((forced ? 'post:solver:forced' : 'post:solver') + (sol.safe ? ':safe' : '') + (X && X.t > 0 ? ':x' : ''));
     var acts = sol.tree.root.acts, mods = gearMods(bot), lean = (bot.p.aggTilt || 0) + (mods.aggr - 1);
@@ -1793,10 +1802,12 @@
     }
     // Phase 2 node model of every opponent in the hand: decay, counts, showdowns, timing, change point; the gifts estimated
     // during the hand are corrected with the real hand when it was shown
-    if (p2on()) for (var s3 = 0; s3 < h.p.length; s3++) {
+    if (p2model()) for (var s3 = 0; s3 < h.p.length; s3++) {
       if (s3 === game.seat || !h.p[s3].inHand) continue;
       var om3 = OMof(W, s3), hc3 = h.holes[s3], sh3 = !res.uncontested && res.shown.indexOf(s3) >= 0 && hc3 ? C.comboIndex(hc3[0], hc3[1]) : -1;
-      P.OppModel.endHand(om3, h, s3, sh3, prof(W, s3).lastBig === st.handNo);
+      var oe3 = null;
+      if (sh3 >= 0 && S.hand && S.hand.id === h.id && S.hand.sigs) { oe3 = {}; S.hand.sigs.forEach(function (g) { if (g.seat === s3) oe3[g.idx] = g.sig[sh3] < 0.02 ? 1 : 0; }); }
+      P.OppModel.endHand(om3, h, s3, sh3, prof(W, s3).lastBig === st.handNo, oe3);
       if (sh3 >= 0 && S.hand && S.hand.id === h.id && S.hand.gifts) S.hand.gifts.forEach(function (g) { if (g.seat === s3) { var d = g.gap[sh3] - g.est; om3.bud.k += d; om3.bud.g += d; } });
       om3.bud.k = Math.round(om3.bud.k * 100) / 100; om3.bud.g = Math.round(om3.bud.g * 100) / 100; om3.bud.s = Math.round(om3.bud.s * 100) / 100;
     }
