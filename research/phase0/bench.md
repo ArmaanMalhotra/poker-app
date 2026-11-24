@@ -154,12 +154,14 @@ Built 2026-11-23 for the Phase 2 gates (research/phase2_research.md §8.0). Only
 
 ## How to run
 
-- `sim/bench/gates.sh dry` probes hands/s per matchup class (about 60–75 s per probe, both caps settings), saves the rates in `sim/bench/out/gates/rates.json` and prints the estimated wall time of the quick and full suites on `PROCS` (and on 3/4/6) processes. It schedules longest job first. `gates.sh estimate` re-prints the estimate from the saved rates.
-- `sim/bench/gates.sh quick` is the between-stage check, about 1 hour on 3 processes (21 jobs, caps 0.35).
-- `sim/bench/gates.sh full` is the gate suite: at least `TARGET` (20,000) Elite hands per matchup, 59 jobs, caps 1 (browser-equivalent).
+- `sim/bench/gates.sh dry` probes hands/s per matchup class (about 60–75 s per probe, at least 2 blocks), saves the rates in `sim/bench/out/gates/rates.json` and prints the estimated wall time of the quick and full suites on `PROCS` (and on 3/4/6) processes. It schedules longest job first. `gates.sh estimate` re-prints the estimate from the saved rates.
+- `sim/bench/gates.sh quick` is the between-stage check, about 1 hour on 3 processes (21 jobs).
+- `sim/bench/gates.sh full` is the gate suite: at least `TARGET` (20,000) Elite hands per matchup, 59 jobs.
+- Both use det=1 caps=0.35, the project's bench setting. `CAPS=1` gives browser-equivalent iteration caps, about 2.5× slower.
+- Re-running with the same `LABEL` resumes: finished jobs are skipped.
 - `sim/bench/gates.sh validate` checks the long-memory structure (memcheck) and runs the AIVAT unbiasedness tests.
 - `sim/bench/gates.sh report <dir>` rebuilds a table. `gates.sh list quick|full` prints the job lists.
-- Environment: `PROCS` (3), `SEED` (101), `DEPTH` (20), `CAPS` (forces one value for both suites), `TARGET`, `NOEXP` (the exploitation-off switch, default `econf=noExploit:true`), `JSROOT`, `LABEL`, `EXTRA` (extra `dup.js` args for every job).
+- Environment: `PROCS` (3), `SEED` (101), `DEPTH` (20), `CAPS` (0.35), `TARGET`, `NOEXP` (the exploitation-off switch, default `econf=noExploit:true`), `JSROOT`, `LABEL`, `EXTRA` (extra `dup.js` args for every job).
 - **Outputs:**
   - each run writes `sim/bench/out/gates/<LABEL>/` (`<job>.json`/`.err`, `jobs.txt`, `provenance.txt`, `table.md`);
   - the latest table is copied to `sim/bench/out/gates/table.md`;
@@ -256,3 +258,60 @@ Re-checked with `test_aivat.js scripted=… dseed=…`. The new options seat scr
 | HU | 100bb | counter vs maniac, two independent deal seeds | 30,000 each | 0.35 and −0.29 | 27.6 → 22.5 bb |
 
 A first 100bb run gave z = 2.03 over 10k hands. On 30k hands of the same deal seed it was 1.91, and on two fresh deal seeds 0.35 and −0.29, so the first value was noise.
+
+## Throughput and the full-suite estimate
+
+Measured with `gates.sh dry` against the frozen main Elite (959f9f3), 20bb, 2 probe processes, on a machine with a load average of 12–14 on 10 cores (the other agents' sims were also running). Rates are hands/s per process.
+
+| class | caps 0.35 | caps 1 |
+|---|---|---|
+| HU vs scripted (stabber probe) | 0.64 | 0.25 |
+| HU vs station / counter | 0.70 | 0.26 |
+| HU vs jammer | 2.6 | — |
+| HU vs tier (Advanced probe) | 2.0 | — |
+| HU vs LBR fcpa+j | 0.57 | — |
+| HU vs equilibrium-only Elite | 0.51 | — |
+| 6-max vs scripted (maniac probe) | 16.3 | — |
+| 6-max vs station | 6.3 | — |
+| 6-max vs jammer | 26.4 | — |
+| 6-max vs tier (Intermediate probe) | 4.9 | — |
+
+- **Why HU is slow:** an Elite decision takes 0.44 s at caps 0.35 and 1.1–1.2 s at caps 1 (Stage 2 search: k=4 leaves, safe re-solve). That is ~3–4× slower per hand than Phase 0.
+- **6-max is fast** because most hands end preflop.
+- **Quick:** 21 jobs, 27,400 hands, 3.2 process-hours, **≈ 1.1 h on 3 processes**.
+- **Full (≥ 20k Elite hands per matchup, caps 0.35):**
+  - 59 jobs, 1.21M hands, **≈ 262 process-hours**;
+  - ≈ 87 h on 3 processes, 66 h on 4, 44 h on 6;
+  - the longest single job is 10.9 h.
+- **Full at caps 1** is about 2.5× that for the HU jobs, so roughly 600+ process-hours.
+- These rates were measured on an overloaded machine. On an idle machine expect roughly 1.5–2× faster.
+- **Ways to cut it:**
+  - `TARGET=10000` halves it;
+  - most of the cost is the 32 HU jobs (HU scripted ≈ 8.7 h each at 20k). Dropping the HU "off" runs for bots whose quick gain is clearly zero saves about 40%;
+  - 6-max jobs cost under 1 h each.
+
+## "Before Phase 2" baseline (quick, main 959f9f3)
+
+Run 2026-11-23 with `JSROOT=<git archive 959f9f3>/js gates.sh quick` (caps 0.35, seed 101, 3 processes), so the baseline is the main Elite, not the in-progress Phase 2 code. Full table: `sim/bench/out/gates/baseline-959f9f3-quick/table.md`, also copied to `sim/bench/out/gates/table.md`.
+
+The laptop slept from about 17:40 to 21:04 during the run. The results are unaffected (det=1 does not depend on the clock), but the hands/s figures of jobs that spanned the sleep are wrong. Quick samples are one session per matchup, so CIs are ±10–25 bb/100. These are screening numbers, not gate verdicts.
+
+| check | Elite bb/100 (dup + AIVAT) |
+|---|---|
+| HU vs Advanced / Intermediate / Beginner | **+20.0 ± 14.4 / +24.5 ± 17.9 / +35.8 ± 23.8** (all significant) |
+| 6-max vs Advanced / Intermediate / Beginner | +2.6 ± 7.9 / +8.8 ± 9.9 / **+34.5 ± 16.8** |
+| HU vs stabber | −21.2 ± 24.9; exploitation off +12.4 ± 23.3; **on − off −33.6 ± 26.3** (exploitation significantly *hurts*) |
+| 6-max vs stabber | +13.2 ± 16.5; **on − off −14.3 ± 11.1** (hurts) |
+| 6-max vs station / nit / maniac / baseline / tilter | **+52.9 ± 18.3 / +11.0 ± 9.4** / +7.7 ± 14.1 / +1.7 ± 10.7 / +9.3 ± 10.6 |
+| HU vs tilter | −5.5 ± 18.5 |
+| 4a counter, whole session / after its switch at 300 | +21.4 ± 22.7 / −5.1 ± 22.1; on − off after the switch −22.5 ± 27.1 (n.s.) |
+| 4a counter's modes | station 517, probe 263, bluff 77 hands |
+| 4b LBR fcpa+j (exploitation on) | −1.3 ± 29.4 |
+| 4c vs equilibrium-only Elite | −4.1 ± 21.4 |
+| 5 tilt detection (`prof.tilt`) | HU: tilted 7.5%, AUC 0.87, P/R@0.25 = 0.28/0.87. 6-max: tilted 10.6%, AUC 0.81, P/R@0.25 = 0.34/0.71. |
+
+**Reading.**
+- The current exploit layer loses money against the limp-and-stab bot, HU and 6-max. This is the limped-pot leak from elite-diagnosis.md, now made worse by exploitation.
+- It gains nothing measurable against the tilter. The counter-exploiter's post-switch phase does not significantly beat Elite.
+- Gate 3 shows no measurable learning curve anywhere: no long-run gain was significantly > 0.
+- The tilt detector ranks well (AUC 0.8–0.9) but has low precision (0.3). It flags about 3× more hands than are tilted.

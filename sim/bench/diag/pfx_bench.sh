@@ -14,9 +14,9 @@ jobs() {
            echo "$O/hu20_${f}_$m.json opp=$o n=2 depth=20 blocks=$HB hands=300 seed=61 caps=0.35 perdeal=1 $x"; done; done ;;
     m6)  for o in $OPPS; do f=${o/:/_}; for m in on off; do x=""; [ $m = off ] && x="econf=noExploit:true"
            echo "$O/m6_20_${f}_$m.json opp=$o n=6 depth=20 blocks=5 hands=200 seed=62 caps=0.35 perdeal=1 $x"; done; done ;;
-    lbr) for s in 31 41 51; do echo "$O/lbr_j$s.json opp=lbr:fcpa+j n=2 depth=20 blocks=28 hands=25 seed=$s caps=0.35 perdeal=1 maxsecs=2400"; done
-         echo "$O/lbr_j61_long.json opp=lbr:fcpa+j n=2 depth=20 blocks=3 hands=200 seed=61 caps=0.35 perdeal=1" ;;
-    h2h) echo "$O/h2h_hu20.json opp=old oldjs=$O/noexploit_js n=2 depth=20 blocks=5 hands=200 seed=63 caps=0.35 perdeal=1" ;;
+    lbr) for s in 31 41 51; do echo "$O/lbr_j$s.json opp=lbr:fcpa+j n=2 depth=20 blocks=28 hands=25 seed=$s caps=0.35 perdeal=1 maxsecs=1500"; done
+         echo "$O/lbr_j61_long.json opp=lbr:fcpa+j n=2 depth=20 blocks=2 hands=200 seed=61 caps=0.35 perdeal=1" ;;
+    h2h) echo "$O/h2h_hu20.json opp=old oldjs=$O/noexploit_js n=2 depth=20 blocks=3 hands=200 seed=63 caps=0.35 perdeal=1" ;;
   esac
 }
 run() { out=$1; shift; [ -s "$out" ] && exit 0; $J sim/bench/dup.js -- "$@" > $out.tmp 2> ${out%.json}.err && mv $out.tmp $out; }

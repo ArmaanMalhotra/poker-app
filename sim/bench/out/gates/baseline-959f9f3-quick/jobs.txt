@@ -1,0 +1,21 @@
+hu_s_stabber|hu_s|opp=s:stabber n=2 hands=400 curve=50 blocks=1 depth=20 caps=0.35 seed=101 perdeal=1 ediag=1
+hu_s_stabber_off|hu_s|opp=s:stabber n=2 hands=400 curve=50 blocks=1 depth=20 caps=0.35 seed=101 perdeal=1 ediag=1 econf=noExploit:true
+hu_s_counter|hu_station|opp=s:counter n=2 hands=500 curve=50 blocks=1 depth=20 caps=0.35 seed=101 perdeal=1 ediag=1
+hu_s_counter_off|hu_station|opp=s:counter n=2 hands=500 curve=50 blocks=1 depth=20 caps=0.35 seed=101 perdeal=1 ediag=1 econf=noExploit:true
+hu_s_tilter|hu_s|opp=s:tilter n=2 hands=400 curve=50 blocks=1 depth=20 caps=0.35 seed=101 perdeal=1 ediag=1
+hu_advanced|hu_tier|opp=advanced n=2 hands=400 curve=50 blocks=1 depth=20 caps=0.35 seed=101 perdeal=1 ediag=1
+hu_intermediate|hu_tier|opp=intermediate n=2 hands=400 curve=50 blocks=1 depth=20 caps=0.35 seed=101 perdeal=1 ediag=1
+hu_beginner|hu_tier|opp=beginner n=2 hands=400 curve=50 blocks=1 depth=20 caps=0.35 seed=101 perdeal=1 ediag=1
+hu_lbr_fcpaj|hu_lbr|opp=lbr:fcpa+j n=2 hands=200 curve=50 blocks=1 depth=20 caps=0.35 seed=101 perdeal=1 ediag=1
+hu_eq|hu_eq|opp=eq n=2 hands=200 curve=50 blocks=1 depth=20 caps=0.35 seed=101 perdeal=1 ediag=1
+m6_s_station|m6_station|opp=s:station n=6 hands=300 curve=60 blocks=1 depth=20 caps=0.35 seed=101 perdeal=1 ediag=1
+m6_s_stabber|m6_s|opp=s:stabber n=6 hands=300 curve=60 blocks=1 depth=20 caps=0.35 seed=101 perdeal=1 ediag=1
+m6_s_nit|m6_s|opp=s:nit n=6 hands=300 curve=60 blocks=1 depth=20 caps=0.35 seed=101 perdeal=1 ediag=1
+m6_s_maniac|m6_s|opp=s:maniac n=6 hands=300 curve=60 blocks=1 depth=20 caps=0.35 seed=101 perdeal=1 ediag=1
+m6_s_baseline|m6_s|opp=s:baseline n=6 hands=300 curve=60 blocks=1 depth=20 caps=0.35 seed=101 perdeal=1 ediag=1
+m6_s_tilter|m6_s|opp=s:tilter n=6 hands=300 curve=60 blocks=1 depth=20 caps=0.35 seed=101 perdeal=1 ediag=1
+m6_s_tilter_off|m6_s|opp=s:tilter n=6 hands=300 curve=60 blocks=1 depth=20 caps=0.35 seed=101 perdeal=1 ediag=1 econf=noExploit:true
+m6_s_stabber_off|m6_s|opp=s:stabber n=6 hands=300 curve=60 blocks=1 depth=20 caps=0.35 seed=101 perdeal=1 ediag=1 econf=noExploit:true
+m6_advanced|m6_tier|opp=advanced n=6 hands=300 curve=60 blocks=1 depth=20 caps=0.35 seed=101 perdeal=1 ediag=1
+m6_intermediate|m6_tier|opp=intermediate n=6 hands=300 curve=60 blocks=1 depth=20 caps=0.35 seed=101 perdeal=1 ediag=1
+m6_beginner|m6_tier|opp=beginner n=6 hands=300 curve=60 blocks=1 depth=20 caps=0.35 seed=101 perdeal=1 ediag=1

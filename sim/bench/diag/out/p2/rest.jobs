@@ -1,0 +1,16 @@
+sim/bench/diag/out/p2/lbr_j31.json opp=lbr:fcpa+j n=2 depth=20 blocks=14 hands=25 seed=31 caps=0.35 perdeal=1 lbr=1
+sim/bench/diag/out/p2/lbr_j41.json opp=lbr:fcpa+j n=2 depth=20 blocks=14 hands=25 seed=41 caps=0.35 perdeal=1 lbr=1
+sim/bench/diag/out/p2/lbr_j51.json opp=lbr:fcpa+j n=2 depth=20 blocks=14 hands=25 seed=51 caps=0.35 perdeal=1 lbr=1
+sim/bench/diag/out/p2/h2h_hu20.json opp=old oldjs=sim/bench/diag/out/p2/noexploit_js n=2 depth=20 blocks=2 hands=200 seed=63 caps=0.35 perdeal=1
+sim/bench/diag/out/p2/hu20_s_overfold_on.json opp=s:overfold n=2 depth=20 blocks=2 hands=300 seed=61 caps=0.35 perdeal=1
+sim/bench/diag/out/p2/hu20_s_overfold_off.json opp=s:overfold n=2 depth=20 blocks=2 hands=300 seed=61 caps=0.35 perdeal=1 econf=noExploit:true
+sim/bench/diag/out/p2/hu20_beginner_on.json opp=beginner n=2 depth=20 blocks=2 hands=300 seed=61 caps=0.35 perdeal=1
+sim/bench/diag/out/p2/hu20_beginner_off.json opp=beginner n=2 depth=20 blocks=2 hands=300 seed=61 caps=0.35 perdeal=1 econf=noExploit:true
+sim/bench/diag/out/p2/hu20_intermediate_on.json opp=intermediate n=2 depth=20 blocks=2 hands=300 seed=61 caps=0.35 perdeal=1
+sim/bench/diag/out/p2/hu20_intermediate_off.json opp=intermediate n=2 depth=20 blocks=2 hands=300 seed=61 caps=0.35 perdeal=1 econf=noExploit:true
+sim/bench/diag/out/p2/m6_20_beginner_on.json opp=beginner n=6 depth=20 blocks=3 hands=200 seed=62 caps=0.35 perdeal=1
+sim/bench/diag/out/p2/m6_20_beginner_off.json opp=beginner n=6 depth=20 blocks=3 hands=200 seed=62 caps=0.35 perdeal=1 econf=noExploit:true
+sim/bench/diag/out/p2/m6_20_intermediate_on.json opp=intermediate n=6 depth=20 blocks=3 hands=200 seed=62 caps=0.35 perdeal=1
+sim/bench/diag/out/p2/m6_20_intermediate_off.json opp=intermediate n=6 depth=20 blocks=3 hands=200 seed=62 caps=0.35 perdeal=1 econf=noExploit:true
+sim/bench/diag/out/p2/m6_20_s_overfold_on.json opp=s:overfold n=6 depth=20 blocks=3 hands=200 seed=62 caps=0.35 perdeal=1
+sim/bench/diag/out/p2/m6_20_s_overfold_off.json opp=s:overfold n=6 depth=20 blocks=3 hands=200 seed=62 caps=0.35 perdeal=1 econf=noExploit:true

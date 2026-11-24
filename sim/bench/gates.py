@@ -202,7 +202,7 @@ for n in sorted(R):
         print(f"| (b) LBR {R[n]['opp'][4:]} vs Elite, exploitation {'off' if n.endswith('_off') else 'on'} | {jfmt(d)} | {'FAIL (LBR wins)' if sig(d) == 'LOSS' else 'PASS' if d['mean'] >= 0 else 'WARN (n.s. negative)'} |")
 if 'hu_eq' in R:
     d = R['hu_eq']['dupAivat']
-    print(f"| (c) Elite vs equilibrium-only Elite (noExploit opponent) | {jfmt(d)} | {'FAIL' if sig(d) == 'LOSS' else 'PASS'} |")
+    print(f"| (c) Elite vs equilibrium-only Elite (noExploit opponent) | {jfmt(d)} | {'FAIL (significantly negative)' if sig(d) == 'LOSS' else 'PASS' if d['mean'] >= 0 else 'WARN (n.s. negative)'} |")
 print()
 
 # ---------------------------------------------------------------- gate 5
@@ -238,4 +238,4 @@ if ed:
 
 tot_h = sum(r['tableHands'] for r in R.values())
 tot_s = sum(r['secs'] for r in R.values())
-print(f"Total: {len(R)} jobs, {tot_h} table hands, {tot_s / 3600:.1f} process-hours ({tot_h / max(1, tot_s):.2f} hands/s per process).")
+print(f"Total: {len(R)} jobs, {tot_h} table hands, {tot_s / 3600:.1f} process-hours ({tot_h / max(1, tot_s):.2f} hands/s per process; wall-clock, so it includes any machine sleep).")

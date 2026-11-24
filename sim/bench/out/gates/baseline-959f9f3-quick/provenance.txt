@@ -1,0 +1,17 @@
+Mon 23 Nov 2026 17:15:10 PST
+4e49939
+MD5 (js/ai/elite.js) = 1426db9804156fb885584e8df3e614e4
+MD5 (js/ai/solver.js) = 5d60248fba91578c0bf6b0c484d8f232
+MD5 (js/ai/timing.js) = bf3f883b77caa74df8af86157c9729cf
+MD5 (js/game.js) = 8f4cffadaf77e716d2c6a3ff72377ac5
+MD5 (js/core/engine.js) = 12ec88f5522d39f0bcddc543921bde4a
+MD5 (sim/bench/dup.js) = 4f7cd39ff20f8e1b25fa23a4161a4ff9
+MD5 (sim/bench/lbr.js) = 950ae59ce24efbaadc74e56ea3d36188
+MD5 (sim/bench/lib.js) = a8c804c2f92d1fa5a6623940dae48818
+MD5 (sim/bench/scripted.js) = 3ba86f32f87ecc48add76850a20900bb
+MD5 (sim/bench/test_aivat.js) = 572aad82763ae559532881837ec8f6ed
+JSROOT=/private/tmp/claude-501/-Users-armaanmalhotra-astro205-claude/99f2618e-955d-455f-bf8c-fa92ca34af39/scratchpad/base959/js
+MD5 (/private/tmp/claude-501/-Users-armaanmalhotra-astro205-claude/99f2618e-955d-455f-bf8c-fa92ca34af39/scratchpad/base959/js/ai/elite.js) = 796911d30afd16822e6e6583c1c84527
+MD5 (/private/tmp/claude-501/-Users-armaanmalhotra-astro205-claude/99f2618e-955d-455f-bf8c-fa92ca34af39/scratchpad/base959/js/ai/solver.js) = 633aac7cf65aeaeec4ffd0733c1eb3a3
+MD5 (/private/tmp/claude-501/-Users-armaanmalhotra-astro205-claude/99f2618e-955d-455f-bf8c-fa92ca34af39/scratchpad/base959/js/ai/timing.js) = bf3f883b77caa74df8af86157c9729cf
+MODE=quick SEED=101 DEPTH=20 CAPS=0.35 PROCS=3 NOEXP=econf=noExploit:true EXTRA=

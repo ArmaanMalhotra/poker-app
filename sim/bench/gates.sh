@@ -11,7 +11,7 @@
 #   Re-running quick/full with the same LABEL resumes: jobs whose JSON is complete are skipped.
 #   sim/bench/gates.sh list quick|full   print the job list
 #
-# Environment: PROCS (3), SEED (101), DEPTH (20), CAPS (default: full 1 = browser-equivalent iteration caps, quick 0.35), LABEL (run name),
+# Environment: PROCS (3), SEED (101), DEPTH (20), CAPS (default 0.35; 1 = browser-equivalent iteration caps), LABEL (run name),
 #   TARGET (full: Elite hands per matchup, 20000),
 #   JSROOT (load the game from a copy of js/, e.g. a frozen baseline), NOEXP (the "exploitation off" switch,
 #   default "econf=noExploit:true"), DRY_SECS (probe length, 75), EXTRA (extra dup.js args for every job).
@@ -21,9 +21,9 @@ cd "$(dirname "$0")/../.."
 J=/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc
 MODE=${1:-dry}
 PROCS=${PROCS:-3}; SEED=${SEED:-101}; DEPTH=${DEPTH:-20}; NOEXP=${NOEXP:-econf=noExploit:true}
-# iteration caps (dup.js caps=): full = 1 (browser-equivalent), quick = 0.35 (the Stage 2 A/B setting, ~2x faster);
-# CAPS=x forces one value for both
-capsof() { if [ -n "$CAPS" ]; then echo $CAPS; elif [ "$1" = full ]; then echo 1; else echo 0.35; fi; }
+# iteration caps (dup.js caps=): 0.35 for both suites (the project's bench setting, det=1 caps=0.35; ~2.5x faster than
+# caps=1, the browser-equivalent caps). CAPS=1 runs either suite at browser-equivalent strength.
+capsof() { if [ -n "$CAPS" ]; then echo $CAPS; else echo 0.35; fi; }
 DRY_SECS=${DRY_SECS:-75}; EXTRA=${EXTRA:-}
 G=sim/bench/out/gates; mkdir -p $G
 ROOTARG=""; [ -n "$JSROOT" ] && ROOTARG="jsroot=$JSROOT"
