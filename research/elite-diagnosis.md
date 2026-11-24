@@ -1070,3 +1070,191 @@ Moving the solve off the main thread and using the think time bought 1.5–3× t
 - After a human action against an Elite in a heads-up postflop pot, the action now appears after its observation solve (p50 0.22–0.42 s). The page stays responsive, but before, the page froze for that same time.
 - `SEARCH.deepen` (off) would still run `P.Solver.search` synchronously in the browser. The hook covers `solve` and `solve3` only.
 - Dev logging: `?perf=1` prints `PERF` / `PERFOBS` / `LONGTASK` lines. Logs and the parser are in the session scratchpad (`perf.py`, `crun.sh`), not in the repo.
+
+---
+
+# Phase 2 preflop exploitation (2026-11-23)
+
+Not committed. Changed: the preflop parts of `js/ai/elite.js` (new `pfx` block, `chartCallOff`, `raiseSize`, `preflopDecide`, `afterHand` recording, chart `oop` field) and its timing functions; `js/ai/compute.js` and `js/ui.js` (flat realised delay, `?timinglog=1`); `js/ai/archetypes.js` (Showman blurb); `sim/solve_preflop.js` (`oc=`, `open=`, `oop=`); `sim/build_elite_preflop.py` (passes `oop`/`oc` through); the 6-max charts `js/ai/pf/pf6*.js` (re-solved); `README.md`. New: `sim/test_pfx.js`, `sim/bench/diag/pfx.js`, `pfx_bench.sh`, `pfx_pair.py`, `timing_mi.js`, `sim/pf_out/p2/`. Another agent was editing the postflop / opponent-model code at the same time; `js/ai/oppmodel.js` did not exist yet, so per-opponent preflop stats go through one accessor, `pfxStat(W, seat, roleKey)`, which already defers to `P.OppModel.preflopRole` if that is ever exposed.
+
+## 1. Preflop exploitation (`pfx`, preflop code of `elite.js`)
+
+**What is observed.** In `afterHand`, every time a seat acts at a chart node it counts as one decayed opportunity (decay 0.985 per opportunity, a memory of about 67) of its *role* at a depth bucket:
+- `fi` first in, `sf` SB first in, `bl` BB vs a limp, `li` limper facing the iso, `vo` / `bo` facing an open (BB separately), `v3` facing a 3-bet, `v4` facing a 4-bet or more, `vj` facing an all-in;
+- `ol`: how a dead-money (non-blind) open-limper answers a raise.
+
+Each opportunity stores the observed action *and* the chart's own probability of every action at that exact node for that seat's equilibrium range. So a role pools nodes with different equilibrium frequencies: observed counts O are compared with expected counts E (Poisson-binomial variance V).
+
+**Gate.** An action's log-odds shift is non-zero only when O lies outside E ± 1.96·√V, and the shift used is the one to the *nearest edge* of that interval. It is exactly zero for an equilibrium player and grows with evidence. While a role has fewer than 8 opportunities, other roles of the same family lend their fold evidence at half weight. Confidence c = n/(n + adaptHands/5).
+
+**Model.** At any chart node an opponent plays the chart tilted per class (iterative proportional fitting, 2% uniform floor) so that its frequencies become sigmoid(logit f_eq + d). The ranges that entered the decision are rebuilt under the model too: a min-raise spammer's open range is wide.
+
+**Exact EVs.** `pfxQ` walks the chart's own tree from the decision node. It uses `solve_preflop.js`'s transitions and terminal values: all-in showdowns on the class equity matrix, flops through the same realisation model with the chart's `oop`. It plays Elite's real class against opponents' class vectors (card removal by Elite's hand, real bets and dead money), with Elite best-responding at its later nodes. Q_eq has everyone on the chart; Q_model has the opponents on the model. Δ = Q_model − Q_eq, so the evaluator's own biases cancel. A walk is about 1 ms (6-max first in under 5 ms).
+
+**piKL.** π(a) ∝ τ(a)·exp(Δ'(a)/λ) with λ = 0.1 bb / (exploitWeight·c).
+- τ is the chart. An action the chart (nearly) never takes gets a 3% anchor only if its model gain is > 0.1 bb and it is within 0.15 bb of the model-best action.
+- Δ' never tilts towards an action worse than the model-best by more than 0.15 bb.
+
+**Budget.** Exposure e = Σ(σ − π)·Q_eq is what the deviation loses if the opponent really plays the equilibrium. A decision may spend at most 25% of B = loan + max(0, k):
+- loan = clamp(0.35·exploitWeight, 0.05, 0.25) × stack, decaying 1% per hand;
+- k += ½ × (model-expected gain) − e.
+
+So cumulative exposure ≤ loan + ½ Σ expected gains. An over-budget deviation is shrunk by bisection on 1/λ.
+
+**Call-off** keeps the Stage 2 chart call (`chartCallOff`) and its worst-case range extension (the extra jams are the strongest hands not jammed). It now widens on the *pooled role* jam rate as well as the per-node Wilson interval, whichever is further out, and it is charged to the same budget.
+
+**Iso size** over limpers is multiplied by 1 + 0.25·clamp(−d_fold, −1, 2) (scaled by exploitWeight). The fold shift comes from `li` (on-chart SB limpers) or from `ol` (dead-money limpers, a Wilson interval around 50%). Stations pay up to 1.5×; over-folders get a cheaper iso.
+
+**What each listed exploit uses.**
+- Call-off vs jammers: role `sf/fi/bl/vo` jam shift → chartCallOff.
+- Steals vs over-folding blinds: `bo/vo` fold shift → Q of r/a at first-in nodes.
+- Iso width / size: `li` + `ol`.
+- BB raising vs habitual limpers: `sf` limp shift (wider limp range) and `li` (limper's answer to the iso).
+- 3-bet/jam width vs openers over-folding: `v3`.
+- Value-only jams vs stations: `vj` call shift.
+- Limp/min-raise spammers: the `fi/sf` open/limp shifts widen the modelled entering range.
+
+`CONFIG.noExploit` turns all of it off. `econf=pfx:{"on":false}` restores the Stage 2 `exploitPreflop`.
+
+**Unit checks** (`sim/test_pfx.js`, HU 20bb, predator, 120–160 hands):
+- the gate stays shut for an equilibrium player;
+- against a jam-any-two bot the late-session call-off rises from the chart's 30.5% to 55.3%;
+- against a BB that folds 92% to raises, SB raise+jam rises from 24% to 36%. This is limited by evidence: the BB is seen only when Elite raises;
+- exposure stays within the budget;
+- `noExploit` changes nothing.
+
+`sim/bench/diag/pfx.js` (decision level, `x:jamany`, 200 hands): call-off total variation 31%, mean model gain +0.72 bb per jam faced, mean exposure 0.40; first-in TV 14%, gain +0.44.
+
+## 2. BB defence at 100bb (6-max)
+
+`sim/solve_preflop.js` gained three switches, each off by default (so old outputs reproduce):
+- `oc=1`: the BB may overcall a single raise after one cold call (3-way flop);
+- `open=<bb>`: the open size above 45bb;
+- `oop=<x>`: the OOP realisation penalty at full SPR (default 0.12).
+
+**Decomposition** (6-max 100bb no ante, 40M iterations each, `pf_stats.py` 100k hands; Pluribus BB call vs open 41.3% [38.5, 44.2]; raw files in `sim/pf_out/p2/exp/`):
+
+| tree | BB call vs open | BB fold vs open | RFI BTN | call 3-bet |
+|---|---|---|---|---|
+| Stage 2.1 tree (2.5bb open, no overcall, oop 0.12) | 26.1% | 65.3% | 39.6% | 40.9% |
+| + BB overcall | 28.6% (+2.5) | 63.1% | 39.3% | 40.5% |
+| + 2.2bb open | 37.5% (+8.9) | 54.1% | 39.7% | 43.0% |
+| + oop 0.10 | 38.4% (+0.9) | 53.2% | 39.1% | 42.9% |
+| + oop 0.08 (seeds 1 / 2) | 40.1 / 39.3% (+2.6) | 51.4 / 52.2% | 37.7 / 38.2% | 43.0 / 43.5% |
+| 2.0bb open instead (oop 0.12) | 46.6% | 45.0% | 39.5% | 43.6% |
+
+**Reading.**
+- The open size is by far the biggest cause: 2.5bb vs 2.2bb is +9 pp of BB calls.
+- The missing overcall is +2.5 pp.
+- The realisation penalty is a smaller lever (about +1.3 pp per 0.01). Pushing it to 0.08 starts costing BTN RFI, which falls out of its CI, so 0.10 was kept.
+- A 2.0bb open overshoots the target by +5 pp.
+
+**Shipped:** `oc=1 open=2.2 oop=0.10`, all 23 6-max depths re-solved at 120M iterations (13 no-ante, 10 ante; about 3.5 min each, about 1.4 process-hours, `sim/pf_out/p2/run6.sh`), installed in `sim/pf_out/n6/`, rebuilt into `js/ai/pf/pf6*.js`.
+- The 5-max and 9-max charts are unchanged. `elite_preflop.js` is byte-identical.
+- The Stage 2.1 6-max JSONs were overwritten (`sim/pf_out` is git-ignored), but the old packed charts are in git (`js/ai/pf/pf6*.js` at HEAD).
+- **9-max was not re-solved.** At 9–17 min per depth, plus the larger overcall tree, all 23 depths would be about 5–7 process-hours, which is well over budget.
+
+**Shipped chart against Pluribus** (100bb no ante, 120M iterations, 200k self-play hands, `sim/pf_out/p2/n6_100_0.stats`):
+
+| stat | before (Stage 2.1) | now | Pluribus [95% CI] |
+|---|---|---|---|
+| **BB call vs open** | 26.2% | **38.4%** | 41.3% [38.5, 44.2] |
+| BB fold vs open | 65% | 52.9% (in CI) | 50.3% [47.5, 53.2] |
+| BB call, no cold caller | 32.3% | 44.8% | – |
+| call vs open, all seats | 13.4% | 17.3% | 18.6% [17.4, 19.8] |
+| RFI UTG / HJ / CO / BTN / SB | 17.2 / 21.8 / 28.8 / 39.6 / 30.9 | 17.8 / 21.9 / 28.3 / 38.8 / 32.5 | 18.3 / 24.0 / 30.6 / 42.4 / 32.6 |
+| 3-bet (all) | 7.2% | 7.5% | 7.2% |
+| fold to 3-bet | 50.0% | 47.2% | 49.7% |
+| call 3-bet | 40.7% | 43.9% | 37.2% [31.9, 42.7] |
+| 4-bet | 9.3% | 8.9% | 13.2% |
+
+**Remaining gaps.**
+- BB calling is 0.1 pp below the CI, and BB folding is now inside it.
+- BTN RFI is 0.1 pp below its CI.
+- Calling 3-bets rose above its CI (smaller opens get a better price against the 3-bet).
+- The 4-bet gap is unchanged (one 2.2× size).
+
+## 3. Flat timing
+
+**Leaks found.**
+1. The Showman's `thinkTime` / `thinkFinal` multiplied postflop think time by 0.75 or 1.5 depending on whether its action was a big raise. This is an action tell (reversed after hand 40, but still a tell).
+2. Every style's median moved with street, facing a bet and pot size. These are public, but they correlate with what the bot holds and does, so think time and action were marginally dependent.
+3. Elite's **fallback** decisions (multiway, off-tree) kept the reads engine's `Timing.think`, whose median depends on the EV gap (decision difficulty) and on folding.
+4. In the browser, the realised delay was max(think time, compute time), plus the observation prefetch. At fast table speeds, or when a solve ran past the think time, the delay tracked the solve. The prefetch only runs after non-fold actions, so the delay also tracked the action.
+
+**Fixes.**
+- `thinkDraw` depends only on the archetype's style, the decision RNG and a private RNG seeded from the bot's own seed and public counters (hand number, number of actions), plus a slow per-bot tempo drift over hand numbers. It uses one lognormal draw from `aiRng` as before, so the RNG stream is unchanged.
+- Styles differ only in their random texture:
+
+  | style | median | log-sd | snap | tank | double-check tail |
+  |---|---|---|---|---|---|
+  | flat | 2.1 s | 0.30 | 4% | – | 5% |
+  | fast | 1.5 s | 0.28 | 6% | – | 4% |
+  | ghost | 2.0 s | 0.12 | – | – | – |
+  | showman | 2.3 s | 0.42 | 10% | 10% (3.8–8 s) | 4% |
+
+- Fallback decisions use the same draw.
+- `compute.js` fixes `minWait` = span + reserve + 250 ms when the turn starts, and cuts every solve of the turn, including the observation prefetch, off by then. `ui.js` acts at max(think, minWait), so the realised delay is a function of the plan alone. In the non-worker path it also subtracts the decision's own compute time.
+- `?timinglog=1` logs one TIMING line per bot decision.
+- The Showman's blurb no longer promises planted tells.
+
+**Test.** `sim/bench/diag/timing_mi.js` (6-max 20bb, mixed table, 400 hands, 3,219 decisions). It reports Pearson r of log think time with strength and with aggression, and the permutation p-value (200 shuffles) of the MI between think-time deciles and action / strength quintile / street / path:
+
+| group | n | r(strength) | r(aggressive) | p action | p strength | p street | p path |
+|---|---|---|---|---|---|---|---|
+| Elite (all) | 1,580 | +0.007 | +0.004 | 0.76 | 0.78 | 0.33 | 0.07 |
+| flat | 726 | +0.063 | +0.037 | 0.91 | 0.50 | 0.36 | 0.11 |
+| showman | 321 | −0.047 | −0.056 | 0.45 | 0.12 | 0.25 | 0.82 |
+| fast | 346 | −0.054 | −0.031 | 0.72 | 0.61 | 0.39 | 0.78 |
+| ghost | 187 | +0.046 | +0.066 | 0.72 | 0.54 | 0.91 | 0.83 |
+| Beginner | 626 | **+0.272** | +0.025 | **0.005** | **0.005** | 0.53 | – |
+| Intermediate | 521 | **+0.144** | +0.045 | **0.005** | **0.01** | 0.005 | – |
+| Advanced | 492 | **+0.157** | +0.10 | **0.02** | 0.39 | 0.02 | – |
+
+- Elite's correlation with solver iterations is +0.03 and with forced re-solves +0.004.
+- Elite is independent on every test, and the weaker tiers keep their tells.
+- `sim/test_pfx.js` repeats a small version on every run (Elite p = 0.73 / 0.94; Beginner/Intermediate p = 0.007 / 0.026). It also checks that `thinkPlan` gives the same time for the same RNG state with different hole cards.
+
+## 4. Measurement (det=1, caps 0.35, AIVAT bb/100, 95% CI)
+
+**Setup.**
+- `sim/bench/diag/pfx_bench.sh` / `out/p2/sched.sh`. Results and the `pairs.txt` summary are in `sim/bench/diag/out/p2/`.
+- Each block is one long session with models kept: 300 hands HU, 200 hands 6-max. Elite archetypes cycle by block.
+- "on" = this code; "off" = `econf=noExploit:true`, on the same deals (seed 61 HU, 62 6-max). A − B is paired per deal.
+- The laptop was suspended mid-run, with a load of 11–80 from the other agents. Runs were cut to 2 HU blocks (600 deals) and 3 6-max blocks (600 deals) where they had to be restarted.
+
+| opponent | HU 20bb on | HU on − off | 6-max 20bb on | 6-max on − off |
+|---|---|---|---|---|
+| s:jammer | +16.9 ± 7.9 | **+7.0 ± 7.0** (1,500 deals) | +9.9 ± 4.0 | −0.5 ± 1.4 (1,000) |
+| s:minraise | +7.6 ± 17.7 | −1.6 ± 16.9 | +6.2 ± 5.6 | −1.5 ± 4.9 (1,000) |
+| s:station | +24.1 ± 25.6 | −2.4 ± 24.4 | +55.9 ± 10.7 | +0.7 ± 7.4 (1,000) |
+| s:overfold | +4.6 ± 16.3 | +7.7 ± 15.4 | +5.8 ± 7.4 | −1.9 ± 5.8 |
+| Beginner | +23.9 ± 17.7 | +15.4 ± 22.1 | +43.9 ± 12.8 | −0.1 ± 13.5 |
+| Intermediate | +19.5 ± 15.1 | −1.8 ± 17.5 | +16.2 ± 7.5 | +0.7 ± 7.7 |
+
+**Safety.**
+- **LBR fcpa+j, HU 20bb** (seeds 31/41/51, 14 blocks × 25 hands each, 1,050 deals): +1.1 ± 23.4 / +8.1 ± 26.4 / −16.1 ± 27.3, pooled **−2.3 ± 14.9**. The bar was not worse than −9.0 ± 10.0, and the point estimate is better; fewer deals, because of the load.
+- **Exploit on vs `noExploit`, head to head** (HU 20bb, opponent = this tree's Elite with `CONFIG.noExploit` loaded as `old`, 2 × 200-hand sessions, 400 deals): **−3.6 ± 14.3**. Not significantly negative.
+
+**Reading.**
+- **HU jammer** is the one significant gain (+7.0 ± 7.0), and it comes from the call-off widening on the pooled jam rate. Its jam range is top-30%-by-strength, so the worst-case extension is the right model.
+- **HU over-folder and Beginner** lean positive (+7.7, +15.4) inside their CIs.
+- **Everything at 6-max is within ±2 bb/100 of zero.** Three reasons:
+  - The scripted bots' preflop leaks are moderate. The gate only fires once the observed count is outside a 95% interval, and with 5 copies of the opponent the evidence is spread over 5 profiles.
+  - A 6-max jammer's jams are mostly off the chart (pruned UTG/HJ first-in jams, multi-jam pots: `pre:allin-call` 2,941 vs `pre:allin-chart` 462 decisions). Those still go through the Stage 2 `allInCall`, which `pfx` does not touch.
+  - The station and minraise leaks are mostly postflop.
+- The research's +20 to +39 bb/100 figures are for *pure* push/fold leaks (jam any two, call 8%). Against the synthetic `x:jamany` (diag) Elite won +64 bb/100 over 200 hands. The scripted bots are far less extreme.
+- Power: at 600 deals a HU paired CI is ±15–25 bb/100. Calibration targets of +3 to +15 need about 5–20k deals per matchup, which is the gate suite's job.
+
+## 5. Checks
+
+- All 15 `sim/test_*.js` pass, including the new `test_pfx.js`.
+- `tier_hash.js` gives `99d31d41` (9,164 actions).
+- Headless Chrome (file://):
+  - `?autotest=elite`, `&players=9`, `?autotest=mixed&tourney=1` and `?autotest=elite&compute=slice` each finished a day with no `Uncaught` / `JSERROR`.
+  - Under `--virtual-time-budget` the worker trips its watchdog and drops to slice mode. That is an artefact of virtual time, and it also exercised the fallback.
+- **Not done:**
+  - A real-time `?timinglog=1` browser run (the MI test was done in jsc on the same timing code, plus the compute.js bound by construction).
+  - `deploy.sh` (the branch is WIP).
+  - The 9-max re-solve.
+  - Off-chart (`allInCall`) jams and dead-money limpers' iso *width* are still Stage 2 logic. Only the iso size is exploited.

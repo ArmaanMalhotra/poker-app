@@ -173,6 +173,7 @@ A tournament in progress keeps the structure it started with. Every dial lives i
 - `jsc sim/test_solver.js` (showdown sweep vs brute force, convergence), `jsc sim/test_elite.js` (smoke and sanity checks).
 - `jsc sim/elite_leaks.js -- tiers=I,I,E,E,I who=elite` shows where a tier wins and loses; `sim/elite_par.sh <tiers> <who> <scale> <days> <procs>` runs it in parallel.
 - `jsc sim/probe.js -- probe=bluffer|station tier=advanced|elite` runs the exploit probes.
+- `jsc sim/test_pfx.js` checks flat timing and the preflop exploitation layer. `jsc sim/bench/diag/pfx.js -- opp=s:jammer` shows what the preflop reads do. `sim/bench/diag/timing_mi.js` is the think-time independence test (correlation and mutual information).
 
 **Regenerating the preflop charts:**
 - For each depth, run `jsc sim/solve_preflop.js -- stack=20 ante=0 iters=100000000 > sim/pf_out/pf_20_0.json`. An `xargs -P 4` loop does them in parallel.
