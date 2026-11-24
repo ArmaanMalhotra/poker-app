@@ -399,10 +399,42 @@
       predator: { pmax: 0.9, s: 6, gate: 0.8, k0: 0.25, lam: 0.05 }
     }
   };
+  /* ------------------------------------------------------------------ Phase 3: postflop exploitation on one solve
+     (research/elite-diagnosis.md "Phase 3 postflop exploitation"). Keeps the pre-Phase-2 layer (HUD-tracker blend in the
+     range update, the global fold shift) and adds, from the Phase 2 node model (P.OppModel), with confidence
+     c = P_max n / (n + s) of the archetype (P2.arch):
+     lik      model -> ranges without the circular reference: the model's frequency F of the observed action at that
+              spot (odds ratio against the equilibrium frequency recorded there, applied to this instance's equilibrium
+              frequency pHere). Excess (F > pHere): the extra takers come from the hands equilibrium does not take it
+              with, l = sigma + (1 - sigma) (F - pHere) / (1 - pHere) - a station's junk calls and a stabber's air stay
+              in its range, so later equilibrium references are computed on the wide range. Deficit: the Phase 2 value /
+              bluff odds tilt. Likelihood (1 - c) sigma + c l
+     locks    per-spot fold-frequency targets inside the decision solve (current street, bets so far, facing-size
+              bucket) for the opponent facing Elite's bets: log-odds offset c (logit p_model - logit p_eq) applied to the
+              node's own reach-weighted fold frequency (solver fqLocked), so the deviation is measured where it was
+              observed and moves the solve's node by the same odds ratio; only when |p - eq| / sd >= zGate; other
+              nodes keep the global fold shift
+     pool     the fold read of a facing-bet spot is shrunk to a pooled read over every facing-bet spot with the same
+              bets count (foldLor), so every one of the current street's 10 (bets, size) cells gets a target; used by
+              locks and by lik at facing-bet spots (and the same for the check frequency where it is not facing a bet)
+     chk      check-frequency target at the opponent's nodes not facing a bet on the current street (a stabber that
+              bets 85% when checked to: the solve expects the stab, so it checks more and check-raises / floats)
+     spread   (pool off) sizes not seen yet take the nearest seen size's offset x spread^distance
+     gadget   the Phase 2 confidence-weighted safe re-solve (entering range = the model belief with weight c)
+     hudK     the HUD-tracker blend is scaled by (1 - hudK c) where the model is confident
+     N0       > 0: spot reads from p3Post (plain back-off shrinkage, N0 pseudo-counts per level) instead of OppModel.post
+     poolSt   the pooled read is per street (a flop-only over-folder does not leak into turn / river reads)
+     gK, gpg  gadget weight = gK x P_max n / (n + s) from p3Post (gpg: a fixed weight, dev)
+     dDef     deficit tilt: value / bluff log-odds offset when no showdown or sizing data says otherwise
+   Shipped OFF (research/elite-diagnosis.md "Phase 3 postflop exploitation"): no opponent showed a significant paired
+   gain over the pre-Phase-2 layer at 1-2k deals (station -4 +- 14, stabber +8.5 +- 13, over-folder and tiers within +-5 of 0), and
+   lik / gadget / chk each measured negative. The defaults below are the best (neutral, safe) variant: on = locks only. */
+  var P3 = CONFIG.p3 = { on: false, lik: false, locks: true, gadget: false, zGate: 1, minN: 1, lorCap: 3, hudK: 0, minConf: 0.02, spread: 0, pool: true, chk: false, N0: 4, gK: 1, gpg: null, poolSt: true, dDef: 0 };
+  function p3on() { return P3.on && !CONFIG.noExploit && !!P.OppModel; }
   function p2on() { return P2.on && !CONFIG.noExploit && !!P.OppModel; }
   // the model itself (counts, equilibrium EWMAs, showdowns, timing, leak sheet) is kept whenever p2.model is set, even with
   // p2.on false (then nothing in it reaches a decision: the pre-Phase-2 exploitation decides, bit-identically)
-  function p2model() { return (P2.on || P2.model) && !CONFIG.noExploit && !!P.OppModel; }
+  function p2model() { return (P2.on || P2.model || P3.on) && !CONFIG.noExploit && !!P.OppModel; }
   function archP(bot) {
     var a = P2.arch[bot && bot.p && bot.p.arch] || P2.arch.pressurer;
     return P2.maxSpeed ? { pmax: 1, s: a.s / 3, gate: 0.5, k0: a.k0, lam: a.lam } : a;
@@ -474,6 +506,30 @@
       if (lr) { if (!mix) mix = Float32Array.from(sig); for (k = 0; k < NC; k++) mix[k] *= S.str[k] >= OM.CFG.valueStr ? lr.s : S.str[k] < 0.45 ? lr.w : 1; o.tlr = lr; }
     }
     o.mix = mix;
+    if (p3on() && P3.lik && sig && ps && pHere > 1e-4 && pHere < 1 - 1e-4) { // Phase 3 likelihood (see P3)
+      var c3 = confOf(ps, ap), F3, l3 = null;
+      var cq = o.nd.fb === 'x' ? 1 : 0; // the read's category: fold facing a bet, check otherwise
+      if (P3.pool && o.eq[cq] > 0 && o.eq[cq] < 1 && (cq === 0 || c >= 1)) { // the pooled read (confidence is inside lor)
+        var fl3 = foldLor(om, o.nd, arch, ap), e0 = o.eq[cq], Ff = 1 / (1 + Math.exp(-(logit(e0) + fl3.lor)));
+        F3 = c === cq ? Ff : pHere * (1 - Ff) / (1 - e0);
+        F3 = clamp(F3, 1e-4, 1 - 1e-4); c3 = Math.abs(fl3.lor) >= 0.05 ? 1 : 0;
+      } else F3 = OM.fromOdds(OM.odds(pHere) * OM.odds(ps.p[c]) / OM.odds(ps.eq[c]));
+      if (c3 >= P3.minConf) {
+        if (F3 > pHere) { var q3 = (F3 - pHere) / (1 - pHere); l3 = new Float32Array(NC); for (k = 0; k < NC; k++) l3[k] = sig[k] + (1 - sig[k]) * q3; }
+        else {
+          var bp3 = OM.bluffPost(om, o.nd, c), B3 = null, d3 = 0;
+          if (bp3) B3 = OM.fromOdds(OM.odds(bHere) * OM.odds(bp3.b) / OM.odds(bp3.beq));
+          else if (c >= 2) {
+            var tz3 = OM.sizeTell(om), x3 = Math.log(Math.max(0.05, OM.sizeOf(h.actions[o.idx])));
+            if (tz3.conf > 0) d3 = clamp(2 * tz3.z * tz3.conf * (x3 - tz3.mx) / Math.max(0.2, tz3.sx), -3, 3);
+          }
+          if (B3 === null && !d3 && P3.dDef && c !== 0) d3 = P3.dDef; // takes it less often than equilibrium: the takers lean to value
+          var T3 = OM.tilt(sig, r, isBl, F3, B3, d3); if (T3) l3 = T3.l;
+        }
+        if (l3) { var m3 = new Float32Array(NC); for (k = 0; k < NC; k++) m3[k] = (1 - c3) * sig[k] + c3 * l3[k]; o.mix3 = m3; o.c3 = Math.min(1, c3); o.F3 = F3; o.pH = pHere; }
+        if (P.EliteDiag && P.EliteDiag.p3obs) P.EliteDiag.p3obs.push({ hand: h.id, seat: game.seat, k: o.nd.k3, cat: c, pH: +pHere.toFixed(3), F: +F3.toFixed(3), c: +c3.toFixed(3) }); // dev log
+      }
+    }
     (hb.sigs || (hb.sigs = [])).push({ seat: s, idx: o.idx, sig: sig }); // for the off-equilibrium share at showdown
     OM.recordEq(om, o.nd, o.eq, o.be);
     if (P2.budget && o.gap) {
@@ -524,6 +580,106 @@
     }
     out.lockKeys = Object.keys(out.lk);
     return out.pg > 0 || out.sh ? out : { none: true, lk: out.lk, evk: out.evk, desc: [], conf: 0 };
+  }
+  /* Phase 3 fold read of an opponent facing a bet at spot nd: the log-odds offset of its fold frequency against the
+     equilibrium frequency recorded at the same instances. Spot level (OppModel.post, k3 -> k1 back-off) with weight
+     n / (n + s), the rest from a pooled read over every facing-bet spot with the same bets count (all streets and
+     sizes; reference = the pooled recorded equilibrium frequency), which is what catches a station that is rarely
+     bet into at any one spot. Each part only if |p - eq| / sd >= zGate. Returns {lor, c} (c = the confidence used) */
+  var POOLC = typeof WeakMap === 'function' ? new WeakMap() : null;
+  function foldPool(om, nbc, st) { // nbc 0: check frequency where not facing a bet (category 1), 1 / 2: fold facing a bet; st: one street (0 = all)
+    var cc = POOLC && POOLC.get(om), nk = Object.keys(om.k).length, ck = nbc + 3 * (st || 0);
+    if (cc && cc.h === om.h && cc.nk === nk && cc.v[ck] !== undefined) return cc.v[ck];
+    var cat = nbc === 0 ? 1 : 0, sr = st ? String(st) : '[123]', re = new RegExp('^' + sr + (nbc === 0 ? '\\|x0$' : nbc === 1 ? '\\|[0-4]1$' : '\\|[0-4]2$'));
+    var c0 = 0, n = 0, en = 0, key, R;
+    for (key in om.k) {
+      if (!re.test(key)) continue;
+      R = om.k[key]; if (!R.e) continue;
+      var nn = R.c[0] + R.c[1] + R.c[2] + R.c[3] + R.c[4] + R.c[5] + R.c[6];
+      c0 += R.c[cat]; n += nn; en += nn * R.e[cat];
+    }
+    var e = n > 0 ? en / n : 0, v = n > 0 && e > 0 && e < 1 ? { p: (c0 + 2 * e) / (n + 2), e: e, n: n } : null;
+    if (POOLC) { if (!cc || cc.h !== om.h || cc.nk !== nk) { cc = { h: om.h, nk: nk, v: {} }; POOLC.set(om, cc); } cc.v[ck] = v; }
+    return v;
+  }
+  /* Phase 3 spot read of category cat: decayed counts backed off k3 -> k2 -> k1, each level shrunk to its parent with
+     P3.N0 pseudo-counts and the top level to the equilibrium frequency recorded there (no re-centring of every level
+     on the equilibrium, unlike OppModel.post, whose layered prior needs ~4x the data to move). {p, eq, neff, sd} or null */
+  function p3Post(om, nd, cat) {
+    var R1 = om.k[nd.k1], R2 = om.k[nd.k2], R3 = om.k[nd.k3], N = P3.N0;
+    var e = (R3 && R3.e) || (R2 && R2.e) || (R1 && R1.e);
+    if (!e || !(e[cat] > 0 && e[cat] < 1)) return null;
+    var cnt = function (R) { return R ? [R.c[cat], R.c[0] + R.c[1] + R.c[2] + R.c[3] + R.c[4] + R.c[5] + R.c[6]] : [0, 0]; };
+    var a1 = cnt(R1), a2 = cnt(R2), a3 = cnt(R3);
+    var p1 = (a1[0] + N * e[cat]) / (a1[1] + N), p2 = (a2[0] + N * p1) / (a2[1] + N), p3 = (a3[0] + N * p2) / (a3[1] + N);
+    var neff = a3[1] + 0.5 * Math.max(0, a2[1] - a3[1]) + 0.25 * Math.max(0, a1[1] - a2[1]);
+    return { p: p3, eq: e[cat], neff: neff, sd: Math.sqrt(Math.max(1e-6, p3 * (1 - p3)) / (neff + N)) };
+  }
+  function foldLor(om, nd, arch, ap) { // (nd.nb 0: the check frequency, category 1)
+    if (P3.N0 > 0) {
+      var cq = Math.min(2, nd.nb) === 0 ? 1 : 0, pr = p3Post(om, nd, cq), plq = P3.pool ? foldPool(om, Math.min(2, nd.nb), P3.poolSt ? nd.st : 0) : null, lS = 0, wq = 0, lP = 0, cq2 = 0;
+      if (pr && pr.neff > 0) { wq = pr.neff / (pr.neff + ap.s); if (Math.abs(pr.p - pr.eq) / pr.sd >= P3.zGate) lS = logit(pr.p) - logit(pr.eq); }
+      if (plq) { cq2 = plq.n / (plq.n + ap.s); if (Math.abs(plq.p - plq.e) / Math.sqrt(Math.max(1e-6, plq.p * (1 - plq.p)) / (plq.n + 2)) >= P3.zGate) lP = logit(plq.p) - logit(plq.e); }
+      return { lor: clamp(ap.pmax * (wq * lS + (1 - wq) * cq2 * lP), -P3.lorCap, P3.lorCap), c: ap.pmax * Math.max(wq, cq2) };
+    }
+    var OM = P.OppModel, ps = OM.post(om, nd, null, arch), nbc = Math.min(2, nd.nb), cat = nbc === 0 ? 1 : 0, pl = P3.pool ? foldPool(om, nbc) : null;
+    var lorS = 0, wS = 0, lorP = 0, cP = 0;
+    if (ps && ps.eq[cat] > 0 && ps.eq[cat] < 1 && ps.neff > 0) {
+      wS = ps.neff / (ps.neff + ap.s);
+      if (Math.abs(ps.p[cat] - ps.eq[cat]) / ps.sd(cat) >= P3.zGate) lorS = logit(ps.p[cat]) - logit(ps.eq[cat]);
+    }
+    if (pl) {
+      cP = pl.n / (pl.n + ap.s);
+      if (Math.abs(pl.p - pl.e) / Math.sqrt(Math.max(1e-6, pl.p * (1 - pl.p)) / (pl.n + 2)) >= P3.zGate) lorP = logit(pl.p) - logit(pl.e);
+    }
+    var lor = clamp(ap.pmax * (wS * lorS + (1 - wS) * cP * lorP), -P3.lorCap, P3.lorCap);
+    return { lor: lor, c: ap.pmax * Math.max(wS, cP), ps: ps, pl: pl };
+  }
+  /* Phase 3 plan for a decision (no side effects): per-spot fold-frequency targets and the gadget weight, or null */
+  function p3Plan(game, bot, oi, me) {
+    if (!p3on() || !(P3.locks || P3.gadget)) return null;
+    var h = game.state.hand, opp = oi[1 - me], OM = P.OppModel, om = OMof(game.world(), opp), ap = archP(bot), arch = archOf(game, opp);
+    var hb = handBeliefs(game), out = { fq: null, pg: 0, e: null, desc: [] }, k, sf = hb.safe;
+    if (P3.gadget && sf && sf.nd && sf.idx === h.actions.length && sf.seat === opp && SEARCH.safe !== 'off' && (SEARCH.safe === 'all' || sf.off)) {
+      var pq = P3.N0 > 0 ? p3Post(om, sf.nd, 1) : null, pg = P3.gpg !== undefined && P3.gpg !== null ? P3.gpg : pq ? clamp(P3.gK * ap.pmax * pq.neff / (pq.neff + ap.s), 0, 1) : confOf(OM.post(om, sf.nd, null, arch), ap);
+      if (pg >= P3.minConf) {
+        var r = sf.prior, m = hb.b[opp], mx = 0, e = new Float32Array(NC);
+        for (k = 0; k < NC; k++) if (r[k] > 1e-9) mx = Math.max(mx, m[k] / r[k]);
+        if (mx > 0) { for (k = 0; k < NC; k++) e[k] = r[k] > 1e-9 ? Math.min(1, m[k] / (r[k] * mx)) : 0; out.pg = pg; out.e = e; out.desc.push('gadget ' + pg.toFixed(2)); }
+      }
+    }
+    if (P3.locks) {
+      var n0 = OM.nodeAt(h, h.actions.length, opp), fq = {};
+      if (P3.chk && P3.pool) { // its check frequency where it is not facing a bet (a stabber checks far less than equilibrium)
+        var fx = foldLor(om, OM.keyFor(h.street, n0.role, n0.pos, 0, 0, n0.pt), arch, ap);
+        if (Math.abs(fx.lor) >= 0.05) { fq[h.street * 10] = [Math.round(fx.lor * 1e4) / 1e4]; out.fq = fq; out.desc.push('check lor ' + fq[h.street * 10][0].toFixed(2)); }
+      }
+      for (var nb = 1; nb <= 2; nb++) for (var b = 0; b < 5; b++) {
+        var nd = OM.keyFor(h.street, n0.role, n0.pos, nb, b, n0.pt), lor, fl = null;
+        if (P3.pool) { fl = foldLor(om, nd, arch, ap); lor = fl.lor; }
+        else {
+          var ps = OM.post(om, nd, null, arch);
+          if (!ps || ps.neff < P3.minN || !(ps.eq[0] > 0)) continue;
+          var dev = ps.p[0] - ps.eq[0];
+          if (Math.abs(dev) / ps.sd(0) < P3.zGate) continue;
+          lor = clamp(confOf(ps, ap) * (logit(ps.p[0]) - logit(ps.eq[0])), -P3.lorCap, P3.lorCap);
+        }
+        if (Math.abs(lor) < 0.05) continue;
+        var key = h.street * 10 + nb, row = fq[key] || (fq[key] = [null, null, null, null, null]);
+        row[b] = Math.round(lor * 1e4) / 1e4; out.fq = fq;
+        if (b === 0 || !fl) out.desc.push('fold ' + nd.k2 + ' lor ' + row[b].toFixed(2));
+      }
+      // sizes not seen yet at that street / bets count: the nearest seen size's offset x spread^distance
+      if (out.fq && P3.spread > 0) for (var rk in fq) {
+        var rw = fq[rk], src = rw.slice();
+        for (var b2 = 0; b2 < 5; b2++) if (src[b2] === null) {
+          var best = null, bd = 9;
+          for (var b3 = 0; b3 < 5; b3++) if (src[b3] !== null && Math.abs(b3 - b2) < bd) { bd = Math.abs(b3 - b2); best = src[b3]; }
+          if (best !== null) rw[b2] = Math.round(best * Math.pow(P3.spread, bd) * 1e4) / 1e4;
+        }
+      }
+    }
+    return out.fq || out.pg > 0 ? out : null;
   }
   /* the exploit solve (bot's hand forced in: decision only), the budget check and piKL; returns the final root policy */
   function exploitDecide(game, bot, sol0, s0, combo, xp, oi, me, L) {
@@ -615,6 +771,8 @@
       bb: st.bb, noRaise: !L.canRaise, rng: new P.RNG((game.botSeed ^ (h.id * 2654435761) ^ (h.actions.length * 97)) >>> 0)
     };
     if (lockFor && (!p2on() || P2.legacy)) spec.lock = { player: 1 - me, shift: foldShift(game.world(), lockFor, opp) }; // (p2.legacy: keep the global fold shift)
+    var x3 = x2 && x2.p3;
+    if (lockFor && x3 && x3.fq && spec.lock) spec.lock.fq = x3.fq; // Phase 3 per-spot fold-frequency targets (other nodes: the global shift)
     var xp = x2 && x2.xp;
     if (xp && xp.sh) spec.lock = { player: 1 - me, shift: 0, sh: xp.sh }; // Phase 2 budgeted spot locks (exploit solve only)
     if (x2 && x2.br) spec.wantBR = 1 - me;   // one BR pass of the opponent (budget); the worker returns it with the result
@@ -630,6 +788,7 @@
       spec.ranges = me === 0 ? [ranges[0], sf.prior] : [sf.prior, ranges[1]];
       spec.gadget = { p: 1 - me, alt: alt };
       if (xp && xp.pg > 0 && xp.e) { spec.gadget.pg = xp.pg; spec.gadget.e = xp.e; } // Phase 2 confidence-weighted gadget
+      else if (x3 && x3.pg > 0 && x3.e) { spec.gadget.pg = x3.pg; spec.gadget.e = x3.e; } // (Phase 3: the same gadget)
     }
     var sol;
     if (SEARCH.deepen && h.street === 1 && spec.leaf === 'eq' && L.toCall >= 0) {
@@ -773,7 +932,10 @@
       for (k = 0; k < NC; k++) trLik[k] = pend.trBefore[k] > 1e-9 ? trA[k] / pend.trBefore[k] : 0;
       normMax(trLik);
     }
-    if (pend.lik && pend.p2 && pend.p2.mix) { var MX = pend.p2.mix; for (k = 0; k < NC; k++) w[k] *= (1 - alpha) * MX[k] + alpha * (trLik ? trLik[k] : MX[k]); }
+    if (pend.lik && pend.p2 && pend.p2.mix3 && p3on()) { // Phase 3: the model likelihood, HUD-tracker blend kept (scaled by hudK)
+      var M3 = pend.p2.mix3, a3 = alpha * (1 - P3.hudK * pend.p2.c3);
+      for (k = 0; k < NC; k++) w[k] *= (1 - a3) * M3[k] + a3 * (trLik ? trLik[k] : M3[k]);
+    } else if (pend.lik && pend.p2 && pend.p2.mix) { var MX = pend.p2.mix; for (k = 0; k < NC; k++) w[k] *= (1 - alpha) * MX[k] + alpha * (trLik ? trLik[k] : MX[k]); }
     else if (pend.lik) {
       for (k = 0; k < NC; k++) {
         var le = pend.lik[k], lt = trLik ? trLik[k] : le;
@@ -1544,6 +1706,8 @@
     // prices the opponent's best response (budget) and leaves part of the turn to the exploit solve (browser)
     var oi2 = oopIp(h, two), me2 = oi2[0] === bot.seat ? 0 : 1, xp = exploitPlan(game, bot, oi2, me2), xa = xp && !xp.none ? xp : null;
     var x0 = xa ? { br: P2.budget, share: 1 / (1 + P2.exploitFrac) } : null;
+    var x3 = p3Plan(game, bot, oi2, me2); // Phase 3 (in the decision solve itself)
+    if (x3) { x0 = x0 || {}; x0.p3 = x3; notes.push('p3 ' + x3.desc.join(', ')); if (P.EliteDiag) { var D3 = P.EliteDiag; (D3.p3 || (D3.p3 = [])).push({ hand: h.id, street: h.street, seat: bot.seat, pg: x3.pg, nfq: x3.desc.length - (x3.pg > 0 ? 1 : 0) }); if (D3.p3.length > 5000) D3.p3.shift(); } }
     var sol = solveFor(game, bot.seat, bd.iters, bd.ms, bot, false, x0), pub = sol;
     if (!sol) { tag('post:fallback:no-beliefs'); return null; }
     var hole = h.holes[bot.seat], combo = C.comboIndex(hole[0], hole[1]);
@@ -1560,7 +1724,7 @@
     if (xp) p2Commit(game, bot, xp, X, oi2[1 - me2], L, notes);
     else if (P.EliteDiag && p2model()) p2Commit(game, bot, { desc: [], conf: 0, evk: [], lk: {}, off: true }, null, oi2[1 - me2], L, notes);
     if (X && X.t > 0) probs = X.probs;
-    tag((forced ? 'post:solver:forced' : 'post:solver') + (sol.safe ? ':safe' : '') + (X && X.t > 0 ? ':x' : ''));
+    tag((forced ? 'post:solver:forced' : 'post:solver') + (sol.safe ? ':safe' : '') + (X && X.t > 0 ? ':x' : '') + (x3 ? ':p3' : ''));
     var acts = sol.tree.root.acts, mods = gearMods(bot), lean = (bot.p.aggTilt || 0) + (mods.aggr - 1);
     if (lean) {
       probs = probs.map(function (p, a) { var k = acts[a].kind; return (k === 'bet' || k === 'raise' || k === 'allin') ? p * (1 + lean) : p; });
@@ -1795,9 +1959,17 @@
       var net = res.net[s] || 0;
       var badBeat = res.allinEq && res.allinEq[s] !== undefined && res.allinEq[s] >= 0.72 && net < 0;
       if (net <= -0.45 * h.startStacks[s] || badBeat) pr.lastBig = st.handNo;
+      // tilt read (Phase 3, research/elite-diagnosis.md "Phase 3 preflop regression check and tilt"): loss pressure x
+      // behavioural shift. tL = losses in starting stacks, decayed 0.85 per played pot (|net| > 1.5bb) or loss, paid back
+      // by wins; an episode opens when tL >= 1.2 stacks and lasts 8 hands (tPk = its peak). The score is the pressure
+      // (0 at 1.2, 1 at 1.8 stacks) times 0.1 + 0.9 x the short-vs-long VPIP/aggression shift, so a loss alone reads at most
+      // 0.1: a positive read needs the player to have loosened up / sped up aggression too.
       var score = clamp((pr.vS - pr.vL) / 0.15, 0, 1) + 0.8 * clamp((pr.aS - pr.aL) / 0.2, 0, 1);
-      var recent = st.handNo - pr.lastBig <= 20;
-      pr.tilt = recent && score >= 1.0 ? clamp(score / 2.2, 0, 1) : pr.tilt * 0.85;
+      if (pr.tL === undefined) { pr.tL = 0; pr.tPk = 0; pr.tSince = 999; }
+      if (Math.abs(net) > 1.5 * st.bb || net < 0) pr.tL = Math.max(0, pr.tL * 0.85 - net / Math.max(1, h.startStacks[s]));
+      pr.tSince++;
+      if (pr.tL >= 1.2) { pr.tPk = pr.tSince > 8 ? pr.tL : Math.max(pr.tPk, pr.tL); pr.tSince = 0; }
+      pr.tilt = pr.tSince <= 8 ? clamp((pr.tPk - 1.2) / 0.6, 0, 1) * (0.1 + 0.9 * clamp(score, 0, 1)) : 0;
       if (pr.tilt < 0.05) pr.tilt = 0;
     }
     // Phase 2 node model of every opponent in the hand: decay, counts, showdowns, timing, change point; the gifts estimated

@@ -1419,3 +1419,174 @@ Per the brief ("if an idea doesn't pay off, leave it off behind a flag"), it shi
 1. Fix the circular equilibrium reference. Compute locks and frequency deviations against an equilibrium of the *untilted*, wider prior range, or against the population prior, the way the old shift does. Learn the off-equilibrium share from frequency excess as well as from showdowns.
 2. Bench at powered sizes: 10k+ deals per opponent, with the bench's `gates.sh`.
 3. Candidate shipping config once that is fixed: the hybrid (old layer plus the gadget weight) for its safety properties. It has to be benched against LBR and fcpa+j first.
+
+# Phase 3 preflop regression check and tilt
+
+## Was there a regression vs the Beginner / Intermediate tiers?
+
+The quick gate run had Elite HU 20bb vs Beginner at about −6 bb/100 (800 Elite hands), against +36 before Phase 2. That was
+noise. These are paired duplicate runs: `sim/bench/dup.js`, det=1 caps=0.35, depth 20, seed 301, 6 long sessions × 500 deals
+= **3000 deals** (6000 Elite seat-hands) per run. The code was frozen copies loaded with `jsroot=` (git HEAD 0a6a53f and git
+959f9f3). The CI is 95% on the per-deal AIVAT difference (`sim/bench/diag/pfx_pair.py`).
+
+| HU 20bb vs | HEAD (pfx on) | 959f9f3 | HEAD − 959f9f3 | HEAD pfx on − off |
+|---|---|---|---|---|
+| Beginner | +35.6 ± 9.8 | +34.6 ± 9.4 | **+1.0 ± 10.7** | +1.0 ± 10.7 |
+| Intermediate | +20.4 ± 6.5 | +22.5 ± 6.4 | **−2.2 ± 7.4** | −2.2 ± 7.4 |
+
+- **No drop.** The 400-deal quick gates, paired on their shared seed 101, gave −22.7 ± 27.9 (Beginner) and +2.5 ± 18.7
+  (Intermediate). Both are well inside their noise.
+- **HEAD with `pfx:{"on":false}` gives the same result as 959f9f3, per deal, in both matchups.** So in HU everything else
+  in bbd3734/0a6a53f leaves decisions unchanged:
+  - the postflop model, which still runs with p2.on=false;
+  - the solver lock/gadget hooks;
+  - timing;
+  - the 6-max-only BB chart.
+- The paired CI is barely narrower than the unpaired one. Long sessions diverge after the first different decision, because
+  the AI RNG is not reseeded per hand. So pairing gives little variance reduction here.
+- pfx is worth about 0 against both tiers (+1.0 ± 10.7, −2.2 ± 7.4). It is not costing money, so the preflop code was not
+  changed. `sim/bench/diag/pfx_spots.js` (pfx deviations per hand, aligned with dup.js tagRows) is added for future
+  spot-level attribution. It was not needed here.
+
+## Tilt read (prof.tilt) precision
+
+The gate's default tilt source is `om.cp.score` (the P.OppModel change point, not touched here). `prof.tilt` is Elite-only:
+it lives in Elite's per-bot store, is set in elite.js afterHand, and is read in its call-shift and range-alpha code. It used
+to fire on any single loss ≥ 0.45 stack (or a bad beat) within the last 20 hands, plus a VPIP/aggression EWMA shift. The new
+read is loss pressure × behaviour:
+- `tL` = losses in starting stacks, decayed 0.85 per played pot (or per loss) and paid back by wins.
+- An episode opens at `tL` ≥ 1.2 stacks and lasts 8 hands.
+- The score is `clamp((peak − 1.2)/0.6) × (0.1 + 0.9 × behavioural shift)`. A loss alone reads at most 0.1, which is below
+  every gate threshold.
+- `lastBig`, which P.OppModel reads, is unchanged.
+
+The constants were fitted offline:
+- Data: `sim/bench/diag/tilt_rows.js` (scripted tilters vs baseline: public per-hand features plus the true tilt state).
+- Evaluation: `sim/bench/diag/tilt_eval.py`.
+- Fit on HU seed 1 and 6-max seed 2.
+- Held out: HU seed 3, HU 50bb seed 5, 6-max seed 4. At t=0.15, precision went 0.13–0.34 → 0.55–0.73 and AUC
+  0.79–0.89 → 0.86–0.91.
+
+Validation with Elite, real `dup.js` vs s:tilter, frozen copies new vs old tilt code, `bySource["prof.tilt"]`:
+
+| | AUC | t0.15 P / R | t0.25 P / R | t0.40 P / R | Elite bb/100 new − old |
+|---|---|---|---|---|---|
+| HU 20bb, 1200 deals, old | 0.765 | 0.29 / 0.73 | 0.34 / 0.71 | 0.40 / 0.65 | |
+| HU 20bb, 1200 deals, new | 0.847 | **0.72 / 0.68** | 0.76 / 0.64 | 0.78 / 0.56 | −1.2 ± 11.4 |
+| 6-max 20bb, 300 deals, old | 0.787 | 0.28 / 0.75 | 0.32 / 0.68 | 0.38 / 0.57 | |
+| 6-max 20bb, 300 deals, new | 0.852 | **0.56 / 0.67** | 0.57 / 0.61 | 0.61 / 0.57 | +8.4 ± 9.3 |
+
+- **Precision roughly doubles, and recall drops by about 0.05–0.08.**
+- The EV effect is not significant either way.
+- **Caveat:** the bench tilter is triggered by losses over its recent pots, and the read is built from public loss
+  pressure. It fits this bot by construction. Its behavioural factor is generic, but the loss-pressure constants are tuned
+  to this bench.
+- Other tiers are unchanged: `tier_hash` gives 99d31d41. All `sim/test_*.js` pass, and the 4 headless Chrome autotests are clean.
+
+# Phase 3 postflop exploitation (2026-11-24)
+
+On branch `phase3-wip`. Goal: fix Phase 2's circular comparison point and get postflop exploitation that earns against weak opponents while staying safe.
+
+**Verdict: built, measured, shipped OFF (`CONFIG.p3.on = false`).**
+- No opponent showed a significant paired gain over the pre-Phase-2 layer ("off").
+- No opponent showed a significant loss with the best variant either.
+- The pieces that change Elite's beliefs or its response to bets (model likelihood, model gadget, check-frequency lock) each measured negative in small runs.
+- The shipped defaults are the best variant (fold-frequency locks only), so `p3.on: true` turns on a neutral, safe layer.
+- With `p3.on` false, decisions are bit-identical to before. This was checked per deal against a frozen copy of the code from before the change (40 stabber deals), and the non-Elite hash is still 99d31d41.
+
+## Design
+
+All of Phase 3 runs in the normal decision solve: there is no second exploit solve, no budget and no piKL. The pre-Phase-2 layer is kept as the base: the HUD-tracker blend, and the global fold shift on any node without a Phase 3 target. The Phase 2 node model (`P.OppModel`) supplies the data.
+
+- **Fold-frequency target locks** (`solver.js` `fqLocked`, `spec.lock.fq`).
+  - Covers the opponent's nodes facing Elite's bets on the current street, by bets so far (1, 2+) and size bucket (5).
+  - The lock moves the node's own reach-weighted fold frequency f to logistic(logit f + lor), using one weak-weighted shift in [−1, 1] found by bisection.
+  - lor is measured where the deviation was observed: it is the opponent's decayed fold count against the equilibrium fold frequency recorded at the same instances.
+  - Because the offset is an odds ratio applied to the node's own frequency, the deviation carries over consistently even if the beliefs at that node are narrower or wider than when it was observed. This is the fix for Phase 2's circular reference: Phase 2 compared against a reference that moved with the narrowed beliefs.
+- **lor** (`foldLor`) = P_max × [w·lor_spot + (1 − w)·c_pool·lor_pool].
+  - w = n / (n + s).
+  - lor_spot comes from `p3Post`: a plain back-off k3 → k2 → k1, each level shrunk to its parent with N0 = 4 pseudo-counts and the top level to the recorded equilibrium. Phase 2's `OppModel.post` re-centres every level on equilibrium and needed about 4× the data to move: after 100 hands it read a stabber's 85% stab as 49%.
+  - lor_pool comes from a pooled read over all facing-bet spots on the same street (`foldPool`). A station is bet into only 2–3 times per spot per 100 hands, so spot reads alone almost never fire.
+  - Each part counts only if |p − eq| / sd ≥ 1.
+- **Tried and switched off** (all still in the code as flags):
+  - `lik`: the model likelihood for range updates. Excess takers are spread over the hands equilibrium does not take the action with, l = σ + (1−σ)(F − p)/(1 − p), so a station's junk calls stay in its range. A deficit uses the Phase 2 value / bluff tilt.
+  - `gadget`: the model-weighted safe re-solve, with the weight taken from `p3Post`.
+  - `chk`: a check-frequency target at the opponent's nodes that are not facing a bet, aimed at stabbers.
+  - `dDef`: a value lean for deficit tilts.
+  - `spread`.
+  - The un-pooled v1.
+
+## Results
+
+Setup: HU 20bb, det caps 0.35, `elite:predator`, seed 7, long-memory sessions of 1,000 hands per seat rotation (6-max: 1,000 deals × 6 seats). Diff = paired per deal (AIVAT, bb/100, 95% CI) against off, on the same deals. Off was run on a frozen copy of the pre-change code (`jsroot`).
+
+**Shipped-default variant (locks only, pooled per street, N0 4) vs off:**
+
+| opponent | deals | on | off | diff (on − off) |
+|---|---|---|---|---|
+| calling station | 2,000 | +67.2 ± 14.4 | +71.2 ± 14.9 | −3.9 ± 13.6 |
+| over-folder | 2,000 | +8.9 ± 8.4 | +6.1 ± 7.9 | +2.7 ± 7.9 |
+| stabber (2 × 600-deal sessions) | 1,200 | +19.0 ± 13.0 | +10.6 ± 13.3 | +8.5 ± 13.3 |
+| counter-exploiter (all) | 2,000 | +30.7 ± 10.8 | +25.5 ± 10.5 | +5.2 ± 10.3 |
+| counter, after its switch (hands ≥ 300) | 1,400 | +4.1 ± 9.9 | +1.0 ± 9.4 | +3.1 ± 10.5 |
+| Beginner | 2,000 | +42.7 ± 10.2 | +38.7 ± 10.5 | +4.0 ± 12.5 |
+| Intermediate | 2,000 | +18.6 ± 7.8 | +19.2 ± 7.6 | −0.6 ± 9.0 |
+| Advanced | 2,000 | +12.5 ± 6.1 | +12.9 ± 6.1 | −0.4 ± 6.6 |
+| 6-max station | 1,000 | +74.2 ± 11.4 | +75.8 ± 11.6 | −1.6 ± 5.5 |
+| 6-max Beginner | 1,000 | +43.5 ± 10.3 | +43.5 ± 10.3 | 0.0 (identical) |
+| 6-max Intermediate | 1,000 | +12.6 ± 5.6 | +9.7 ± 5.3 | +2.9 ± 3.2 |
+
+In 6-max, Phase 3 only acts in heads-up postflop pots. Against the 6-max Beginner it never changed a decision.
+
+**Variants vs off** (paired, first deals of the same sessions):
+
+| variant | station | stabber | over-folder |
+|---|---|---|---|
+| v1: spot locks (Phase 2 posterior) + lik + gadget, 400 deals | −21.8 ± 33.3 | −14.1 ± 23.5 | +0.2 ± 16.7 |
+| v2: + pooled reads (all streets) + chk, 400 | +9.4 ± 30.6 | −18.0 ± 23.9 | −13.0 ± 20.0 |
+| v3a: v2 + p3Post (N0 4), 400 | +5.3 ± 29.0 | −10.6 ± 23.7 | −16.1 ± 17.9 |
+| v3b: v3a + gadget weight 0.95, 400 | — | −23.0 ± 24.3 | — |
+| v4 (per-street pool, over-folder ablations, 400): all / chk off / lik off / locks off | — | — | −11.8 / −9.7 / −2.8 / −6.6 (each ± ~18) |
+| v5 locks only + chk, 1,000 | −12.3 ± 17.7 | +5.7 ± 15.2 | −5.3 ± 11.5 |
+| v5 locks only (shipped default), 1,000 | +1.3 ± 19.7 | +7.8 ± 15.7 | +0.6 ± 11.4 |
+
+**Safety, with the shipped-default variant on:**
+
+| check | result |
+|---|---|
+| LBR fcpa+j, 40 × 25-hand sessions (1,000 deals), Elite's result: on / off | −1.7 ± 14.4 / −7.0 ± 14.7; paired on − off **+5.3 ± 6.3**. LBR is not positive-significant and on is not worse than off. |
+| counter-exploiter after its switch (Elite's result) | +4.1 ± 9.9: the counter does not win |
+| Elite (on) vs noExploit Elite, both predator, `nxopp=1`, 1,000 deals | +0.4 ± 7.0: not negative |
+
+LBR here reads `lastSolve.sol`. With Phase 3 that is the decision solve itself, locks included, so LBR sees the real policy (no `xsol` needed).
+
+## Reading
+
+- The fixed comparison point works mechanically. Reads now move fast: a stabber's check frequency reaches lor −1.9 by hand 30 (Phase 2: −0.4). A station's flop fold lock is −1 to −2 once the pool has data.
+- It still does not show up as money. Three reasons:
+  1. **Few exploitable postflop spots at 20bb HU.** Many pots end preflop or with an early all-in. The over-folder is c-bet into only a few times per 100 hands, and off already wins only +6 against it.
+  2. **Shallow solves.** At caps 0.35 a solve runs 38–90 iterations. A lock changes the opponent's response inside the tree, but the averaged root strategy moves little.
+  3. **The model-belief pieces lose.**
+     - Calling the stabber's stabs much more often (gadget at 0.95) measured −23 ± 24. Its stab range wins the later streets it keeps stabbing, so "calls down wider" is not free.
+     - The likelihood and the check lock hurt the station and the over-folder in every small run.
+     - These are all within noise individually, but every sign points the same way, so they stay off.
+- Detecting the 3–8 bb/100 effects that remain plausible needs about 10k deals per opponent. That is beyond this session's compute: a 1,000-deal stabber session takes 30–75 minutes.
+
+## Files
+
+- `js/ai/elite.js` (postflop only): `CONFIG.p3`, `p3Post`, `foldPool`, `foldLor`, `p3Plan`; the Phase 3 likelihood in `p2Post`; hooks in `postAct`, `solveFor` and `postflopDecide`. `p2model()` is also true when `p3.on`. The path tag gets `:p3`, and `P.EliteDiag.p3` / `.p3obs` are dev logs.
+- `js/ai/solver.js`: `locked(node, st, rO)` gets the reach. New `fqLocked`. `spec.lock.fq`, with key street×10 for check targets.
+- `js/ai/compute.js`: `lock.fq` is in the replay fingerprint. The spec is plain data, so the worker needs nothing else. Headless Chrome was run with `p3.on` true from a scratch copy: `autotest=elite` in worker and slice mode, no errors. It was not verified that a lock fired during those runs.
+- `sim/test_p2.js`: Phase 3 tests.
+  - The fq lock hits logistic(logit f + lor), and a lock with no entries equals the plain solve.
+  - Phase 3 on is deterministic and makes plans.
+  - Phase 3 off: keeping the model changes no decision.
+- `sim/bench/diag/dupx.js`: new `p3=` switch. `sim/bench/diag/p2log.js`: new `dump=1` option.
+
+## Left
+
+1. Powered runs (10k+ deals) of the locks-only variant. It is safe to ship on if a gain appears.
+2. Exploit at real browser iteration counts (caps 1). The locks may matter more when solves converge.
+3. 100bb, where there are more postflop spots.
+4. A station-specific value-sizing test: overbets into a fold lock of −2.
+5. Why the model gadget against the stabber loses. A trace of the turn and river after flop calls would show it.

@@ -11,3 +11,4 @@ sim/bench/sessions/data/
 # Raw downloaded hand histories (untrusted; never ship or commit)
 sim/data/phh/
 sim/data/parsed/
+__pycache__/

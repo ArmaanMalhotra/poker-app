@@ -312,10 +312,14 @@
     // facing a bet, mostly with its weaker hands (restricted-Nash-response style mixing, Johanson et al. 2008)
     // Phase 2: spec.lock.sh = per-node shifts {street*10 + min(bets so far, 2): [shift per facing-size bucket]} (budgeted
     // spot locks from the per-opponent node model, js/ai/elite.js exploitPlan) instead of one global shift
-    if (spec.lock && (spec.lock.shift || spec.lock.sh)) {
+    // Phase 3: spec.lock.fq = per-node fold-frequency targets {street*10 + min(bets so far, 2): [log-odds offset per
+    // facing-size bucket, null = none]}: at such a node the opponent's reach-weighted fold frequency f is moved to
+    // logistic(logit(f) + offset) (one weak-weighted shift found by bisection); other nodes keep the global shift.
+    // Key street*10 (+0) = [offset]: the same for its check frequency at nodes where it is not facing a bet
+    if (spec.lock && (spec.lock.shift || spec.lock.sh || spec.lock.fq)) {
       var lp = spec.lock.player, Hl = H[lp], made = P.Equity.comboStrengths(spec.board).made, weak = new Float64Array(Hl.n);
       for (var hl = 0; hl < Hl.n; hl++) weak[hl] = Math.max(0, Math.min(1, 1.25 - 1.25 * made[Hl.combo[hl]]));
-      this.lock = { p: lp, shift: Math.max(-0.6, Math.min(0.6, spec.lock.shift || 0)), weak: weak, sh: spec.lock.sh || null };
+      this.lock = { p: lp, shift: Math.max(-0.6, Math.min(0.6, spec.lock.shift || 0)), weak: weak, sh: spec.lock.sh || null, fq: spec.lock.fq || null };
     }
     // run-out sets of boards dealt inside the tree (depth > 0); root-board leaves use this.ro (node.ro = null)
     var rootKey = boardKey(spec.board), cache = {};
@@ -441,10 +445,20 @@
   Solver.prototype.leafStrat = function (node, q, avg) { return regMatch(avg ? node.lsum[q] : node.lreg[q], this.H[q].n, KL); };
 
   /* apply the exploit lock to an opponent strategy at a node where it faces a bet (fold is action 0) */
-  Solver.prototype.locked = function (node, st) {
+  Solver.prototype.locked = function (node, st, rO) {
     var L = this.lock;
-    if (!L || node.p !== L.p || node.fixed || node.acts[0].kind !== 'fold') return st;
+    if (!L || node.p !== L.p || node.fixed) return st;
+    if (node.acts[0].kind === 'check' && L.fq) { // Phase 3 check-frequency target where it is not facing a bet (key street*10)
+      var rc = L.fq[node.st * 10], lc = rc ? rc[0] : null;
+      return lc !== null && lc !== undefined && rO ? this.fqLocked(node, st, rO, lc) : st;
+    }
+    if (node.acts[0].kind !== 'fold') return st;
     var base = L.shift;
+    if (L.fq) { // Phase 3 frequency target (needs the opponent's reach at the node)
+      var rq = L.fq[node.st * 10 + Math.min(2, Math.max(1, node.nb))], fx0 = node.fx, bq = fx0 < 0.4 ? 0 : fx0 < 0.7 ? 1 : fx0 < 1.0 ? 2 : fx0 < 1.6 ? 3 : 4;
+      var lor = rq ? rq[bq] : null;
+      if (lor !== null && lor !== undefined && rO) return this.fqLocked(node, st, rO, lor);
+    }
     if (L.sh) { // per-node shift: street, bets so far, facing-size bucket (Phase 2)
       var row = L.sh[node.st * 10 + Math.min(2, Math.max(1, node.nb))], fx = node.fx, bk = fx < 0.4 ? 0 : fx < 0.7 ? 1 : fx < 1.0 ? 2 : fx < 1.6 ? 3 : 4;
       base = row ? row[bk] || 0 : 0;
@@ -461,6 +475,26 @@
     return out;
   };
 
+  /* Phase 3: move the reach-weighted fold frequency f of the locked player at this node to logistic(logit(f) + lor) with
+     one weak-weighted shift sh in [-1, 1] (same per-hand form as the global shift), found by bisection */
+  Solver.prototype.fqLocked = function (node, st, rO, lor) {
+    var L = this.lock, n = this.H[node.p].n, A = node.acts.length, W = L.weak, tw = 0, f0 = 0, h;
+    for (h = 0; h < n; h++) { tw += rO[h]; f0 += rO[h] * st[h * A]; }
+    if (!(tw > 0) || !lor) return st;
+    f0 /= tw;
+    var fc = Math.max(1e-4, Math.min(1 - 1e-4, f0)), tgt = 1 / (1 + Math.exp(-(Math.log(fc / (1 - fc)) + lor)));
+    var mean = function (sh) { var m = 0; for (var q = 0; q < n; q++) { if (!(rO[q] > 0)) continue; var f = st[q * A], s = sh * W[q]; m += rO[q] * (s > 0 ? f + s * (1 - f) : f * (1 + s)); } return m / tw; };
+    var lo = -1, hi = 1, sh;
+    if (mean(hi) <= tgt) sh = hi; else if (mean(lo) >= tgt) sh = lo;
+    else { for (var it = 0; it < 18; it++) { var mid = 0.5 * (lo + hi); if (mean(mid) < tgt) lo = mid; else hi = mid; } sh = 0.5 * (lo + hi); }
+    var out = new Float64Array(st.length);
+    for (h = 0; h < n; h++) {
+      var f1 = st[h * A], s1 = sh * W[h], nf = s1 > 0 ? f1 + s1 * (1 - f1) : f1 * (1 + s1), rest = 1 - f1, sc = rest > 1e-9 ? (1 - nf) / rest : 0;
+      out[h * A] = nf;
+      for (var a = 1; a < A; a++) out[h * A + a] = rest > 1e-9 ? st[h * A + a] * sc : (1 - nf) / (A - 1);
+    }
+    return out;
+  };
   /* Phase 2 gadget mixing: P(enter) = pg * e_model(h) + (1 - pg) * the regret-matched choice (the average strategy then
      holds the mixture too, so rootReach / br / ev see the model's share) */
   Solver.prototype.gmixed = function (st) {
@@ -484,7 +518,7 @@
     if (tt === 'L') return this.leafCfr(node, i, rI, rO);
     if (tt !== 'a' && tt !== 'g') return this.terminal(node, i, rO);
     var p = node.p, A = node.acts.length, n = this.H[p].n, st = this.strategy(node, false), a, h;
-    if (p !== i && this.lock) st = this.locked(node, st);
+    if (p !== i && this.lock) st = this.locked(node, st, rO);
     if (tt === 'g' && this.gmix) st = this.gmixed(st);
     if (p === i) {
       var vals = [], v = new Float64Array(n);
@@ -637,7 +671,7 @@
       for (a = 0; a < A; a++) { var v = this.br(node.kids[a], i, rO); if (!best) best = v; else for (h = 0; h < v.length; h++) if (v[h] > best[h]) best[h] = v[h]; }
       return best;
     }
-    var st = this.locked(node, this.strategy(node, true)), out = null; n = this.H[node.p].n;
+    var st = this.locked(node, this.strategy(node, true), rO), out = null; n = this.H[node.p].n;
     for (a = 0; a < A; a++) {
       var ro = new Float64Array(n);
       for (h = 0; h < n; h++) ro[h] = rO[h] * st[h * A + a];
@@ -662,7 +696,7 @@
       for (a = 0; a < A; a++) { var vv = this.ev(node.kids[a], i, rO); for (h = 0; h < nn; h++) acc[h] += st[h * A + a] * vv[h]; }
       return acc;
     }
-    st = this.locked(node, st); n = this.H[node.p].n;
+    st = this.locked(node, st, rO); n = this.H[node.p].n;
     var out = new Float64Array(this.H[i].n);
     for (a = 0; a < A; a++) {
       var ro = new Float64Array(n), any = false;

@@ -22,6 +22,7 @@ load('sim/bench/lib.js'); load('sim/bench/scripted.js'); load('sim/bench/lbr.js'
       agg = { n: 0, x: 0, t: 0, eps: 0, gain: 0, pg: 0 };
       if (om) {
         print('  budget k ' + (om.bud.k / 50).toFixed(2) + 'bb gifts ' + (om.bud.g / 50).toFixed(2) + ' spent ' + (om.bud.s / 50).toFixed(2) + ' n ' + om.bud.n + ' tilt ' + om.cp.score + ' keys ' + Object.keys(om.k).length + ' locks ' + Object.keys(om.lk).join(' '));
+        if (A.dump === '1') Object.keys(om.k).sort().forEach(function (kk) { var R = om.k[kk], n = R.c.reduce(function (x, y) { return x + y; }, 0); if (n >= 2 && kk.split('|').length === 2 && kk.indexOf('|x') < 0) print('  key ' + kk + ' n ' + n.toFixed(1) + ' obs ' + R.c.map(function (x) { return (x / n).toFixed(2); }).join(',') + ' eq ' + (R.e ? R.e.map(function (x) { return x.toFixed(2); }).join(',') : '-')); });
         P.OppModel.leaks(om, P.OppModel.archMix(g.botStats[0].s[1]), 6).forEach(function (l) { print('  leak ' + JSON.stringify(l)); });
         var ex = recs.filter(function (r) { return r.t !== undefined; }).slice(-3);
         ex.forEach(function (r) { print('  ex ' + JSON.stringify({ st: r.street, plan: r.plan, t: r.t, eps: r.epsBB, allow: r.allowBB, gain: r.evGainBB, fin: r.final })); });

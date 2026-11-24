@@ -3,7 +3,8 @@
    - solver: a zero gadget weight / zero per-node locks are bit-identical to the plain solve; brValue >= profile value
    - game: public elapsed time per action (hand.el) reaches the seat view; the pre-action box never does
    - per-bot models: each Elite keeps its own OppModel objects; saves round-trip them (and old saves without them load)
-   - deterministic: two identical runs with Phase 2 on give the same actions; noExploit builds no model */
+   - deterministic: two identical runs with Phase 2 on give the same actions; noExploit builds no model
+   - Phase 3: the fold-frequency target lock hits its target, no entry = plain; deterministic with Phase 3 on; off = no change */
 var FILES = ['js/core/rng.js', 'js/core/cards.js', 'js/core/evaluator.js', 'js/core/equity.js', 'js/core/engine.js', 'js/tourney.js', 'js/ai/preflop_data.js',
   'js/ai/ranges.js', 'js/ai/opponentModel.js', 'js/ai/psyche.js', 'js/ai/tourneyPsyche.js', 'js/ai/archetypes.js', 'js/ai/leaks.js', 'js/ai/timing.js',
   'js/ai/chat.js', 'js/ai/brain.js', 'js/ai/solver.js', 'js/ai/elite_preflop.js', 'js/ai/elite.js', 'js/game.js'];
@@ -96,4 +97,28 @@ P.Elite.CONFIG.p2.on = false; var B1 = run(21, 25), B2 = run(21, 25);
 ok(B1.hash === B2.hash && B1.g.eliteStores[seats[0]].prof[0].om.h > 0, 'p2 off: deterministic, model still kept');
 var N1 = run(21, 25, { noExploit: true });
 ok(!N1.g.eliteStores[seats[0]].prof || !N1.g.eliteStores[seats[0]].prof[0] || !N1.g.eliteStores[seats[0]].prof[0].om, 'noExploit: no model built');
+/* ---- Phase 3: the fold-frequency target lock (solver fqLocked) hits logistic(logit(f) + lor); null / no entry = plain */
+var spq = function (lock) { var s = spec(lock ? { lock: lock } : null); delete s.gadget; return s; };
+var q0 = P.Solver.solve(spq(null)), qN = P.Solver.solve(spq({ player: 0, shift: 0, fq: { 31: [null, null, null, null, null] } }));
+var Q0 = q0.rootRangeStrategy().st, QN = qN.rootRangeStrategy().st, sameQ = true;
+for (k = 0; k < Q0.length; k++) if (Q0[k] !== QN[k]) sameQ = false;
+ok(sameQ, 'Phase 3: fq lock without entries = plain solve');
+var qr = q0.tree.root, qw = q0.H[0].w, qst = q0.strategy(qr, true), qA = qr.acts.length;
+ok(qr.acts[0].kind === 'fold', 'test root faces a bet');
+function fmean(st) { var t = 0, f = 0; for (var q = 0; q < q0.H[0].n; q++) { t += qw[q]; f += qw[q] * st[q * qA]; } return f / t; }
+[-0.8, 0.6].forEach(function (lor) {
+  var row = [lor, lor, lor, lor, lor], qL = P.Solver.solve(spq({ player: 0, shift: 0, fq: { 31: row, 32: row } }));
+  var f0 = fmean(qst), out, f1;
+  q0.lock = qL.lock; out = q0.locked(qr, qst, qw); q0.lock = null; f1 = fmean(out); // (same spec: same hand list)
+  var tgt = 1 / (1 + Math.exp(-(Math.log(f0 / (1 - f0)) + lor)));
+  ok(Math.abs(f1 - tgt) < 0.01 || (lor < 0 ? f1 > tgt : f1 < tgt) && Math.abs(f1 - f0) > 0.02, 'Phase 3 fq lock lor ' + lor + ': fold ' + f0.toFixed(3) + ' -> ' + f1.toFixed(3) + ' (target ' + tgt.toFixed(3) + ')');
+});
+/* ---- Phase 3 on in a game: deterministic, per-bot models, decisions through the plan */
+P.Elite.CONFIG.p3.on = true; var D3 = P.EliteDiag = {};
+var C1 = run(23, 40), C2 = run(23, 40);
+ok(C1.hash === C2.hash, 'deterministic with Phase 3 on');
+ok(D3.p3 && D3.p3.length > 0, 'Phase 3 plans were made (' + (D3.p3 ? D3.p3.length : 0) + ')');
+P.EliteDiag = undefined; P.Elite.CONFIG.p3.on = false;
+var C3 = run(23, 40); P.Elite.CONFIG.p2.model = false; var C4 = run(23, 40); P.Elite.CONFIG.p2.model = true;
+ok(C3.hash === C4.hash, 'Phase 3 off: keeping the model changes no decision');
 print(fails ? fails + ' FAILURES' : 'ALL OK');
