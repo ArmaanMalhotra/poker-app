@@ -14,6 +14,11 @@
             so results are bit-reproducible and independent of machine load. det=0 restores the wall-clock budgets
             (then `scale` sets them, as in Phase 0).
    caps     multiplier on the iteration caps in det mode (default 1 = browser-equivalent; 0.35 ~ the old sim scale)
+   rs       per-hand RNG streams (pairing fix, research/phase0/bench.md "Pairing fix and suite trim"): default 1 with det=1,
+            0 restores the single session-long controller stream (the pre-fix behaviour). With rs=1 every decision's
+            random draws (Elite, Brain bots, scripted/LBR bots) come from a stream keyed by (deal seed, seat, decision
+            ordinal in the hand), and the AIVAT Monte-Carlo stream is reseeded per deal, so paired runs on the same seed
+            share all draws except downstream of their own differing decisions within a hand.
    perdeal  1: also print the per-deal AIVAT values (bb), so runs on the same seed can be paired deal by deal
    cfg      Stage 2.2 search switches, key:value list into P.Elite.CONFIG.search (leaf:eq, safe:off, three:false, ...)
    oldjs    directory holding an older solver.js + elite.js (e.g. `git archive HEAD js`): `old` can then be used as
@@ -48,6 +53,7 @@ load('sim/bench/lbr.js');
   // investigation: econf=key:value,... sets P.Elite.CONFIG directly (e.g. econf=forcedFrac:1,alwaysForce:true)
   if (A.econf) A.econf.split(',').forEach(function (kv) { var p = kv.split(':'), v = p.slice(1).join(':'); try { v = JSON.parse(v); } catch (e) { } P.Elite.CONFIG[p[0]] = v; });
   var DET = A.det !== '0', CAPS = +(A.caps || 1), EB = DET ? { iterCap: true, capScale: CAPS } : null;
+  var RS = A.rs !== undefined ? A.rs !== '0' : DET; // per-hand RNG streams (lib.js seedHand)
   // Phase 2 options
   var SOPT = BENCH.parseKV(A.sopt), TGTCONF = A.tgtconf ? BENCH.parseKV(A.tgtconf) : null, OPPCONF = A.oppconf ? BENCH.parseKV(A.oppconf) : null;
   if (OPP === 'eq') { OPP = 'elite'; OPPCONF = OPPCONF || {}; if (OPPCONF.noExploit === undefined) OPPCONF.noExploit = true; }
@@ -214,20 +220,21 @@ load('sim/bench/lbr.js');
     var gseed = BENCH.mix(SEED, b + 1), bR = 0, bA = 0;
     for (var r = 0; r < N; r++) {
       var seats = []; for (var s = 0; s < N; s++) seats.push(pols[((s - r) % N + N) % N]); // policy i sits at seat (i + r) % N
-      var g = BENCH.makeGame({ seats: seats, seed: gseed, depth: DEPTH, scale: SCALE, eliteBench: EB });
+      var g = BENCH.makeGame({ seats: seats, seed: gseed, depth: DEPTH, scale: SCALE, eliteBench: EB, reseed: RS });
       curGame = g; tgtSeat = r;
       seats.forEach(function (pol, s) { if (pol.conf) g.bots[s].eliteConf = pol.conf; });
       if (MEMCHECK) memCheckSeats(g, seats, r, pols);
       var tilters = []; for (var ts in g.bots) if (g.bots[ts].bench && g.bots[ts].bench.kind === 'tilter') tilters.push(+ts);
       for (var k = 0; k < H; k++) {
-        BENCH.prepHand(g, k % N, DEPTH, BENCH.mix(gseed, k + 1));
+        var dealSeed = BENCH.mix(gseed, k + 1);
+        BENCH.prepHand(g, k % N, DEPTH, dealSeed);
         var tiltNow = tilters.map(function (ts) { var rd = BENCH.eliteRead(g, r, ts, TILTKEY); if (rd.tiltSrc) tiltSrc = rd.tiltSrc; return { truth: !!g.bots[ts].bench.tilted, score: rd.tilt, all: rd.tilts }; });
         var th0 = Date.now();
         var h = BENCH.playHand(g, hooks); hands++;
         if (CURVE) { var cb = Math.floor(k / CURVE); curveSecs[cb] = (curveSecs[cb] || 0) + (Date.now() - th0) / 1000; }
         if (MEMCHECK) memCheckHand(g, h, b, k, r, seats);
         var bb = g.state.bb;
-        var c = BENCH.aivatCorrections(h, MC, rng);
+        var c = BENCH.aivatCorrections(h, MC, RS ? new P.RNG(BENCH.mix(dealSeed, 0xa17a7) || 3) : rng);
         var net = h.result.net[r] / bb, cAiv = c.all[r] / bb, cAll = c.allin[r] / bb;
         var idx = b * H + k;
         dRaw[idx] += net / N; dAll[idx] += (net + cAll) / N; dAiv[idx] += (net + cAiv) / N;
@@ -255,7 +262,7 @@ load('sim/bench/lbr.js');
   K = done * H; dRaw = dRaw.subarray(0, K); dAll = dAll.subarray(0, K); dAiv = dAiv.subarray(0, K);
   function f(o) { return { mean: +(100 * o.mean).toFixed(2), lo: +(100 * o.lo).toFixed(2), hi: +(100 * o.hi).toFixed(2), half: +(196 * o.se).toFixed(2), n: o.n }; }
   var res = {
-    opp: OPP, target: TGT, n: N, depth: DEPTH, blocks: done, handsPerBlock: H, seed: SEED, scale: SCALE, det: DET, caps: CAPS,
+    opp: OPP, target: TGT, n: N, depth: DEPTH, blocks: done, handsPerBlock: H, seed: SEED, scale: SCALE, det: DET, caps: CAPS, rs: RS,
     deals: K, seatHands: K * N, tableHands: hands, secs: +secs.toFixed(1), handsPerSec: +(hands / secs).toFixed(2),
     eliteDecisions: eliteDec, eliteMsAvg: +(eliteMs / Math.max(1, eliteDec)).toFixed(1), eliteMsMax: maxMs, solves: solved, solvesHitBudget: DET ? null : budgetHit, oldEliteDecisions: implDec,
     naive: f(BENCH.ci95(naive)), naiveAivat: f(BENCH.ci95(naiveAiv)),

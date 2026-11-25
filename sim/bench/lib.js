@@ -15,6 +15,16 @@
      stops at a fixed iteration count per street (P.Elite.CONFIG.iterCap, roughly what a laptop reaches at browser
      settings) instead of on the wall clock, so a run is bit-reproducible whatever the machine load. dup.js uses it by
      default (det=1).
+   - per-hand RNG streams (pairing fix, opt-in: spec.reseed / dup.js rs=1, the det=1 default): the game's controller RNG
+     (g.aiRng: Brain sampling, Elite's mixed-strategy draw and think time, the call-off coin) is otherwise one stream for
+     the whole session, so after the first decision that differs between two paired runs (on/off, A/B) every later
+     random draw differs too. With reseed, prepHand derives a hand seed from the deal seed, and before every decision
+     g.aiRng (and a scripted/LBR seat's own rng) is replaced by a fresh stream keyed (hand seed, seat, that seat's
+     decision ordinal in the hand); between decisions it is a per-hand "misc" stream (hand-end chat, all-in display
+     equities, Elite observation calls). Paired runs then share every draw until their own decisions differ, and
+     re-synchronise at the next hand. Only the RNG seed changes, no bot sees more information; js/ is untouched (the
+     shipped game never sets g.__benchRs). dup.js also reseeds its AIVAT Monte-Carlo stream per deal, so identical
+     hands get identical corrections in both runs.
    - old Elite side by side (Stage 1 A/B): loadOld(dir) loads another copy of solver.js + elite.js (e.g. git HEAD) into
      its own namespace; a seat with policy { tier: 'elite', impl: OLD } is then played by that copy (Game bot.impl). */
 var BENCH = (function () {
@@ -54,6 +64,7 @@ var BENCH = (function () {
       if (pol.factory) { g.bots[s].bench = pol.factory(P, s, g); g.bots[s].benchName = pol.name; }
       if (pol.impl) g.bots[s].impl = pol.impl;
     });
+    if (spec.reseed) g.__benchRs = { on: true };
     return g;
   }
 
@@ -89,14 +100,34 @@ var BENCH = (function () {
     if (N === 2) { st.bbPos = btn; } // engine: bb = next(bbPos), sb = btn = next(bb)
     else { st.sbPos = btn; st.bbPos = (btn + 1) % N; } // engine: btn = prevSB, sb = prevBB, bb = next(prevBB)
     st.rng = dealSeed >>> 0 || 1;
+    if (g.__benchRs) seedHand(g, mix(dealSeed >>> 0, 0x5eed1));
+  }
+
+  /* per-hand RNG streams (see the header). seedHand: start hand-level streams; decisionSeed: the seed of the stream for the next
+     decision of `seat` (keyed by its decision ordinal within the hand). */
+  function seedHand(g, handSeed) {
+    var P = loadAll(), R = g.__benchRs;
+    R.base = handSeed >>> 0; R.n = {};
+    R.misc = new P.RNG(mix(R.base, 0x6d15c) || 7);
+    g.aiRng = R.misc;
+  }
+  function decisionSeed(R, seat) {
+    R.n[seat] = (R.n[seat] || 0) + 1;
+    return mix(mix(R.base, 0x5ea7 + seat), R.n[seat]) || 7;
   }
 
   /* play one hand; returns the hand object (done) */
   function playHand(g, hooks) {
+    var P = loadAll();
     g.startHand();
     var h = g.state.hand, guard = 0;
     while (!h.done && guard++ < 400) {
-      var seat = g.toAct(), bot = g.bots[seat], action;
+      var seat = g.toAct(), bot = g.bots[seat], action, RS = g.__benchRs;
+      if (RS && RS.base !== undefined) {
+        var dsd = decisionSeed(RS, seat);
+        if (bot.bench && bot.bench.rng) bot.bench.rng.s = dsd; // scripted / LBR seat: its own stream
+        g.aiRng = new P.RNG(dsd);
+      }
       if (bot.bench) action = bot.bench.act(g, seat);
       else {
         var t0 = hooks && hooks.timing ? Date.now() : 0;
@@ -105,6 +136,7 @@ var BENCH = (function () {
         if (hooks && hooks.onDecide) hooks.onDecide(seat, d, g);
         action = d.action;
       }
+      if (RS && RS.misc) g.aiRng = RS.misc;
       if (hooks && hooks.beforeApply) hooks.beforeApply(seat, action, g);
       for (var q in g.bots) if (g.bots[q].bench && g.bots[q].bench.observe) g.bots[q].bench.observe(g, seat, action); // e.g. LBR range updates
       g.apply(action);
@@ -286,5 +318,5 @@ var BENCH = (function () {
     return out;
   }
 
-  return { args: args, loadAll: loadAll, installSeatConf: installSeatConf, parseKV: parseKV, eliteRead: eliteRead, TILT_KEYS: TILT_KEYS, loadOld: loadOld, OLD_CAPS: OLD_CAPS, makeGame: makeGame, prepHand: prepHand, playHand: playHand, aivatCorrections: aivatCorrections, meanSd: meanSd, ci95: ci95, mix: mix };
+  return { args: args, loadAll: loadAll, installSeatConf: installSeatConf, parseKV: parseKV, eliteRead: eliteRead, TILT_KEYS: TILT_KEYS, loadOld: loadOld, OLD_CAPS: OLD_CAPS, makeGame: makeGame, prepHand: prepHand, seedHand: seedHand, playHand: playHand, aivatCorrections: aivatCorrections, meanSd: meanSd, ci95: ci95, mix: mix };
 })();

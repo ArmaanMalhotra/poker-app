@@ -315,3 +315,91 @@ The laptop slept from about 17:40 to 21:04 during the run. The results are unaff
 - It gains nothing measurable against the tilter. The counter-exploiter's post-switch phase does not significantly beat Elite.
 - Gate 3 shows no measurable learning curve anywhere: no long-run gain was significantly > 0.
 - The tilt detector ranks well (AUC 0.8–0.9) but has low precision (0.3). It flags about 3× more hands than are tilted.
+
+# Pairing fix and suite trim
+
+2026-11-25, branch `bench-pairing`. Only `sim/bench/` changed; nothing in `js/` (non-Elite action hash still `99d31d41`, all `sim/test_*.js` pass).
+
+## The problem
+
+Paired runs (exploitation on vs off, or A vs B on the same seed) shared the cards of every deal, but not the bots' random draws. The game has one controller RNG (`g.aiRng`: Brain sampling, Elite's mixed-strategy draw and think time, the call-off coin), and each scripted/LBR bot has one RNG, all running for the whole session. After the first decision where the two runs differ, every later draw is shifted, so later hands play differently even where the change is irrelevant. The AIVAT preflop Monte-Carlo stream had the same problem, so even identical hands got slightly different corrections. In the measurements below, 0–6% of deals had the same value in both arms.
+
+The deck was already shared: `prepHand` sets the engine's deck RNG to the deal seed (seed, block, k) before every hand, and nothing else draws from it (re-checked by `test_pairing.js` and memcheck).
+
+## The fix (`lib.js` `seedHand`, `dup.js rs=`)
+
+- **`rs=1`** is the default whenever `det=1`; `rs=0` restores the old single stream. The flag is set by `BENCH.makeGame({ reseed: true })` and stored as `g.__benchRs`. The shipped game never sets it, and `js/` is untouched.
+- **Per-decision streams:** `prepHand` derives a hand seed from the deal seed. Before each decision, `playHand` gives the acting seat a fresh stream keyed by (hand seed, seat, that seat's decision number in this hand). This stream becomes `g.aiRng`, or for scripted/LBR seats it reseeds the bot's own `rng`, now exposed as `bench.rng`.
+- **Between decisions** a per-hand "misc" stream is used (hand-end chat, all-in display equities, Elite's observation calls).
+- **AIVAT:** `dup.js` reseeds its Monte-Carlo stream per deal, so identical hands get identical corrections.
+- **Effect:** the two arms make the same draws until their own decisions differ within a hand, and are back in step at the next hand. Long-memory state (HUD stats, opponent models) can still differ after a hand that played out differently; that is real treatment effect, not noise.
+- **Fairness:** only the RNG seed changes. No bot gets any extra information. Elite's solver RNG was already derived from (botSeed, hand id, action count).
+- **Output:** `rs` is reported in the dup.js JSON.
+- **Tests** (`test_pairing.js` also runs in `gates.sh validate`):
+  - `sim/bench/test_pairing.js`: decks identical with and without rs. Two rs=1 runs are bit-identical. An extra controller and scripted-bot draw injected mid-hand changes 0 of 150 hands with rs=1, but 53 of 150 with rs=0 (vs maniac).
+  - `test_aivat.js rs=1` is unbiased: HU scripted z = 0.85; HU tiers z = 0.65; 6-max \|z\| ≤ 1.67, all OK. It removes the same variance as rs=0: 8.75 → 6.19 bb.
+  - Distribution check, Intermediate vs maniac / stabber / station, 2 × 60k hands each, rs=0 vs rs=1 on the same deals: AIVAT bb/100 −9.2/−9.4, −7.9/−4.8; −15.8/−14.6, −14.2/−14.5; +71.6/+69.1, +73.5/+73.4 (each ±3.8). No shift.
+
+## Variance reduction (measured)
+
+HU 20bb, det=1, caps 0.35, Elite vs opponent, `econf=noExploit:true` for "off". Sessions of 200 deals × 2 (150 × 2 for stabber), so 400 (300) deals per arm and each deal is played in both seats. "Before" means the old bench code (snapshot) and "after" means rs=1; both use the same seed and the same Elite code. Every value is bb/100, dup + AIVAT, 95% CI half-width over deals.
+
+| matchup | deals | on − off CI before → after | per-deal SD of on − off (bb) | deals with identical value | hands for the same CI |
+|---|---|---|---|---|---|
+| vs Intermediate | 400 | ±21.6 → **±12.1** | 2.20 → 1.23 | 0% → 70% | ÷3.2 |
+| vs s:jammer | 400 | ±13.8 → ±12.1 | 1.41 → 1.24 | 2% → 88% | ÷1.3 |
+| vs s:stabber (seed 101) | 300 | ±26.3 → ±21.4 | 2.33 → 1.89 | 0% → 66% | ÷1.5 |
+| vs s:stabber (seed 202) | 300 | ±32.1 → ±20.1 | 2.84 → 1.78 | 6% → 61% | ÷2.5 |
+| vs s:station | 400 | ±33.3 → ±32.7 | 3.40 → 3.34 | 2% → 42% | ÷1.0 |
+
+**Absolute win rate** (the "on" arm's dup + AIVAT CI) does not change: ±19.4 → ±17.2 vs Intermediate, ±32.0 → ±33.5 vs station, ±13.1 → ±15.8 vs jammer, ±26.3 → ±27.1 and ±29.4 → ±24.1 vs stabber. This is expected. Seat swapping pairs *different* policies on the same cards, so shared draws do not correlate them.
+
+**Reading.**
+- The fix removes the noise from hands the treatment does not touch. What remains is the variance of the hands where on and off really act differently.
+- When exploitation changes few decisions (Intermediate, stabber), the paired CI shrinks 1.2–1.8×, i.e. 1.5–3× fewer hands for the same CI.
+- When it changes the big pots (station: value-betting thinner in most hands; jammer: call-off decisions, all-in pots), the CI barely moves, even with 88% of deals identical.
+- A further cut would need action-node control variates (full AIVAT with Elite's own strategy probabilities). That is not done.
+
+**Means.** On − off, before / after: Intermediate +8.9 / +2.7, station +24.6 / +29.1, jammer +11.7 / +5.1, stabber (seed 202) −3.6 / −5.5. All are consistent. Stabber seed 101 moved from −27.5 ± 26.3 to +22.1 ± 21.4. Seed 202 and the distribution checks show no shift, so this is most likely path dependence in a long-memory exploitation session, where an RNG change sends Elite's opponent model down a different path. The per-deal CIs treat deals as iid and ignore that session-level variance (2 sessions here). The full suite's 10 sessions per HU matchup and the gates.py session bootstrap are the better guide.
+
+**Effect on the suite:** the gates keep the spec's ≥ 20k Elite hands per matchup. The pairing fix makes gate 2's on − off CIs tighter at that size, by 0–45% depending on the matchup. It does not reduce the hands needed for gate 1 (absolute win rates).
+
+## Suite trim (`gates.sh`, `OFFS=gate` default)
+
+- **What each gate reads:**
+  - gate 2 reads on − off for every single-leak bot: the Phase 0 kinds station, overfold, minraise, jammer, riverbluff, riverhonest, sizetell, tilter (phase2_research.md §8 "against each single-leak scripted bot"), plus the control s:baseline and s:stabber (target ≥ +8);
+  - gate 3 reads the gain curves of the same runs;
+  - gate 4a reads counter on/off, gate 4b reads LBR on/off, gate 4c reads `hu_eq`;
+  - gate 5 reads the tilter runs.
+- **Dropped:** `hu_s_nit_off`, `hu_s_maniac_off`, `m6_s_nit_off`, `m6_s_maniac_off`. nit and maniac are whole-style bots used only by gate 1 (their "on" runs stay). No gate or calibration target uses their on − off.
+- **Everything else is kept.** No threshold, session length, block count or hand target changed.
+- **Restore the dropped runs:** `OFFS=all` (59 jobs).
+- **Full suite:** 59 → 55 jobs, 1.207M → 1.125M hands.
+- **`RATESCALE=`** (estimate only) scales the probed rates, e.g. for running 9 processes on a machine whose rates were probed with 2.
+
+## New full-suite estimate (≥ 20k Elite hands per matchup, caps 0.35)
+
+- **Rates:** re-probed with `PROCS=2 gates.sh dry` on 2026-11-25 against the current working tree. Both probes were niced and ran while the app was in use in the browser (load average 4.4–5.1). The rates are in `sim/bench/out/gates/rates.json`:
+  - HU: scripted 1.68, station 2.00, jammer 5.15, tier 4.13, LBR 1.00, eq 1.36 hands/s per process;
+  - 6-max: scripted 29.3, station 7.1, jammer 51.7, tier 11.8 hands/s per process.
+  - These are 2.5–3× the 2026-11-23 table above, which was measured on a machine loaded to 12–14.
+- **Full suite** (55 jobs, 1.125M hands, measured rates): **99 process-hours**. The longest job is `hu_lbr_fcpaj*` at 5.6 h. With `OFFS=all` it is 106 process-hours.
+- **The 9-process caveat:** this machine is an M4 with 4 performance and 6 efficiency cores. The two probe processes ran on performance cores.
+  - One probe pinned to efficiency cores (`taskpolicy -b`, background QoS, so a pessimistic bound) ran at 0.25× the performance-core rate: 0.44 vs 1.76 hands/s.
+  - Assuming a normal-priority efficiency core runs at about 0.35×, 9 processes average about (4 + 5 × 0.35) / 9 ≈ 0.64 of the probed rate.
+- **Wall clock on 9 processes:**
+
+| assumption | process-hours | wall clock on 9 processes | longest job |
+|---|---|---|---|
+| probed rate, no core penalty (`RATESCALE=1`) | 99 | 11.1 h | 5.6 h |
+| **realistic, `RATESCALE=0.64`** | 155 | **≈ 17 h** | 8.7 h |
+| pessimistic, `RATESCALE=0.58` | 171 | 19 h | 9.6 h |
+
+- **Verdict:** at the spec's 20k it does **not** fit in one 8-hour night on this laptop. It needs about 17 h, i.e. one night plus most of a day, or two nights.
+- **Resume granularity:** `LABEL` resume works per job. A job killed part-way restarts from scratch, so for two nights let the second night finish the remaining jobs. Splitting jobs into block ranges would make resume finer, but it is not implemented.
+- **What fits in 8 h:** `TARGET=10000` (half the hands, ≈ 8.5 h at `RATESCALE=0.64`), but that is below the spec minimum. Neither `TARGET` nor the gate thresholds were changed.
+- **Launch** from `poker/`, with sleep prevented. The last baseline lost 3 h to laptop sleep.
+
+      PROCS=9 LABEL=full-pairing caffeinate -is nohup bash sim/bench/gates.sh full > sim/bench/out/gates/full-pairing.log 2>&1 &
+
+  Re-running the same command resumes. `gates.sh report sim/bench/out/gates/full-pairing` rebuilds the table at any point.

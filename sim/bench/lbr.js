@@ -37,7 +37,7 @@ var LBR = (function () {
     var En = P.Engine, C = P.Cards, R = P.Ranges, E = P.Eval, NC = C.NCOMBO, CA = C.COMBO_A, CB = C.COMBO_B;
     var parts = set.split('+'), post = parts[0], pfJam = parts.indexOf('j') > 0;
     var rng = new P.RNG(seed >>> 0 || 11);
-    var me = { set: set, w: null, handId: -1, stats: { decisions: 0, probes: 0, hypo: 0, fallbackObs: 0, ms: 0, raises: 0, calls: 0, folds: 0 } };
+    var me = { set: set, w: null, handId: -1, rng: rng, stats: { decisions: 0, probes: 0, hypo: 0, fallbackObs: 0, ms: 0, raises: 0, calls: 0, folds: 0 } };
     function opp(h) { for (var i = 0; i < h.p.length; i++) if (i !== seat && h.p[i].inHand) return i; return -1; }
     function initHand(h) {
       me.handId = h.id; me.w = new Float64Array(NC);

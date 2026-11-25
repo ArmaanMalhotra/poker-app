@@ -14,7 +14,12 @@
 # Environment: PROCS (3), SEED (101), DEPTH (20), CAPS (default 0.35; 1 = browser-equivalent iteration caps), LABEL (run name),
 #   TARGET (full: Elite hands per matchup, 20000),
 #   JSROOT (load the game from a copy of js/, e.g. a frozen baseline), NOEXP (the "exploitation off" switch,
-#   default "econf=noExploit:true"), DRY_SECS (probe length, 75), EXTRA (extra dup.js args for every job).
+#   default "econf=noExploit:true"), DRY_SECS (probe length, 75), EXTRA (extra dup.js args for every job),
+#   RATESCALE (estimate only: multiply the measured per-process rates, e.g. 0.7 for 9 processes on an M4's 4 P + 6 E
+#   cores when the rates were probed on 2 processes, see bench.md "Pairing fix and suite trim"),
+#   OFFS (gate | all: which exploitation-off runs the full suite has; "gate" (default) = only those a gate reads, see
+#   GATE_OFF below; "all" = an off run for every scripted bot, as before the trim).
+# Every job runs with dup.js rs=1 (the det=1 default): per-hand RNG streams, so on/off pairs share their random draws.
 # Output: sim/bench/out/gates/<LABEL>/<job>.json|.err, provenance.txt, table.md; the latest table is also copied to
 #   sim/bench/out/gates/table.md.
 cd "$(dirname "$0")/../.."
@@ -24,13 +29,20 @@ PROCS=${PROCS:-3}; SEED=${SEED:-101}; DEPTH=${DEPTH:-20}; NOEXP=${NOEXP:-econf=n
 # iteration caps (dup.js caps=): 0.35 for both suites (the project's bench setting, det=1 caps=0.35; ~2.5x faster than
 # caps=1, the browser-equivalent caps). CAPS=1 runs either suite at browser-equivalent strength.
 capsof() { if [ -n "$CAPS" ]; then echo $CAPS; else echo 0.35; fi; }
-DRY_SECS=${DRY_SECS:-75}; EXTRA=${EXTRA:-}
+DRY_SECS=${DRY_SECS:-75}; EXTRA=${EXTRA:-}; RATESCALE=${RATESCALE:-1}
 G=sim/bench/out/gates; mkdir -p $G
 ROOTARG=""; [ -n "$JSROOT" ] && ROOTARG="jsroot=$JSROOT"
 
 # The scripted weak-human bots of gate 1/2 (counter is gate 4a), the in-app tiers.
 SCRIPTED="station overfold minraise jammer riverbluff riverhonest sizetell tilter baseline stabber nit maniac"
 TIERS="advanced intermediate beginner"
+# Exploitation-off runs a gate needs (research/phase0/bench.md "Pairing fix and suite trim"): gate 2's on - off for every
+# single-leak bot (the Phase 0 kinds: research/phase2_research.md §8 calibration targets "against each single-leak
+# scripted bot"), its control s:baseline (gain over control; "within +-1 of noExploit"), the limp-stab leak s:stabber
+# (target >= +8), and gate 4a's counter (added separately below). s:nit and s:maniac are whole-style bots of gate 1 only:
+# no gate reads their on - off, so their off runs are dropped unless OFFS=all.
+GATE_OFF="station overfold minraise jammer riverbluff riverhonest sizetell tilter baseline stabber"
+OFFS=${OFFS:-gate}; [ "$OFFS" = all ] && GATE_OFF="$SCRIPTED"
 
 # joblist <quick|full>: lines "name|class|dup.js args". class = rate class for the time estimate.
 #   HU sessions: H deals, replayed 2x (Elite in each seat); 6-max: H deals replayed 6x. blocks = sessions.
@@ -47,8 +59,8 @@ joblist() {
     for k in $SCRIPTED; do echo "m6_s_$k|$(cls m6 $k)|opp=s:$k $C6"; done
     for k in $TIERS; do echo "m6_$k|m6_tier|opp=$k $C6"; done
     # gate 2 (+ gate 3 gain curves): the same deals with exploitation off (paired)
-    for k in $SCRIPTED counter; do echo "hu_s_${k}_off|$(cls hu $k)|opp=s:$k $CH $NOEXP"; done
-    for k in $SCRIPTED; do echo "m6_s_${k}_off|$(cls m6 $k)|opp=s:$k $C6 $NOEXP"; done
+    for k in $GATE_OFF counter; do echo "hu_s_${k}_off|$(cls hu $k)|opp=s:$k $CH $NOEXP"; done
+    for k in $GATE_OFF; do echo "m6_s_${k}_off|$(cls m6 $k)|opp=s:$k $C6 $NOEXP"; done
     # gate 4a: counter-exploiter (station for 300 hands, then attacks whatever moved); off is above
     echo "hu_s_counter|$(cls hu counter)|opp=s:counter $CH"
     # gate 4b: LBR (fcpa + preflop jam) with exploitation on and off; 4c: Elite vs equilibrium-only Elite
@@ -80,7 +92,7 @@ job_hands() { local a="$1" n h b; n=$(echo "$a" | sed -E 's/.*(^| )n=([0-9]+).*/
 provenance() {
   { date; git rev-parse --short HEAD 2>/dev/null; git status --short js/ 2>/dev/null | head -20; md5 js/ai/elite.js js/ai/solver.js js/ai/timing.js js/game.js js/core/engine.js sim/bench/*.js 2>/dev/null
     [ -n "$JSROOT" ] && { echo "JSROOT=$JSROOT"; md5 $JSROOT/ai/elite.js $JSROOT/ai/solver.js $JSROOT/ai/timing.js; }
-    echo "MODE=$MODE SEED=$SEED DEPTH=$DEPTH CAPS=$(capsof $MODE) PROCS=$PROCS NOEXP=$NOEXP EXTRA=$EXTRA"; } > "$1/provenance.txt"
+    echo "MODE=$MODE SEED=$SEED DEPTH=$DEPTH CAPS=$(capsof $MODE) PROCS=$PROCS NOEXP=$NOEXP OFFS=$OFFS EXTRA=$EXTRA"; } > "$1/provenance.txt"
 }
 
 estimate() { # estimate <rates.json>: LPT-scheduled wall time of both suites
@@ -98,8 +110,8 @@ for line in sys.stdin:
     cp = re.search(r'(?:^| )caps=([0-9.]+)', a).group(1)
     r = rates.get(c + '@' + cp) or rates.get(c.split('_')[0] + '_s@' + cp)
     if not r: print('no rate for %s@%s (run dry with these caps)' % (c, cp)); sys.exit(1)
-    suites[cur].append((name, hands, hands / r))
-print('rates (hands/s per process, measured with %s processes in parallel): ' % rates.get('_procs', '?') + ', '.join('%s %.2f' % (k, v) for k, v in sorted(rates.items()) if not k.startswith('_')))
+    suites[cur].append((name, hands, hands / (r * $RATESCALE)))
+print('rates (hands/s per process, measured with %s processes in parallel; x $RATESCALE for the estimate): ' % rates.get('_procs', '?') + ', '.join('%s %.2f' % (k, v) for k, v in sorted(rates.items()) if not k.startswith('_')))
 for s in ('quick', 'full'):
     js = suites[s]; tot = sum(j[2] for j in js); hands = sum(j[1] for j in js)
     print('%s: %d jobs, %d hands, %.1f process-hours' % (s, len(js), hands, tot / 3600))
@@ -179,11 +191,12 @@ json.dump(r, open('$G/rates.json', 'w'), indent=1, sort_keys=True)
     $J sim/bench/test_aivat.js -- n=6 hands=2000 scripted=maniac,stabber,nit,station,tilter,jammer $ROOTARG > $D/aivat_6.txt 2>&1 &
     $J sim/bench/test_aivat.js -- n=2 hands=3000 depth=100 $ROOTARG > $D/aivat_hu100.txt 2>&1 &
     wait
+    $J sim/bench/test_pairing.js -- $ROOTARG > $D/pairing.txt 2>&1 # per-hand RNG streams (rs=1): shared decks, re-synchronised draws
     for f in mem_hu mem_6; do python3 -c "
 import json; r = json.loads(open('$D/$f.json').read()); m = r['memcheck']
 print('$f', 'PASS' if m['pass'] else 'FAIL', {k: m[k] for k in ('seatOk','seatBad','dealsCompared','dealMismatch','countOk','countBad','countSkipped','freshOk','freshBad')})
 for s in m['sessions']: print('   session', s)
 for e in m['errors']: print('   ERR', e)"; done
-    for f in aivat_hu aivat_6 aivat_hu100; do echo "== $f"; cat $D/$f.txt; done ;;
+    for f in aivat_hu aivat_6 aivat_hu100 pairing; do echo "== $f"; cat $D/$f.txt; done ;;
   *) echo "usage: gates.sh dry|estimate|quick|full|validate|report <dir>|list quick|full"; exit 1 ;;
 esac

@@ -60,6 +60,7 @@ var SCRIPTED = (function () {
     var STAB = O.stab !== undefined ? +O.stab : 0.85, SWITCH = +(O.switch || 300);
     var me = { kind: kind, tilted: false, tiltLeft: 0, tiltLog: [], tiltEpisodes: 0, counts: {}, recent: [], handsPlayed: 0,
       mode: kind === 'counter' ? 'station' : null, opp: {}, modeHands: {} };
+    me.rng = rng; // the bench's per-hand reseeding (lib.js, rs=1) sets rng.s before each decision
     function bump(k) { me.counts[k] = (me.counts[k] || 0) + 1; }
     function ek() { return kind === 'counter' && me.mode === 'station' ? 'station' : kind; } // effective kind
 
