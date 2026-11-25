@@ -139,7 +139,9 @@ A tournament in progress keeps the structure it started with. Every dial lives i
 - **Showdowns:** an O(n) card-removal-aware sweep per board. Rivers are solved exactly; flop and turn are depth-limited, valuing the end of the street by equity over the run-outs.
 - **Accuracy and cost:** exploitability under 0.15% of the pot in 100–300 iterations (about 100–300 ms).
 - **Range tracking (Pluribus-style):** each action multiplies the actor's range by the solved strategy's probability of taking it, blended with the HUD-stat model by sample size, with a 1.5% uniform floor.
-- **Multiway and off-tree spots** fall back to the reads engine, run at Elite accuracy.
+- **Multiway (3-way) pots:** solved by `Solver3`. Larger multiway pots and off-tree spots fall back to the reads engine, run at Elite accuracy.
+- **Search:** depth-limited with k=4 continuation leaves (Pluribus) and safe re-solving (`CONFIG.search.safe='all'`). It runs in a Web Worker (`js/ai/compute.js`), with a time-sliced main-thread fallback. Think time is used as search time, with a 2.5 s hard cap.
+- **No hidden information:** each Elite bot has its own store and seat view, and never sees other hands, the deck or the RNG.
 
 **Exploitation** is always a capped deviation from equilibrium:
 - **Inside the solver:** a fold-frequency lock (restricted-Nash-response style).
@@ -148,7 +150,8 @@ A tournament in progress keeps the structure it started with. Every dial lives i
 
 **Psychology:**
 - **Tilt resistance** 0.97–0.99, and no session-result effects.
-- **Opponent tilt detection:** a VPIP/aggression EWMA spike after a big loss makes it bluff less and call lighter.
+- **Opponent tilt detection:** an Elite-only read that needs both loss pressure (decayed, in stacks) and a VPIP/aggression shift. Against the scripted tilter, precision is about 0.72 and recall about 0.68 heads-up.
+- **Postflop opponent model:** `P.OppModel` plus Phase 3 fold-target locks are built but ship off (`CONFIG.p2.on`, `CONFIG.p3.on`), because in testing they showed no significant gain. See `research/elite-v2.md`.
 - **Image:** after showing a river bluff it expects more calls.
 - **Deliberate gears:** Pressure Machine runs "hyper"; The Showman switches on a timer, about every 35 hands.
 - **Timing** carries no information: it is independent of the hand, the action and how hard the decision was (not even street or pot move it). Styles differ only in their random texture: the Ghost is nearly constant, the Showman tanks and snaps theatrically at random. Chat is sparse.
@@ -167,7 +170,8 @@ A tournament in progress keeps the structure it started with. Every dial lives i
 - Elite vs Advanced **+6.2 bb/100**, vs Intermediate **+8.5**, vs Beginner **+23**.
 - Advanced gets about +28 against Beginners. Equilibrium play extracts slightly less from very weak players than Advanced's heavier exploitation does.
 - **Exploit probes** (`sim/probe.js`, 900-hand samples, noisy): a scripted hyper-aggressive bluffer loses ~27 bb/100 vs Elite but only ~5 vs Advanced. A calling-station probe loses ~31–38 vs both.
-- **Browser cost:** decisions take about 100–420 ms at full settings.
+- **Browser cost:** decisions use the bot's think time, capped at 2.5 s, and run in a Web Worker.
+- **Current v2 measurements:** see `research/elite-v2.md`. The calibration numbers above predate v2.
 
 **Tools:**
 - `jsc sim/test_solver.js` (showdown sweep vs brute force, convergence), `jsc sim/test_elite.js` (smoke and sanity checks).

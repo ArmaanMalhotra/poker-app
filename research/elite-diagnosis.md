@@ -1590,3 +1590,11 @@ LBR here reads `lastSolve.sol`. With Phase 3 that is the decision solve itself, 
 3. 100bb, where there are more postflop spots.
 4. A station-specific value-sizing test: overbets into a fold lock of −2.
 5. Why the model gadget against the stabber loses. A trace of the turn and river after flop calls would show it.
+
+
+## Phase 4 confirmation at browser search and 100bb
+
+The full tables and the decision are in `research/elite-v2.md`, section "Phase 4". Summary:
+- p3 on − off at caps 1, HU, predator: station 20bb **+19.4 ± 16.3** (1,500 deals); station 100bb **−128 ± 101** (1,000 deals); stabber, Beginner and Intermediate not significant.
+- p3 stays off.
+- Raw outputs, plus `pair.py` and `one.py`, were in the session scratchpad `p4/`. They are not kept in the repo.
