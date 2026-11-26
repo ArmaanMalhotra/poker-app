@@ -23,6 +23,10 @@
    cfg      Stage 2.2 search switches, key:value list into P.Elite.CONFIG.search (leaf:eq, safe:off, three:false, ...)
    oldjs    directory holding an older solver.js + elite.js (e.g. `git archive HEAD js`): `old` can then be used as
             target or opponent (old Elite, loaded side by side in its own namespace, also iteration-capped)
+   ref      name of a frozen reference Elite under sim/bench/ref/<name>/ (roadmap M0: ref=elite-ref = the Elite shipped at
+            309417d, md5s in sim/bench/ref/elite-ref/MANIFEST.md5). `ref` (or ref:<arch>) can then be used as opponent or target,
+            e.g. opp=ref; with ref= and no opp= the opponent defaults to ref. Same eliteView API and det-mode iteration
+            caps as the live Elite, its own frozen CONFIG (lib.js loadRef). Smoke test: sim/bench/test_ref.sh
    Phase 2 (long-memory exploitation bench; all optional, defaults reproduce the Phase 0/1 runs):
    hands    the session length. Opponent models (Elite's per-bot store, HUD stats, scripted bots' own state) live for
             the whole replay, so hands=500..2000 is a long-memory session per (opponent, seat rotation); every replay
@@ -46,7 +50,7 @@ load('sim/bench/lbr.js');
 (function () {
   var P = BENCH.loadAll(), A = BENCH.args;
   var N = +(A.n || 2), DEPTH = +(A.depth || 20), BLOCKS = +(A.blocks || 2), H = +(A.hands || 30), SEED = +(A.seed || 1), SCALE = +(A.scale || 0.35);
-  var MC = +(A.mc || 1500), OPP = A.opp || 'advanced', TGT = A.target || 'elite', MAXSECS = +(A.maxsecs || 0);
+  var MC = +(A.mc || 1500), OPP = A.opp || (A.ref ? 'ref' : 'advanced'), TGT = A.target || 'elite', MAXSECS = +(A.maxsecs || 0);
   if (A.msmul) { P.Elite.CONFIG.msBudget *= +A.msmul; P.Elite.CONFIG.obsMsBudget *= +A.msmul; }
   // Stage 2.2 switches for A/B runs: cfg=key:value,key:value sets P.Elite.CONFIG.search (e.g. cfg=three:false,safe:off,leaf:eq)
   if (A.cfg) A.cfg.split(',').forEach(function (kv) { var p = kv.split(':'), v = p.slice(1).join(':'); try { v = JSON.parse(v); } catch (e) { /* plain string */ } P.Elite.CONFIG.search[p[0]] = v; });
@@ -104,14 +108,16 @@ load('sim/bench/lbr.js');
     } };
   }
   var OLD = A.oldjs ? BENCH.loadOld(A.oldjs, DET ? null : 'clock', CAPS) : null;
+  var REF = A.ref || /^ref(:|$)/.test(OPP) || /^ref(:|$)/.test(TGT) ? BENCH.loadRef(A.ref || 'elite-ref') : null; // after installSeatConf: the ref dispatcher wraps outermost
   var ELITE_ARCHS = P.Archetypes.BY_TIER.elite;
   function tierPolicy(spec, b, k) {
-    var parts = spec.split(':'), tier = parts[0], impl = null;
+    var parts = spec.split(':'), tier = parts[0], impl = null, ref = null;
     if (tier === 'old') { if (!OLD) throw new Error('old needs oldjs=<dir>'); tier = 'elite'; impl = OLD; }
+    if (tier === 'ref') { tier = 'elite'; ref = REF; }
     var list = P.Archetypes.BY_TIER[tier];
     if (!list) throw new Error('unknown tier ' + tier);
     var arch = parts[1] || list[(b + k) % list.length];
-    return { tier: tier, arch: arch, label: (impl ? 'old' : tier) + ':' + arch, impl: impl };
+    return { tier: tier, arch: arch, label: (impl ? 'old' : ref ? 'ref' : tier) + ':' + arch, impl: impl, ref: ref };
   }
   function withConf(pol, conf) { if (conf) pol.conf = conf; return pol; }
   function oppPolicy(b, k) {
@@ -122,12 +128,12 @@ load('sim/bench/lbr.js');
   var K = BLOCKS * H;
   var dRaw = new Float64Array(K), dAll = new Float64Array(K), dAiv = new Float64Array(K), naive = [], naiveAiv = [];
   var blockRaw = [], blockAiv = [];
-  var implDec = 0, paths = {}, tagRows = [], pfCall = {};
+  var implDec = 0, refDec = 0, paths = {}, tagRows = [], pfCall = {};
   var t0 = Date.now(), hands = 0, eliteDec = 0, eliteMs = 0, solved = 0, budgetHit = 0, maxMs = 0, oppDiag = {};
   var rng = new P.RNG(BENCH.mix(SEED, 0xabc));
   var hooks = {
     timing: function (seat, d, ms) {
-      var g = curGame; if (g.bots[seat].impl) implDec++;
+      var g = curGame; if (g.bots[seat].impl) implDec++; if (g.bots[seat].eliteRef) refDec++;
       if (g.bots[seat].tier !== 'elite' || seat !== tgtSeat) return;
       eliteDec++; eliteMs += ms; if (ms > maxMs) maxMs = ms;
       if (EDIAG && d && d.meta) try { scanObj('meta.', d.meta, KNOWN_META); } catch (e) { /* tolerant */ }
@@ -264,7 +270,7 @@ load('sim/bench/lbr.js');
   var res = {
     opp: OPP, target: TGT, n: N, depth: DEPTH, blocks: done, handsPerBlock: H, seed: SEED, scale: SCALE, det: DET, caps: CAPS, rs: RS,
     deals: K, seatHands: K * N, tableHands: hands, secs: +secs.toFixed(1), handsPerSec: +(hands / secs).toFixed(2),
-    eliteDecisions: eliteDec, eliteMsAvg: +(eliteMs / Math.max(1, eliteDec)).toFixed(1), eliteMsMax: maxMs, solves: solved, solvesHitBudget: DET ? null : budgetHit, oldEliteDecisions: implDec,
+    eliteDecisions: eliteDec, eliteMsAvg: +(eliteMs / Math.max(1, eliteDec)).toFixed(1), eliteMsMax: maxMs, solves: solved, solvesHitBudget: DET ? null : budgetHit, oldEliteDecisions: implDec, ref: REF ? REF.__ref.name : null, refEliteDecisions: refDec,
     naive: f(BENCH.ci95(naive)), naiveAivat: f(BENCH.ci95(naiveAiv)),
     dup: f(BENCH.ci95(Array.prototype.slice.call(dRaw))), dupAllin: f(BENCH.ci95(Array.prototype.slice.call(dAll))), dupAivat: f(BENCH.ci95(Array.prototype.slice.call(dAiv))),
     blockMeansRaw: blockRaw.length > 1 ? f(BENCH.ci95(blockRaw)) : null, blockMeansAivat: blockAiv.length > 1 ? f(BENCH.ci95(blockAiv)) : null,

@@ -1598,3 +1598,96 @@ The full tables and the decision are in `research/elite-v2.md`, section "Phase 4
 - p3 on − off at caps 1, HU, predator: station 20bb **+19.4 ± 16.3** (1,500 deals); station 100bb **−128 ± 101** (1,000 deals); stabber, Beginner and Intermediate not significant.
 - p3 stays off.
 - Raw outputs, plus `pair.py` and `one.py`, were in the session scratchpad `p4/`. They are not kept in the repo.
+
+
+## M0: deep-stack LBR and elite-ref
+
+Roadmap `research/roadmap-world-class.md` §3 M0, part 2. No file under `js/` changed; `sim/bench/diag/tier_hash.js -- root=.` still gives `99d31d41` (9,164 actions).
+
+### elite-ref: a frozen Elite for paired runs
+
+- **Snapshot:** `sim/bench/ref/elite-ref/js/ai/` holds byte-identical copies of `opponentModel.js`, `solver.js`, `elite_preflop.js`, `elite.js` and all 46 `pf/*.js` charts, as they were in `js/` at commit `309417d`. `MANIFEST.md5` lists their md5s. Git stores identical blobs once, so the copy adds no repository size.
+- **Loader:** `BENCH.loadRef(name)` in `sim/bench/lib.js` evaluates the snapshot into a namespace of its own, `Object.create(Poker)`.
+  - Cards, engine, equity, ranges, Brain (Elite's fallback), Psyche and the Game itself come from the live tree. They are not frozen.
+  - The snapshot's `elite.js` is patched at load time so it never fetches a chart from the live `js/ai/pf/`. The ref's charts are all preloaded from the snapshot.
+  - The loader checks that Elite, Solver, ElitePreflop(N/Index), OppModel and Model are the ref's own objects, not the live ones.
+- **Why not the old `oldjs=`/`impl` path:** it speaks the old shared-store API. It passes a Game proxy, which shows the full state, instead of the per-seat `eliteView` that the current Elite expects.
+- **How a ref seat is driven:** the bench wraps `P.Elite.decide/preAct/postAct/afterHand/thinkPlan` with a dispatcher. Any seat whose bot carries `eliteRef` is routed to the frozen module with exactly the same views as the live Elite.
+  - The shipped game never sets `eliteRef`, so this is bench-only.
+  - The ref has its own CONFIG, including its own frozen det-mode iteration caps (`SEARCH.iterCap`, scaled by `caps=`). `cfg=` and `econf=` touch only the live Elite. `oppconf=` and `tgtconf=` on a ref seat apply to the ref's CONFIG.
+- **Usage:** `jsc sim/bench/dup.js -- ref=elite-ref [opp=ref|ref:<arch>] ...`. With `ref=` and no `opp=`, the opponent defaults to `ref`, and `target=ref` also works. The output JSON carries `ref` and `refEliteDecisions`.
+- **Smoke test `sim/bench/test_ref.sh`** (HU 20bb, 2×12 deals, seed 5, caps 0.35, about 1 minute). All checks PASS:
+  1. Elite vs elite-ref with the same archetype pairs to exactly 0 on every deal (24 deals, 76 ref decisions, max |deal| = 0.0000 bb).
+     - With the default archetype cycling, the two seats play different archetypes and the result is not 0 (+5.2 ± 10.2). Check 1b instead confirms that Elite vs elite-ref then equals Elite vs Elite deal for deal.
+  2. elite-ref as the target vs Advanced reproduces the live Elite deal for deal (+15.15 both).
+  3. `econf=noExploit:true`, a live-only switch, leaves elite-ref's results bit-identical, so the namespaces are isolated.
+  4. The snapshot md5s match `MANIFEST.md5`.
+
+  Checks 1, 1b and 2 hold only while `js/` equals the snapshot. After the first Elite change they become the measurement: a paired head-to-head vs elite-ref.
+
+### LBR at 100bb and 200bb heads-up
+
+`lbr.js` needed no change for depth: pot, legal sizes and stacks come from the engine, and the preflop jam of `+j` is `maxTo`.
+
+**Configuration:** `dup.js opp=lbr:<set> n=2 depth=100|200 hands=25 caps=0.35 perdeal=1 tags=1`, with the defaults det=1 and rs=1, and the shipped CONFIG. The 25-deal blocks and caps 0.35 are the same as the 20bb gate-4b runs (`pfx_bench.sh lbr`, seeds 31/41/51).
+- Seeds: 7 (the calibration run, 4 processes, maxsecs 240) plus 11 and 12 (8 processes, maxsecs 1150).
+- The fcpa and fcpa+j runs share their seeds, so they play the same deals.
+- Total compute: 3.2 process-hours.
+
+**Throughput is the headline problem.**
+- The informed LBR at depth runs at 0.24–0.32 hands/s per process with 4 processes running, and 0.13–0.15 with 8.
+  - Each LBR raise costs a cloned-game Elite solve, and every preflop Elite action costs a 169-class probe.
+  - Phase 0's 1.8 hands/s was with the blinded LBR.
+- So the roadmap's "16k deals ≈ 3 process-hours" is off by about 10×.
+- The per-deal AIVAT SD is 9.2 bb at 100bb and 15.5 bb at 200bb (20bb: about 3.5–5).
+- Cost of a tighter CI at the 8-process rate:
+
+| Depth | Target CI | Deals needed | Process-hours |
+|---|---|---|---|
+| 100bb | ±20 bb/100 | about 8k | about 32 |
+| 200bb | ±20 bb/100 | about 23k | about 90 |
+| either | ±5 bb/100 | 16× more | 16× more |
+
+**Results** (Elite's bb/100, dup + AIVAT-lite, 95% CI, 200 deals = 400 Elite hands per arm):
+
+| depth | LBR fcpa | LBR fcpa+j |
+|---|---|---|
+| 20bb (elite-v2.md gate 4b, shipped config) | −5.7 ± 16.3 (1,050 deals) | −9.0 ± 10.0 (2,175) / −2.3 ± 14.9 (1,050) |
+| **100bb** | **−11.6 ± 133.2** | **−11.3 ± 121.5** |
+| **200bb** | **−1.4 ± 215.5** | **−1.9 ± 215.5** |
+
+- **At this sample size these numbers say nothing about the total.** They are compatible with anything from LBR winning about 2 bb/hand to Elite winning that much.
+- The point estimates sit close to 0, like at 20bb, but the CIs are 8–13× wider.
+- At 200bb, fcpa and fcpa+j are nearly identical: LBR essentially never jams 200bb preflop. At 100bb it does.
+
+**Leak spots (the useful output).** Tags are per Elite seat-hand. Lines are written in action order:
+- `O` is LBR and `E` is Elite. `c`/`k`/`b`/`r`/`a`/`f` stand for call, check, bet, raise, all-in and fold, and `|` marks a new street.
+- In HU, the SB acts first preflop and the BB acts first postflop. LBR's preflop options are only {fold, call}, plus all-in with `+j`. So when Elite is the BB, every pot is a limped pot that Elite either checks (`Oc Ek`) or iso-raises (`Oc Er Oc`).
+
+Fold frequencies below are over both variants unless noted. The two variants share deals, so the counts are correlated.
+
+1. **Elite overfolds as the BB to a pot-sized flop bet after checking.** Facing a pot bet, the minimum defence frequency is 50%. Elite folds 63–71% at both depths and in both pot types.
+
+   | Spot | 100bb fold rate | 200bb fold rate | Cost of the folds |
+   |---|---|---|---|
+   | Iso-raised pot `Oc Er Oc \| Ek Ob` | 70% (45/64) | 70% (61/87) | −16 ± 5 (100bb), −22 ± 6 (200bb) |
+   | Limped pot `Oc Ek \| Ek Ob` | 69% (59/86) | 63% (52/82) | −8 ± 2 (100bb), −6 ± 2 (200bb) |
+   | Turn, same lines | 64–79% | 64–79% | — |
+
+   - Costs are the bb/100 contribution of those fold lines.
+   - This is the deep-stack version of the 20bb `Oc Ek` leak above (−19.0 ± 12.6 at 20bb). It now also appears in Elite's own raised pots.
+   - LBR bets only when its own EV is positive, so the cost lines are not a counterfactual. The fold frequency is the cleaner signal: Elite folds 69–70% where the defence frequency is 50%.
+2. **Elite folds as the BB after c-betting the iso-raised pot and facing LBR's pot raise** (`Oc Er Oc | Eb Or Ef`). It folds 52% (35/67) at 100bb and 38% (27/71) at 200bb. Cost −44 ± 19 (100bb, fcpa only) and −23 ± 13 (200bb).
+   - That is about −8 bb per fold: Elite's c-bets are big, and the stack-to-pot ratio is deep.
+   - The fold rate itself is not far from the defence frequency against a pot raise. The likely problem is c-bet range construction, too many c-bets that cannot continue, rather than the fold decision. This needs a solver-side look.
+3. **Preflop, 100bb, fcpa+j: after Elite iso-raises LBR's limp, Elite folds 26 of 27 times to LBR's 100bb jam** (`Oc Er Oa Ef`). Cost −24 ± 9 bb/100; the single call won +39 bb.
+   - Against a jam that risks about 96bb to win about 4bb, LBR's bluffs need more than 96% folds to profit on their own. Elite is at 96%, with its whole iso range folding except the top 1 combo in 27.
+   - The likely cause is the 100bb HU chart's iso-vs-jam node, or the call-off threshold.
+   - This only exists with `+j`. At 200bb LBR doesn't jam.
+4. **Offsetting gains:** Elite as the SB raising and getting called (`Er Oc`) is +38 ± 40 (100bb) and +82 ± 77 (200bb). Elite's bets that win without showdown are +8 to +21 bb per hand.
+
+**Most promising fixes for M1/M3:**
+- First, the BB's flop defence after checking, in both limped and iso-raised pots. Check whether the flop solve's check range at depth is too weak or whether the leaf values at 100bb+ undervalue calling.
+- Then the 100bb iso-vs-jam preflop node.
+
+Raw outputs, plus `agg.py` and `freq.py`, are in the session scratchpad (`m0/`). They are not kept in the repo.

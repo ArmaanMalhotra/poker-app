@@ -63,6 +63,7 @@ var BENCH = (function () {
     spec.seats.forEach(function (pol, s) {
       if (pol.factory) { g.bots[s].bench = pol.factory(P, s, g); g.bots[s].benchName = pol.name; }
       if (pol.impl) g.bots[s].impl = pol.impl;
+      if (pol.ref) g.bots[s].eliteRef = pol.ref; // frozen reference Elite (loadRef), driven through P.Elite's dispatcher
     });
     if (spec.reseed) g.__benchRs = { on: true };
     return g;
@@ -91,6 +92,65 @@ var BENCH = (function () {
       return base.solve(spec);
     };
     return NS.Elite;
+  }
+
+  /* Frozen reference Elite ("elite-ref", roadmap M0): sim/bench/ref/<name>/js/ai/{opponentModel,solver,elite_preflop,
+     elite}.js + pf/*.js are byte-identical copies of a past commit (elite-ref: js/ at 309417d; md5s in MANIFEST.md5). loadRef evaluates them
+     into a namespace of their own that inherits everything else (cards, engine, equity, Brain fallback, Psyche) from
+     Poker, and returns that Elite. Unlike loadOld (the old shared-store impl API) the ref speaks the current eliteView
+     API, so the Game drives it exactly like P.Elite: a seat whose bot carries `eliteRef` is routed to it by the
+     dispatcher that installRefDispatch puts on P.Elite.decide/preAct/postAct/afterHand/thinkPlan (bench-only, the
+     shipped game never sets bot.eliteRef). Its solves follow the game's eliteBench (det=1 iteration caps from the
+     ref's own frozen CONFIG.search.iterCap), its CONFIG is its own (dup.js cfg=/econf= touch only P.Elite; oppconf=
+     / tgtconf= for a ref seat are applied to the ref's CONFIG). Not frozen: the shared modules listed above and the
+     Game itself (game.js view construction, RangeTracker objects built by the live opponentModel.js). */
+  var refs = {};
+  var INV0 = "(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}))";
+  function loadRef(name) {
+    name = name || 'elite-ref';
+    if (refs[name]) return refs[name];
+    var P = loadAll(), NS = Object.create(P), key = '__REFP_' + name.replace(/\W/g, '_'), dir = 'sim/bench/ref/' + name + '/js/ai/';
+    globalThis[key] = NS;
+    NS.ElitePreflopN = {}; // own table of lazily loaded n-max charts (never the live one)
+    function ev(path, patch) {
+      var src = read(path);
+      if (src.indexOf(INV0) < 0) throw new Error('unexpected module wrapper in ' + path);
+      src = src.split(INV0).join('(globalThis.' + key + ')');
+      if (patch) src = patch(src);
+      (0, eval)(src);
+    }
+    ev(dir + 'opponentModel.js'); ev(dir + 'solver.js'); ev(dir + 'elite_preflop.js');
+    ev(dir + 'elite.js', function (src) { // charts that are not in the snapshot must not be fetched from the live js/ai/pf/
+      var a = "return 'js/ai/pf/';";
+      if (src.split(a).length !== 2) throw new Error('elite-ref: chart path not found in ' + dir + 'elite.js');
+      return src.replace(a, "return '" + dir + "pf/__missing__/';");
+    });
+    var I = NS.ElitePreflopIndex || {}, nCharts = 0;
+    Object.keys(I).forEach(function (K) { ['n', 'a'].forEach(function (an) { (I[K][an] || []).forEach(function (d) { ev(dir + 'pf/pf' + K + an + d + '.js'); nCharts++; }); }); });
+    ['Elite', 'Solver', 'ElitePreflop', 'ElitePreflopIndex', 'OppModel', 'Model', 'ElitePreflopN'].forEach(function (m) {
+      if (!Object.prototype.hasOwnProperty.call(NS, m) || NS[m] === P[m]) throw new Error('elite-ref: ' + m + ' did not load into its own namespace');
+    });
+    NS.Elite.__ref = { name: name, dir: dir, charts: nCharts };
+    refs[name] = NS.Elite;
+    installRefDispatch();
+    return NS.Elite;
+  }
+  function installRefDispatch() {
+    var P = loadAll(), E = P.Elite;
+    if (E.__refDispatch) return;
+    ['decide', 'preAct', 'postAct', 'afterHand', 'thinkPlan'].forEach(function (nm) {
+      var f = E[nm];
+      if (typeof f !== 'function') return;
+      E[nm] = function () {
+        var a = arguments, bot = nm === 'decide' ? a[0] : a[0] && a[0].bot, R = bot && bot.eliteRef;
+        if (!R) return f.apply(this, a);
+        var c = bot.eliteConf, CFG = R.CONFIG, save = {}, had = {}, k;
+        if (!c) return R[nm].apply(R, a);
+        for (k in c) { had[k] = Object.prototype.hasOwnProperty.call(CFG, k); save[k] = CFG[k]; CFG[k] = c[k]; }
+        try { return R[nm].apply(R, a); } finally { for (k in c) { if (had[k]) CFG[k] = save[k]; else delete CFG[k]; } }
+      };
+    });
+    E.__refDispatch = true;
   }
 
   /* force the button to seat `btn` for the next hand and reset stacks (cash style) */
@@ -318,5 +378,5 @@ var BENCH = (function () {
     return out;
   }
 
-  return { args: args, loadAll: loadAll, installSeatConf: installSeatConf, parseKV: parseKV, eliteRead: eliteRead, TILT_KEYS: TILT_KEYS, loadOld: loadOld, OLD_CAPS: OLD_CAPS, makeGame: makeGame, prepHand: prepHand, seedHand: seedHand, playHand: playHand, aivatCorrections: aivatCorrections, meanSd: meanSd, ci95: ci95, mix: mix };
+  return { args: args, loadAll: loadAll, installSeatConf: installSeatConf, parseKV: parseKV, eliteRead: eliteRead, TILT_KEYS: TILT_KEYS, loadOld: loadOld, loadRef: loadRef, installRefDispatch: installRefDispatch, OLD_CAPS: OLD_CAPS, makeGame: makeGame, prepHand: prepHand, seedHand: seedHand, playHand: playHand, aivatCorrections: aivatCorrections, meanSd: meanSd, ci95: ci95, mix: mix };
 })();
