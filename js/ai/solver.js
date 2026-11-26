@@ -244,6 +244,7 @@
     this.acts = null; this.kids = null; this.st = 0; this.nb = 0; this.fx = 0; this.w = 0; this.cards = null;
     this.fo = 0; this.live = null; this.cur = false;
     this.ro = null; this.reg = null; this.sum = null; this.lreg = null; this.lsum = null; this.fixed = null;
+    this.bx = null; this.bv = null; this.bs = null; // (M2: per-node scratch of Solver.cfr: reach per action, value, strategy)
   }
   function rnd(x) { return Math.round(x / ROUND) * ROUND; }
   function streetOf(len) { return len === 3 ? 1 : len === 4 ? 2 : 3; }
@@ -477,8 +478,8 @@
     return this.compat(i, r2);
   };
 
-  function regMatch(src, n, A) {
-    var st = new Float64Array(n * A);
+  function regMatch(src, n, A) { return regMatchInto(src, n, A, new Float64Array(n * A)); }
+  function regMatchInto(src, n, A, st) {
     for (var h = 0; h < n; h++) {
       var tot = 0, a, x;
       for (a = 0; a < A; a++) { x = src[h * A + a]; if (x > 0) tot += x; }
@@ -565,13 +566,17 @@
     if (tt === 'c') return this.chance(node, i, rI, rO, 0);
     if (tt === 'L') return this.leafCfr(node, i, rI, rO);
     if (tt !== 'a' && tt !== 'g') return this.terminal(node, i, rO);
-    var p = node.p, A = node.acts.length, n = this.H[p].n, st = this.strategy(node, false), a, h;
+    var p = node.p, A = node.acts.length, n = this.H[p].n, a, h, st;
+    // M2: the node's own scratch arrays instead of fresh ones on every visit (a node is visited once per traversal and
+    // its arrays are only read by its parent before the next traversal; same values, same order)
+    if (!node.bx) { node.bx = []; for (a = 0; a < A; a++) node.bx.push(new Float64Array(n)); node.bv = new Float64Array(n); node.bs = new Float64Array(n * A); }
+    st = node.fixed ? node.fixed : regMatchInto(node.reg, n, A, node.bs);
     if (p !== i && this.lock) st = this.locked(node, st, rO);
     if (tt === 'g' && this.gmix) st = this.gmixed(st);
     if (p === i) {
-      var vals = [], v = new Float64Array(n);
+      var vals = [], v = node.bv;
       for (a = 0; a < A; a++) {
-        var ri = new Float64Array(n);
+        var ri = node.bx[a];
         for (h = 0; h < n; h++) ri[h] = rI[h] * st[h * A + a];
         vals.push(this.cfr(node.kids[a], i, ri, rO));
       }
@@ -581,7 +586,7 @@
     }
     var out = null;
     for (a = 0; a < A; a++) {
-      var ro = new Float64Array(n), any = false;
+      var ro = node.bx[a], any = false;
       for (h = 0; h < n; h++) { ro[h] = rO[h] * st[h * A + a]; if (ro[h] > 0) any = true; }
       if (!any) continue;
       var c = this.cfr(node.kids[a], i, rI, ro);
