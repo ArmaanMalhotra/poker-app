@@ -42,12 +42,18 @@
   P.SRC.solver = solverModule;
   var C = P.Cards, E = P.Eval, NC = C.NCOMBO, CA = C.COMBO_A, CB = C.COMBO_B;
 
-  var SIZES = { // pot fractions per street; all-in is always added when stacks allow
+  var SIZES = { // pot fractions per street; all-in is added when stacks allow and it is a sensible size (JAM_MAX)
     1: { bet: [0.33, 0.75], raise: [3.0] },
     2: { bet: [0.5, 1.0], raise: [3.0] },
     3: { bet: [0.33, 0.75, 1.5], raise: [3.0] }
   };
   var MAX_RAISES = 3;     // bets+raises per street before only call/fold/all-in remain
+  /* M0 fixes: all-in is a bet/raise option only when it is a sensible size: the chips it adds beyond a call are at most
+     JAM_MAX x the pot after that call (bet: x the pot), or a listed size already rounds up to it (>= 0.67 of the stack).
+     Before, it was always offered, and at 200bb Elite shoved 50-100x the pot (199bb into 2bb). Calling an all-in is
+     always possible. spec.jamMax overrides (Infinity = the old tree); threshold chosen by sim/bench/diag/allin_spr.js:
+     8-12 match the old tree up to SPR 12 and beat it at SPR 40; 12 keeps every 20bb heads-up tree identical (SPR <= 9.5). */
+  var JAM_MAX = 12;
   var ROUND = 5;
   /* continuation ("blueprint") model at k4 leaves: on each run-out, a hand's strength q is its equity on the final
      board against the other player's root range; the first player bets beta*pot with value hands (q above vThr) and
@@ -262,14 +268,14 @@
       }
       if (canRaise) {
         var tos = [], minTo = cur === 0 ? Math.max(bb, ROUND) : cur + Math.max(lastRaise, bb);
-        var list = cur === 0 ? sz.bet : sz.raise;
+        var list = cur === 0 ? sz.bet : sz.raise, jamMax = spec.jamMax !== undefined ? spec.jamMax : JAM_MAX;
         if (raises < MAX_RAISES || isRoot) list.forEach(function (f) {
           var to = cur === 0 ? rnd(f * pot) : rnd(f * cur);
           to = Math.max(to, minTo);
           if (to >= 0.67 * capTo) to = capTo;                   // big relative to the stack: just shove
           tos.push(to);
         });
-        tos.push(capTo);
+        if (capTo - cur <= jamMax * (pot + toCall)) tos.push(capTo); // all-in only at a sensible stack-to-pot ratio
         if (spec.extraTo && isRoot) spec.extraTo.forEach(function (t) { if (t > cur && t <= capTo) tos.push(t); });
         var seen = {};
         tos.forEach(function (to) {
@@ -896,7 +902,7 @@
           var to = mx === 0 ? rnd(f * potNow) : rnd(f * mx);
           to = Math.max(to, minTo); if (to >= 0.67 * capTo) to = capTo; tos.push(to);
         });
-        if (raises < MAX_RAISES3) tos.push(capTo);
+        if (raises < MAX_RAISES3 && capTo - mx <= (spec.jamMax !== undefined ? spec.jamMax : JAM_MAX) * (potNow + toCall)) tos.push(capTo); // (M0 fixes: as buildTree)
         var wTo = -1;
         if (want && (want.kind === 'bet' || want.kind === 'raise' || want.kind === 'allin')) { wTo = Math.min(want.to, capTo); if (wTo > mx) tos.push(wTo); }
         if (node.cur && spec.extraTo) spec.extraTo.forEach(function (t) { if (t > mx && t <= capTo) tos.push(t); });
@@ -1194,6 +1200,6 @@
     return h;
   }
 
-  P.Solver = { solve: solve, Solver: Solver, regMatch: regMatch, SIZES: SIZES, CONT: CONT, buildTree: buildTree, buildRunouts: buildRunouts, eachNode: eachNode, search: search,
+  P.Solver = { solve: solve, Solver: Solver, regMatch: regMatch, SIZES: SIZES, CONT: CONT, JAM_MAX: JAM_MAX, buildTree: buildTree, buildRunouts: buildRunouts, eachNode: eachNode, search: search,
     solve3: solve3, Solver3: Solver3, SIZES3: SIZES3, CONT3: CONT3, buildTree3: buildTree3 };
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));

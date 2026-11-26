@@ -1,4 +1,4 @@
-/* Limped-pot leak diagnostics (HU, Elite vs LBR). jsc sim/bench/diag/limp.js -- set=fcpa blocks=2 hands=25 seed=31 caps=0.35 [econf=..] [dump=1]
+/* Limped-pot leak diagnostics (HU, Elite vs LBR). jsc sim/bench/diag/limp.js -- set=fcpa blocks=2 hands=25 seed=31 caps=0.35 [depth=20] [pl=Ec Ok;Oc Ek] [econf=..] [dump=1]
    Same deals / seating as dup.js (block b, replay r). For every postflop decision in a limped pot (preflop line SB call, BB check):
      E lines: Elite's range-level root frequencies from its public solve (weights = solve hand weights), its real action, path
      L lines: LBR's options (EV in bb, Elite's average fold probability under LBR's posterior), its pick
@@ -14,6 +14,9 @@ load('sim/bench/lbr.js');
   if (A.decmul) { var dc = P.Elite.CONFIG.search.iterCap.decide; for (var q1 in dc) dc[q1] *= +A.decmul; }
   var SET = A.set || 'fcpa', BLOCKS = +(A.blocks || 2), H = +(A.hands || 25), SEED = +(A.seed || 31), CAPS = +(A.caps || 0.35), DEPTH = +(A.depth || 20);
   var EB = { iterCap: true, capScale: CAPS }, ELITE = P.Archetypes.BY_TIER.elite;
+  // M0 fixes: pl=<preflop lines, ';'-separated> (default the two limped lines; e.g. pl=Oc Ek;Ec Ok;Oc Er Oc;Er Oc)
+  var PLS = (A.pl || 'Ec Ok;Oc Ek').split(';');
+  function want(pl) { return PLS.indexOf(pl) >= 0; }
   globalThis.LBR_DEBUG = [];
   function pfLine(h, r) {
     var line = [];
@@ -28,7 +31,7 @@ load('sim/bench/lbr.js');
   var hooks = {
     onDecide: function (seat, d, g) {
       var h = g.state.hand; if (seat !== tgt || h.street === 0) return;
-      var pl = pfLine(h, tgt); if (pl !== 'Ec Ok' && pl !== 'Oc Ek') return;
+      var pl = pfLine(h, tgt); if (!want(pl)) return;
       var L = P.Engine.legal(g.state), S = g.eliteStores[seat], ls = S && S.lastSolve, rec = { k: 'E', hand: h.id, pl: pl, st: h.street, line: stLine(h, tgt), potBB: L.pot / g.state.bb, toCallBB: L.toCall / g.state.bb, path: d.meta.path, act: d.action.type + (d.action.to ? ' ' + d.action.to : ''), probs: d.meta.probs };
       if (ls && ls.handId === h.id && ls.actionIndex === h.actions.length && ls.sol) {
         var sol = ls.sol, rr = sol.rootRangeStrategy(), Hh = rr.H, fr = {}, tw = 0;
@@ -49,7 +52,7 @@ load('sim/bench/lbr.js');
     beforeApply: function (seat, action, g) {
       var h = g.state.hand; if (seat === tgt || h.street === 0) { if (seat !== tgt) LBR_DEBUG.length = 0; return; }
       var pl = pfLine(h, tgt), dbg = LBR_DEBUG.pop(); LBR_DEBUG.length = 0;
-      if (pl !== 'Ec Ok' && pl !== 'Oc Ek' || !dbg) return;
+      if (!want(pl) || !dbg) return;
       print('L ' + JSON.stringify({ k: 'L', hand: h.id, pl: pl, st: h.street, line: stLine(h, tgt), potBB: dbg.potBB, toCallBB: dbg.toCallBB, opts: dbg.opts, evs: dbg.evs, fav: dbg.fav, pick: dbg.pick, pickTo: dbg.pickTo, eqTrue: +dbg.eqTrue.toFixed(3), eqRange: +dbg.eqRange.toFixed(3) }));
     }
   };
