@@ -48,7 +48,11 @@
     // node; deviate only when the jammer's per-node jam frequency is outside a 95% interval around the equilibrium one.
     // pfJamChart false = the pre-fix call-off everywhere (allInCall, no push/fold cap); pfJamDecay = per-opportunity decay of
     // the per-node counts (memory ~1/(1-d) opportunities).
-    pfJamChart: true, pfJamDecay: 0.97
+    pfJamChart: true, pfJamDecay: 0.97,
+    // M0 fixes: heads-up charts (js/ai/pf/pf2n<depth>.js, sim/solve_preflop.js n=2: the SB is in position postflop) for
+    // heads-up hands at least pfHUMin x the shallowest solved HU depth deep; shallower (or with antes, or while the file
+    // loads) heads-up keeps the 5-max chart with three folds in front. false = never.
+    pfHU: true, pfHUMin: 0.9
   };
 
   /* ------------------------------------------------------------------ preflop chart lookup */
@@ -127,7 +131,7 @@
     if (!A) A = B; if (!B) B = A;
     var w = lo === hi ? 0 : (Math.log(effBB) - Math.log(lo)) / (Math.log(hi) - Math.log(lo));
     return {
-      depth: w < 0.5 ? lo : hi, near: w < 0.5 ? A : B,
+      depth: w < 0.5 ? lo : hi, near: w < 0.5 ? A : B, lo: lo, hi: hi,
       probs: function (cls) {
         var o = { f: 0, c: 0, r: 0, a: 0 };
         [[A, 1 - w], [B, w]].forEach(function (pair) {
@@ -162,9 +166,18 @@
     for (j = 0; j < all.length && all[j] < effBB; j++);
     pfnEntry(K, ante, all[Math.min(j, all.length - 1)]); if (j > 0) pfnEntry(K, ante, all[j - 1]);
   }
+  function huChartOn(state) { // M0 fixes: a heads-up hand deep enough for the HU charts (prefetches them)
+    var h = state.hand, ante = state.ante > 0, ds = CONFIG.pfHU === false ? null : pfnDepths(2, ante), e = Infinity, i;
+    if (!ds || !ds.length) return false;
+    for (i = 0; i < h.p.length; i++) if (h.p[i].inHand) e = Math.min(e, h.startStacks[i] / state.bb);
+    if (!(e >= ds[0] * (CONFIG.pfHUMin || 0.9))) return false;
+    pfnPrefetch(2, ante, e);
+    return !!table(ante, 2);
+  }
   function pfSize(state) {
     var h = state.hand, n = 0, i, ante = state.ante > 0;
     for (i = 0; i < h.p.length; i++) if (h.p[i].inHand) n++;
+    if (n === 2 && huChartOn(state)) return 2;
     if (n <= 5 || CONFIG.pfN === false) return 5;
     var want = n === 6 ? [6] : n <= 9 ? [9] : [10, 9];
     for (var w = 0; w < want.length; w++) {
@@ -1002,11 +1015,11 @@
     else exploitPreflop(bot, game, pr, notes);
     var tot = 0; keys.forEach(function (t) { tot += pr[t] || 0; });
     if (tot <= 0) { tag('pre:fallback:no-legal-mass'); return null; }
-    if (P.EliteDiag && !P.EliteDiag.path) tag(limpers ? 'pre:chart:limpers' : 'pre:chart');
+    if (!curPath) tag(limpers ? 'pre:chart:limpers' : 'pre:chart');
     if (P.EliteDiag) { P.EliteDiag.pfK = toks.K; P.EliteDiag.pfMapped = toks.mapped; }
     var probs = keys.map(function (t) { return (pr[t] || 0) / tot; });
     var t = keys[sample(probs, rng)];
-    notes.push('chart ' + (toks.K !== 5 ? toks.K + '-max ' : '') + Math.round(effBB) + 'bb');
+    notes.push(chartLabel(toks, effBB, ante));
     var out = { probs: {}, cls: t };
     keys.forEach(function (k, i) { out.probs[k === 'f' ? 'fold' : k === 'c' ? (L.toCall > 0 ? 'call' : 'check') : k === 'r' ? 'raise' : 'allin'] = probs[i]; });
     if (t === 'f') out.action = { type: 'fold' };
@@ -1014,6 +1027,13 @@
     else if (t === 'a') out.action = { type: 'raise', to: L.maxTo };
     else out.action = { type: 'raise', to: legalTo(L, raiseSize(st, h, seat, toks, effBB, ante, game, bot)) };
     return out;
+  }
+  /* M0 fixes: the chart actually used (before, the label showed the effective stack: "chart 200bb" for the 100bb chart) */
+  function chartLabel(toks, effBB, ante) {
+    var K = toks.K || 5, ch = chart(ante, effBB, key(toks, toks.length), K), name = K === 2 ? 'HU ' : K !== 5 ? K + '-max ' : '';
+    if (!ch) return 'chart ' + name + '(' + Math.round(effBB) + 'bb deep)';
+    var d = ch.lo === ch.hi ? ch.lo + 'bb' : ch.lo + '/' + ch.hi + 'bb';
+    return 'chart ' + name + d + (ch.lo === ch.hi && Math.abs(effBB - ch.lo) > 0.05 * ch.lo ? ' (' + Math.round(effBB) + 'bb deep)' : '');
   }
   function othersAllIn(h, seat) { for (var i = 0; i < h.p.length; i++) if (i !== seat && h.p[i].inHand && !h.p[i].folded && !h.p[i].allIn) return false; return true; }
   function lastAggAllIn(h) {
@@ -1532,7 +1552,7 @@
     var hole = h.holes[seat], compat = new Float64Array(169);
     for (var k = 0; k < NC; k++) { if (CA[k] === hole[0] || CA[k] === hole[1] || CB[k] === hole[0] || CB[k] === hole[1]) continue; compat[C.COMBO_CLASS[k]] += 1; }
     var ctx = { K: K, S: S, me: me, cls: cls, ante: ante, dead: Math.max(0, potAll / bb - onTree), post: [], real: real, W: game.world(), bucket: [], tc: {}, dl: {}, nUsed: 0, moved: false, nodes: 0, oop: 0.12 };
-    for (q = 0; q < K; q++) { ctx.post.push(q < K - 2 ? q + 2 : q - (K - 2)); ctx.bucket.push(real[q] >= 0 ? jamBucket(effStackStart(st, real[q]) / bb) : 's'); }
+    for (q = 0; q < K; q++) { ctx.post.push(K === 2 ? 1 - q : q < K - 2 ? q + 2 : q - (K - 2)); ctx.bucket.push(real[q] >= 0 ? jamBucket(effStackStart(st, real[q]) / bb) : 's'); }
     var here = pfxNode(ante, S, key(toks, toks.length), K);
     if (!here) return null;
     ctx.oop = here.oop;
