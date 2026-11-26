@@ -245,13 +245,30 @@ Caveats: in this diagnostic `k4` on 20bb flops also beat `eq`, unlike the Stage 
 
 ### 6.5 Plumbing test vs elite-ref (dup.js, 20bb HU) - underpowered, plumbing only
 
-DUP_PLACEHOLDER
+**Setup.** Elite vs elite-ref, 20bb HU, duplicate (both seats), AIVAT-lite, caps 0.35, seed 31. The two arms are the same deals:
+- **Arm A:** `bp=r20.leaf.json cfg=bpLeaf:true`, i.e. bp leaves on flops, including the 20bb flops that ship with check-down.
+- **Arm B:** the flag off.
+
+**Run.** A 1,200-deal version per arm was started but stopped after 55 min: machine load averaged 10-12 from other sessions' jobs, and finishing would have broken the 2 h compute budget. What remains is **100 deals per arm (2 blocks x 50)**:
+
+| arm | Elite vs elite-ref, bb/100 (dup + AIVAT) |
+|---|---|
+| bp leaves on (flops) | -2.2 +- 27.2 |
+| flag off | -3.8 +- 11.4 |
+| **paired, bp - off** | **+1.6 +- 26.7** (23 of 100 deals differ) |
+
+**This verifies plumbing only:**
+- the leaves load through `dup.js bp=`;
+- they are used: 23 deals diverge, and 360 vs 367 Elite decisions;
+- nothing crashes over 100 deals.
+
+It says nothing about strength. A powered test needs about 3k+ deals per arm (§7).
 
 ### 6.6 Invariance
 
 - `tier_hash.js`: `99d31d41` (9,164 actions), checked before and after the Elite change.
 - Elite with the flag off vs main: Elite vs Advanced, 20bb HU, 80 deals, seed 7, caps 0.35. `perDealAivat` and every non-timing field are identical.
-- With the bp modules and a table loaded but the flag off: OFFBP_PLACEHOLDER
+- With the bp modules and a table loaded but the flag off: Elite vs elite-ref, 100 deals, seed 31, with the modules and a table loaded vs without. `perDealAivat` and all non-timing fields are identical.
 
 ## 7. Projections for full runs
 
