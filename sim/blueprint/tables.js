@@ -35,11 +35,14 @@ var BPTables = (function () {
     return T;
   }
   function saveCkpt(prefix, M, meta) {
+    meta.f64 = M.R instanceof Float64Array;
     writeFile(prefix + '.R.bin', M.R.buffer); writeFile(prefix + '.S.bin', M.S.buffer); writeFile(prefix + '.json', JSON.stringify(meta));
   }
+  /* Float64 checkpoints (current); Float32 ones from the first prototype runs are read and widened (meta.f64 tells) */
   function loadCkpt(prefix) {
-    var r = readFile(prefix + '.R.bin', 'binary'), s = readFile(prefix + '.S.bin', 'binary');
-    return { R: new Float32Array(r.buffer.slice(r.byteOffset, r.byteOffset + r.byteLength)), S: new Float32Array(s.buffer.slice(s.byteOffset, s.byteOffset + s.byteLength)), meta: JSON.parse(readFile(prefix + '.json')) };
+    var r = readFile(prefix + '.R.bin', 'binary'), s = readFile(prefix + '.S.bin', 'binary'), meta = JSON.parse(readFile(prefix + '.json'));
+    function arr(u) { var b = u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength); return meta.f64 ? new Float64Array(b) : Float64Array.from(new Float32Array(b)); }
+    return { R: arr(r), S: arr(s), meta: meta };
   }
   return { load: load, saveCkpt: saveCkpt, loadCkpt: loadCkpt };
 })();

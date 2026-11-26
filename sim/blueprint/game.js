@@ -8,7 +8,7 @@
    with base_i = -(chips i put in), T = everything in the middle (full game: T = c0 + c1, no dead money).
    Action abstraction (cfg.sizes), mirroring solver.js's rules so blueprint and real-time trees agree:
      postflop bet = round5(f * pot), raise to = round5(f * current bet); a size >= 0.67 x the cap becomes all-in;
-     all-in always offered; at most maxR bets+raises per street, after which only fold / call.
+     all-in offered preflop always, postflop only when it adds <= jamMax x (pot after calling) (solver.js JAM_MAX); at most maxR bets+raises per street, after which only fold / call.
      preflop: SB opens to open[] x bb (or limps), raise level 1 (vs a limp or an open) to l1[] x current, level 2 to l2[] x current,
      level 3+ all-in only; at most preMaxR raises. */
 var BPGame = (function () {
@@ -16,7 +16,7 @@ var BPGame = (function () {
     stack: 1000, sb: 25, bb: 50,
     pre: { open: [2.0, 3.0], l1: [3.0], l2: [2.2], maxR: 4 },
     post: { 1: { bet: [0.33, 0.75], raise: [3.0] }, 2: { bet: [0.5, 1.0, 1.75], raise: [3.0] }, 3: { bet: [0.33, 0.75, 1.5], raise: [3.0] } },
-    maxR: 3
+    maxR: 3, jamMax: 12 // = solver.js JAM_MAX
   };
   function rnd(x) { return Math.round(x / 5) * 5; }
 
@@ -84,7 +84,7 @@ var BPGame = (function () {
           minTo = cur === 0 ? BB : minTo;
         }
         if (raises < maxR) list.forEach(function (x) { var to = Math.max(rnd(x), minTo); if (to >= 0.67 * capTo) to = capTo; tos.push(to); });
-        tos.push(capTo);
+        if (st === 0 || capTo - cur <= c.jamMax * (pot0 + toCall)) tos.push(capTo); // postflop all-in only at a sensible SPR (solver.js JAM_MAX, M0 fixes)
         var seen = {};
         tos.forEach(function (to) {
           to = Math.min(to, capTo);

@@ -194,13 +194,7 @@ All runs below were on this laptop, 1 process each unless stated otherwise, whil
 - Strategy drift (mean L1 change per row over 2 min) went 0.90 -> 0.06 (10 min) -> 0.012 (40 min).
 - There is no exact exploitability for the bucketed game: imperfect-recall abstract best response is not computed here. The exact check is 6.1.
 
-**Parallel merge (`merge.js`): plumbing works, but it is NOT efficient yet.**
-- Two workers ran 2 rounds of 5 min each (57M iterations, 20 process-minutes, workers without discounting).
-- That merged checkpoint lost to the single-process 10-min checkpoint (22M iterations, with discounting): **-0.73 +- 0.49 bb/100**.
-- It also lost to the 40-min run by -1.78 +- 0.52.
-- After 1 round, 2 x 5 min was -0.40 +- 0.45 vs the single 5 min.
-- Likely cause: the workers skip the early linear discounting, which the single run had, so both workers' uniform early strategy weighs heavily in the merged average.
-- This must be fixed and re-measured before any multi-process run: apply k/(k+1) at each merge, and use shorter rounds.
+**Parallel merge:** see 6.7. The first test here (2 workers, -0.73 +- 0.49 vs the single run) had two bugs. With those fixed, regret merging is still harmful.
 
 ### 6.3 Leaf tables (`leafgen.js`, from the 40-min checkpoint)
 
@@ -270,6 +264,60 @@ It says nothing about strength. A powered test needs about 3k+ deals per arm (§
 - Elite with the flag off vs main: Elite vs Advanced, 20bb HU, 80 deals, seed 7, caps 0.35. `perDealAivat` and every non-timing field are identical.
 - With the bp modules and a table loaded but the flag off: Elite vs elite-ref, 100 deals, seed 31, with the modules and a table loaded vs without. `perDealAivat` and all non-timing fields are identical.
 
+### 6.7 Multi-process training (re-measured 2026-11-26, after merging main @6b96ae1)
+
+**Setup.**
+- 20bb, 50 buckets, 60M iterations in total for every arm.
+- Single process: linear-CFR weights up to 20M, pruning from 4M.
+- Scored by a paired head-to-head vs the single 60M run (`h2h.js`, 100-200k duplicate deals, bb/100 ± 95% CI).
+
+**Two real bugs in round-based regret merging (`par.sh` / `merge.js`), fixed:**
+1. **Linear CFR in workers.** Workers ran with discounting disabled, so they and the single run were on different schedules. Now both use the weight form (`mccfr.js linW`):
+   - each update is weighted by w(t) = min(floor(t/disc)+1, K)/K of the *global* iteration t;
+   - workers advance t by the worker count (`stride`).
+   - This is mathematically the in-place k/(k+1) discount, and it is additive across workers.
+2. **Regret floor.** A merged sum of N floored regrets is about N × floor. Every worker's first update then clipped it back up to the floor, and the merge added N such jumps of +(N-1)|floor|: spurious large positive regret on bad actions (−19.9 bb/100 at N=3 × 4 rounds).
+   - Fix: the merge clamps at the floor, and workers do not clip within a round (N independently reflected walks summed would also inflate regret, by about √N).
+   - Checkpoints are now Float64 (the old Float32 strategy-sum halving was not merge-safe either), read back compatibly.
+
+**What remains after the fixes** (N=3 unless stated):
+
+| scheme | vs single 60M |
+|---|---|
+| worker path with N=1, 1 round and 16 rounds | +0.01 ± 0.58, +0.06 ± 0.35 (exact plumbing) |
+| N=3, 1 round (3 independent 5M runs merged) | −1.6 ± 0.5 |
+| round merging, 4 rounds: N=3 / 6 / 8 | −4.2 / −8.4 / −10.7 |
+| round merging, 16 rounds: N=3 / 8 | −13.5 (after the floor fix) / −20.6 (before it) |
+| 16 rounds, N=3, no floor and no pruning (vs a matching single run) | −12.0 ± 0.6 |
+| 16 rounds, N=3, no linear weighting (vs a matching single run) | −14.7 ± 0.5 |
+
+So summing stale regret deltas from N ≥ 2 processes is harmful here, and more so with more frequent merges. The N=1 path is exact, so this is not bookkeeping. The likely mechanism is lagged-feedback overshoot: each merge applies N workers' same-direction regret steps at once. We did not pin it down further within the budget.
+
+**Safe alternative: independent full-schedule runs, strategy sums averaged at the end** (`merge.js indep=1`). In two-player zero-sum games, the exploitability of an averaged realization plan is at most the mean of the runs':
+
+| | vs single 60M | average vs one member |
+|---|---|---|
+| 3 runs × 20M, averaged | −0.46 ± 0.43 | +0.05 ± 0.30 |
+| single 20M | −0.57 ± 0.55 | |
+| 8 runs × 7.5M, averaged | −1.00 ± 0.45 | −0.08 ± 0.37 |
+| single 7.5M | −1.01 ± 0.66 | |
+
+This is safe but buys nothing: **N processes give the strength of one run of the per-process length.** Statistical scaling efficiency is therefore about 1/N for independent seeds (100% / 33% / 17% / 12% at N = 1 / 3 / 6 / 8), and below that for round merging.
+
+**Throughput scaling on this Mac** (Apple M4: 4 performance + 6 efficiency cores; `scale_probe.sh`, 45 s each):
+
+| processes | per process | aggregate |
+|---|---|---|
+| 1 | 126k it/s | 126k |
+| 3 | 102k it/s | 306k |
+| 6 | 48k it/s | 291k |
+| 8 | 33k it/s | 263k |
+
+Aggregate throughput peaks at about 3 processes. **Conclusion:**
+- One configuration per process, at most about 3 heavy processes.
+- Extra processes are for other configurations (depths, bucket counts) or seed-spread checks, not for speeding up one blueprint.
+- Real data-parallel speed-up would need shared-memory threads (not available in jsc) or a native trainer.
+
 ## 7. Projections for full runs
 
 **Basis (all measured on this laptop).**
@@ -294,19 +342,22 @@ This is a rough model. Deep river rows are reached rarely, which cuts both ways:
 
 For scale, Modicum's 200bb blueprint was about 700 core-hours, by the roadmap's figure; our 200bb/200-bucket, K=16 estimate is the same order.
 
-**Wall clock on 6-8 processes.**
-- **Until the parallel merge is fixed (6.2)**, use one process per configuration, run side by side:
-  - 20bb/100 at K=4: about 5 h, 1 night.
-  - 20bb/200 at K=4: about 10.5 h, 1 night.
-  - 100bb/100 at K=4: about 62 h, about 6 nights on one process.
-  - 200bb/100 at K=4: about 105 h, about 10 nights.
-- **With a working merge and ~80% efficiency on 8 processes:**
-  - 100bb/100, K=4: about 10 h (1 night);
-  - 100bb/200, K=4: about 19 h (2 nights);
-  - 200bb/200, K=4: about 33 h (3-4 nights);
-  - K=16: 4x those.
-- **Abstraction:** about 12 min for a 200-bucket build (measured 4.2 min at 50; the turn assignment grows 4x).
-- **Leaf tables:** about 10 min at 20bb/B=100 (4x the samples for the same noise); about 1 h per deep depth (the continuation subtrees are about 6x larger).
+**Wall clock (corrected by 6.7).** On this Mac one blueprint is one process at about 100-125k it/s (20bb, with pruning; about 100k with 3 running). There is no multi-process speed-up for a single blueprint.
+
+| run | wall time on 1 process |
+|---|---|
+| 20bb/100, K=4 | about 5 h |
+| 20bb/100, K≈5.4 (2.0B iterations, the overnight default) | about 6-6.5 h with 3 running |
+| 20bb/200, K=4 | about 10 h |
+| 100bb/100, K=4 | about 2.5-3 days |
+| 200bb/100, K=4 | about 4-5 days |
+
+- 100bb and 200bb can run in parallel with each other (up to about 3 at once).
+- 200 buckets at deep stacks (5-9 days at K=4) wants a native or threaded trainer.
+
+**Other steps:**
+- Abstraction: about 7 min at 100 buckets, about 12 min at 200 (measured 4.2 min at 50).
+- Leaf tables: about 15 min at 20bb with 4x samples; about 1 h per deep depth.
 
 **Shipped size per depth (leaf tables, not strategies):**
 
@@ -322,12 +373,10 @@ Shared extras: centroids under 20 kB, plus either the optional flop table (2.3 M
 
 **Recommendation.** The leaf bucket count can be smaller than the blueprint's. A 200-bucket blueprint with 100 leaf buckets (int8, 2.6 MB per depth) fits the target.
 
-**What to approve first (smallest steps that answer the open questions):**
-1. Fix and re-measure the parallel merge: about 1 h, 3 processes.
-2. Train 20bb at 100 buckets for one night (1-2 processes), with 4x leafgen samples.
-3. A powered paired test vs elite-ref: 20bb HU, >= 3k deals per arm, about 2 x 1 h on 2 processes.
-
-Only then commit nights to 100/200bb.
+**Next steps:**
+1. Done: re-measure the parallel merge (6.7).
+2. Tonight: `sim/blueprint/overnight.sh`. That is 20bb at 100 buckets: 3 seeds x 2.0B iterations, averaged; then 4x leaf samples; then the paired test vs elite-ref, 3,000 deals per arm.
+3. Only then commit nights to 100/200bb.
 
 ## 8. Risks
 
@@ -339,7 +388,7 @@ Only then commit nights to 100/200bb.
   - texture-conditioned contexts (paired / monotone / connected);
   - or, for turn leaves, a river-exact version (deal each river, river buckets, B x B per river: 48x the correction cost).
 - **Table noise.** The cell standard error is 0.04-0.09 pot. It needs about 4x the samples, or a smoother model such as low rank.
-- **Parallel training is not efficient yet** (6.2). The projections give both the single-process and the fixed-merge numbers.
+- **No parallel speed-up for one blueprint** (6.7). Round-based regret merging loses 4-20 bb/100 even after two bug fixes. Independent seeds are safe but each is only as strong as one run. Deep, fine-grained blueprints are days per run on this machine unless a threaded or native trainer is written.
 - **Convergence is unproven at scale.** The only exact exploitability is on a lossless river subgame. For the bucketed full game we have head-to-head and drift only. LBR against Elite with bp leaves (about 3 process-hours per depth at 16k deals) should gate shipping.
 - **Abstraction mismatch.** The blueprint's preflop tree (opens 2/3bb, 3x raises) differs from Elite's preflop charts. The leaf contexts are matched by SPR only (action translation by SPR, not by line).
 - **Precision.** Float32 regrets and strategy sums; sums are halved when large (a mild discount). Fine at these sizes; check if runs go 100x longer.

@@ -12,15 +12,23 @@
      - negative-regret pruning after `pruneStart` iterations: with probability 0.95 the traversal skips the traverser's
        actions whose regret is below `pruneC`, except actions that lead to a terminal node and actions on the river;
      - regret floor `rFloor` (so pruned actions can come back).
-   Storage: Float32Array regrets + strategy sums, one row of nA per (action node, bucket); a row whose strategy sum passes
-   2^24 is halved (keeps Float32 increments meaningful; acts like a mild discount of the far past). */
+   Storage: Float64Array regrets + strategy sums, one row of nA per (action node, bucket). (The first version used Float32
+   and halved a row's strategy sum past 2^24; inside a data-parallel worker that halving also shrank the base copy, so the
+   merge base + sum(worker - base) subtracted it N times and corrupted the most-visited rows - the measured -19.9 bb/100.) */
 function BPMC(G, o) {
   o = o || {};
   this.G = G;
-  this.R = new Float32Array(G.size);
-  this.S = new Float32Array(G.size);
+  this.R = new Float64Array(G.size);
+  this.S = new Float64Array(G.size);
   this.t = 0;
   this.discEvery = o.discEvery || 0; this.linEnd = o.linEnd || 0;
+  // linW: linear CFR by update WEIGHTS instead of discounting the stored sums. Discounting by k/(k+1) at every interval
+  // boundary is the same as weighting the updates of interval j by j/K (K = intervals so far), and constant after linEnd:
+  // w(t) = min(floor(t / discEvery) + 1, linEnd / discEvery) / (linEnd / discEvery). Weights depend only on the global
+  // iteration index, so data-parallel workers (stride = number of workers, t = base t + stride x local iterations) apply
+  // exactly the schedule of one process and their sums stay additive (merge.js). The old in-place discount ignored
+  // workers (worker=1 disabled it), which is why merged runs lost to single runs (research/m1-blueprint-design.md 6.2).
+  this.linW = !!o.linW; this.stride = o.stride || 1; this.wt = 1;
   this.pruneStart = o.pruneStart === undefined ? Infinity : o.pruneStart;
   this.pruneC = o.pruneC === undefined ? -1e9 : o.pruneC; this.rFloor = o.rFloor === undefined ? -1.03e9 : o.rFloor;
   this.rng = o.rng; this.nodesVisited = 0;
@@ -58,25 +66,26 @@ BPMC.prototype.trav = function (n, i, d, prune) {
     }
     for (a = 0; a < A; a++) {
       if (skip && skip[a]) continue;
-      var r = R[off + a] + vals[a] - v;
+      var r = R[off + a] + this.wt * (vals[a] - v);
       R[off + a] = r < this.rFloor ? this.rFloor : r;
     }
     return v;
   }
   // opponent: accumulate the average strategy, sample one action
   var S = this.S, tot = 0;
-  for (a = 0; a < A; a++) { S[off + a] += sg[sb + a]; tot += S[off + a]; }
-  if (tot > 16777216) for (a = 0; a < A; a++) S[off + a] *= 0.5;
+  var wt = this.wt;
+  for (a = 0; a < A; a++) S[off + a] += wt * sg[sb + a];
   var u = this.rng.next(), pick = A - 1;
   for (a = 0; a < A; a++) { u -= sg[sb + a]; if (u <= 0) { pick = a; break; } }
   return this.trav(G.kid[ka + pick], i, d + 1, prune);
 };
 /* one iteration: deal(this) sets this.bk and this.res (a fresh deal per traverser, as in Pluribus' per-traverser sampling) */
 BPMC.prototype.iter = function (deal) {
-  this.t++;
+  this.t += this.stride;
+  if (this.linW && this.discEvery && this.linEnd) { var KE = Math.max(1, this.linEnd / this.discEvery); this.wt = Math.min(Math.floor(this.t / this.discEvery) + 1, KE) / KE; }
   var prune = this.t > this.pruneStart && this.rng.next() < 0.95;
   for (var i = 0; i < 2; i++) { deal(this); this.trav(this.G.root, i, 0, prune); }
-  if (this.discEvery && this.t <= this.linEnd && this.t % this.discEvery === 0) {
+  if (!this.linW && this.discEvery && this.t <= this.linEnd && this.t % this.discEvery === 0) {
     var kk = this.t / this.discEvery, f = kk / (kk + 1), R = this.R, S = this.S;
     for (var j = 0; j < R.length; j++) { R[j] *= f; S[j] *= f; }
   }

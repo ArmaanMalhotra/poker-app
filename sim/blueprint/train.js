@@ -1,7 +1,7 @@
 /* M1 blueprint trainer: heads-up NLHE, full game from the blinds, external-sampling MCCFR (sim/blueprint/mccfr.js) on the
    BPGame tree (sim/blueprint/game.js) with the bucket tables of sim/blueprint/abs_build.js.
    jsc sim/blueprint/train.js -- stack=20 abs=sim/blueprint/data/a50 out=sim/blueprint/runs/r20 secs=600 [iters=] seed=1
-        [in=<ckpt prefix to resume / base for a worker>] [worker=1: no discounting (the merge applies it)] [stats=60]
+        [in=<ckpt prefix to resume / base for a worker>] [worker=1 stride=<N workers>: data-parallel worker, linear CFR by global-iteration weights (linW), merge.js sums workers] [linW=1: the same weight form in a single run] [stats=60]
         [disc=<iterations per linear-CFR interval> linEnd=<iterations>] [prune=<start iteration> pruneC=<chips>]
    Checkpoint = <out>.R.bin / <out>.S.bin (Float32) + <out>.json (t, sizes, timings, cfg). Prints "TR {...}" progress lines:
    iterations, it/s, nodes/iteration, the mean max positive regret / t over visited rows (convergence proxy), and the
@@ -15,8 +15,14 @@ var CKE = +(args.ck || 0), lastCk = Date.now(), SECS = +(args.secs || 0), ITERS 
 var TB = BPTables.load(ABS), nb = TB.nb;
 var G = BPGame.full({ stack: STACK * 50 }, nb);
 var WORKER = args.worker === '1';
-var M = new BPMC(G, { rng: rng, discEvery: WORKER ? 0 : +(args.disc || 0), linEnd: WORKER ? 0 : +(args.linEnd || 0),
+var LINW = args.linW === '1' || WORKER; // workers always use the weight form (merge-safe); single runs with linW=1
+var M = new BPMC(G, { rng: rng, linW: LINW, stride: +(args.stride || 1), discEvery: (WORKER && !LINW) ? 0 : +(args.disc || 0), linEnd: (WORKER && !LINW) ? 0 : +(args.linEnd || 0),
   pruneStart: args.prune !== undefined ? +args.prune : Infinity, pruneC: args.pruneC !== undefined ? +args.pruneC : -300 * STACK * 50, rFloor: args.pruneC !== undefined ? 1.03 * +args.pruneC : -309 * STACK * 50 });
+// data-parallel workers do not clip at the regret floor: near the floor a regret is a random walk reflected at the floor,
+// and N independently reflected walks summed by the merge rise ~N sqrt(I) instead of ~sqrt(N I) (a positive bias on bad
+// actions every round: measured -14.5 bb/100 at 3 workers x 16 rounds). The merge clamps the summed regrets at the floor.
+if (args.nofloor === '1') M.rFloor = -1e300; // (diagnostics: no regret floor at all)
+var FLOOR = M.rFloor; if (WORKER) M.rFloor = -Infinity;
 if (args['in']) { var ck = BPTables.loadCkpt(args['in']); if (ck.R.length !== G.size) throw new Error('checkpoint size mismatch'); M.R = ck.R; M.S = ck.S; M.t = ck.meta.t; }
 var t0Iter = M.t;
 print('tree nodes ' + G.N + ', action nodes ' + G.nAct + ', rows x actions ' + G.size + ' (' + (G.size * 8 / 1e6).toFixed(1) + ' MB R+S), buckets ' + nb.join('/') + ', start t=' + M.t);
@@ -58,5 +64,5 @@ while (true) {
   } else if (ITERS && it >= ITERS) break;
 }
 stat(true);
-BPTables.saveCkpt(OUT, M, { t: M.t, iters: M.t - t0Iter, stack: STACK, abs: ABS, nb: nb, size: G.size, secs: (Date.now() - T0) / 1000, args: args });
+BPTables.saveCkpt(OUT, M, { t: M.t, local: it, rFloor: FLOOR, iters: M.t - t0Iter, stack: STACK, abs: ABS, nb: nb, size: G.size, secs: (Date.now() - T0) / 1000, args: args });
 print('saved ' + OUT);
