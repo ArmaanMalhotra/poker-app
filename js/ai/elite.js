@@ -37,6 +37,9 @@
     // (trialScale 1, the budgets above, 300 hands) on a 10-core Apple-silicon laptop running 6 jsc processes
     // (sim/bench/diag/iters.js, 20/50/100bb): research/elite-diagnosis.md, "Stage 1".
     iterCap: { decide: { 1: 180, 2: 220, 3: 260 }, obs: { 1: 110, 2: 140, 3: 150 } },
+    // M2 bench knobs (det mode only, default 1 = unchanged): multiplier on every iteration cap (capMul) and, on top, on the
+    // decision solves' caps (capMulDec), to emulate a faster solver / pondering at equal wall time (dup.js tgtconf=...)
+    capMul: 1, capMulDec: 1,
     // hands per side in a solve (observation solves: x obsHandsFrac). Of these, `resid` are residual strength buckets
     // that carry the whole range tail beyond the cap (solver.js buildHands), so no belief mass is ever dropped.
     // Stage 1: 230 -> 300 (pruning cost and the over-folding it caused, research/elite-diagnosis.md "Stage 1").
@@ -768,7 +771,8 @@
       board: h.board.slice(), pot: L.pot, bets: [h.p[oi[0]].bet, h.p[oi[1]].bet], stacks: [st.seats[oi[0]].stack, st.seats[oi[1]].stack],
       toAct: me, lastRaise: h.lastRaise, raises: h.raises, checked: me === 1 && L.toCall === 0 && streetChecked(h, oi[0]),
       ranges: ranges, must: must, iters: iters, msBudget: ms, maxHands: CONFIG.maxHands, resid: CONFIG.resid, flopRunouts: CONFIG.flopRunouts,
-      bb: st.bb, noRaise: !L.canRaise, rng: new P.RNG((game.botSeed ^ (h.id * 2654435761) ^ (h.actions.length * 97)) >>> 0)
+      bb: st.bb, noRaise: !L.canRaise, rng: new P.RNG((game.botSeed ^ (h.id * 2654435761) ^ (h.actions.length * 97)) >>> 0),
+      owner: game.seat // (M2 pondering, js/ai/compute.js: a pre-solved result is only ever handed to the bot that pondered it)
     };
     if (lockFor && (!p2on() || P2.legacy)) spec.lock = { player: 1 - me, shift: foldShift(game.world(), lockFor, opp) }; // (p2.legacy: keep the global fold shift)
     var x3 = x2 && x2.p3;
@@ -895,7 +899,7 @@
       board: h.board.slice(), pot: L.pot, bets: [h.p[oi[0]].bet, h.p[oi[1]].bet], stacks: [st.seats[oi[0]].stack, st.seats[oi[1]].stack],
       toAct: me, lastRaise: h.lastRaise, raises: h.raises, checked: me === 1 && L.toCall === 0 && streetChecked(h, oi[0]),
       ranges: [hb.b[oi[0]], hb.b[oi[1]]], iters: budget(game, 'obs', h.street).iters, msBudget: budget(game, 'obs', h.street).ms,
-      maxHands: Math.round(CONFIG.maxHands * CONFIG.obsHandsFrac), resid: CONFIG.resid, flopRunouts: CONFIG.flopRunouts, bb: st.bb, noRaise: !L.canRaise, extraTo: extra,
+      maxHands: Math.round(CONFIG.maxHands * CONFIG.obsHandsFrac), resid: CONFIG.resid, flopRunouts: CONFIG.flopRunouts, bb: st.bb, noRaise: !L.canRaise, extraTo: extra, owner: game.seat,
       rng: new P.RNG((game.botSeed ^ (h.id * 2246822519) ^ (h.actions.length * 31)) >>> 0)
     };
     setLeaf(SEARCH.obsLeaf, spec);
@@ -907,7 +911,8 @@
     var B = game.bench || P.EliteBench, f = frac || 1;
     if (B && B.iterCap) {
       var caps = B.iterCap === true ? SEARCH.iterCap : B.iterCap, c = caps[kind] && caps[kind][street];
-      return { iters: Math.max(1, Math.round((c || SEARCH.iterCap[kind][street]) * f * (B.capScale || 1))), ms: 0 };
+      var cm = (CONFIG.capMul || 1) * (kind !== 'obs' ? CONFIG.capMulDec || 1 : 1);
+      return { iters: Math.max(1, Math.round((c || SEARCH.iterCap[kind][street]) * f * (B.capScale || 1) * cm)), ms: 0 };
     }
     var sc = scale(game);
     if (kind === 'decide3') return { iters: Math.round(CONFIG.iters * 2 * sc * f), ms: CONFIG.msBudget * SEARCH.threeMsMul * sc * f };
