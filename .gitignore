@@ -12,3 +12,9 @@ sim/bench/sessions/data/
 sim/data/phh/
 sim/data/parsed/
 __pycache__/
+
+# Claude-vs-Elite demo logs (sim/bench/ext/claude/run.py)
+sim/bench/ext/claude/out/
+
+# Slumbot connector logs, snapshots, locks (sim/bench/ext/slumbot.py)
+sim/bench/ext/out/
