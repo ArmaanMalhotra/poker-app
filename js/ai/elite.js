@@ -356,6 +356,10 @@
               (research/elite-diagnosis.md, "LBR regression investigation")
      ownSizes extra sizes for Elite's OWN root options (null = the standard tree)
      three    3-way pots: depth-limited 3-player solve (Solver3) instead of the brain.js fallback
+     bpLeaf   M1 (research/m1-blueprint-design.md): heads-up solves that would use k4 leaves use the blueprint continuation
+              leaves (solver leaf 'bp', P.BPLeaf tables from sim/blueprint/leafgen.js) instead of the CONT heuristic; with
+              bpFlop also on flops below k4FlopMinBB (which otherwise use the check-down leaf). OFF: nothing ships a table yet,
+              and with it off (or no table registered) every solve is bit-identical to before
      iterCap  deterministic bench caps (Poker.EliteBench): iterations per street of each solve kind, medians reached at
               browser settings (sim/bench/diag/iters.js; see the diagnosis doc) */
   var SEARCH = CONFIG.search = {
@@ -363,6 +367,7 @@
     deepen: false, deepTurns: 5, deepHands: 150, deepMin: 8, deepIters: { 1: 40 },
     safe: 'all', safeTol: 0.05,
     ownSizes: null,
+    bpLeaf: false, bpFlop: true,
     three: true, threeLeaf: 'k4', threeHands: 100, threeResid: 10, threeRunouts: 10, threeRivers: 12, threeMsMul: 1.9, threeMinIters: 12,
     iterCap: { decide: { 1: 180, 2: 220, 3: 260 }, obs: { 1: 110, 2: 140, 3: 150 }, decide3: { 1: 30, 2: 60, 3: 260 } }
   };
@@ -719,7 +724,10 @@
     if (mode !== 'k4' || spec.board.length !== 3) return mode;
     return Math.min(spec.stacks[0] + spec.bets[0], spec.stacks[1] + spec.bets[1]) >= SEARCH.k4FlopMinBB * (spec.bb || 50) ? 'k4' : 'eq';
   }
-  function setLeaf(mode, spec) { spec.leaf = leafFor(mode, spec); if (spec.leaf === 'eq' && mode === 'k4' && spec.msBudget) spec.msBudget /= SEARCH.msMul; }
+  function setLeaf(mode, spec) {
+    spec.leaf = leafFor(mode, spec); if (spec.leaf === 'eq' && mode === 'k4' && spec.msBudget) spec.msBudget /= SEARCH.msMul;
+    if (SEARCH.bpLeaf && mode === 'k4' && P.BPLeaf && P.BPLeaf.ready() && (spec.leaf === 'k4' || SEARCH.bpFlop)) spec.leaf = 'bp'; // (M1, off by default)
+  }
   function hu(h) { var L = liveIn(h); return L.length === 2 ? L : null; }
   function oopIp(h, two) {
     var N = h.p.length, a = two[0], b = two[1], da = (a - h.btn + N - 1) % N, db = (b - h.btn + N - 1) % N; // seat after button acts first

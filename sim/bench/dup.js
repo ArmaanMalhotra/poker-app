@@ -51,6 +51,7 @@ load('sim/bench/lbr.js');
   var P = BENCH.loadAll(), A = BENCH.args;
   var N = +(A.n || 2), DEPTH = +(A.depth || 20), BLOCKS = +(A.blocks || 2), H = +(A.hands || 30), SEED = +(A.seed || 1), SCALE = +(A.scale || 0.35);
   var MC = +(A.mc || 1500), OPP = A.opp || (A.ref ? 'ref' : 'advanced'), TGT = A.target || 'elite', MAXSECS = +(A.maxsecs || 0);
+  if (A.bp) BENCH.loadBP(A.bp, A.bpabs); // M1 blueprint leaves (used with cfg=bpLeaf:true)
   if (A.msmul) { P.Elite.CONFIG.msBudget *= +A.msmul; P.Elite.CONFIG.obsMsBudget *= +A.msmul; }
   // Stage 2.2 switches for A/B runs: cfg=key:value,key:value sets P.Elite.CONFIG.search (e.g. cfg=three:false,safe:off,leaf:eq)
   if (A.cfg) A.cfg.split(',').forEach(function (kv) { var p = kv.split(':'), v = p.slice(1).join(':'); try { v = JSON.parse(v); } catch (e) { /* plain string */ } P.Elite.CONFIG.search[p[0]] = v; });

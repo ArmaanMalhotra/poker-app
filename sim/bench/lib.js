@@ -135,6 +135,18 @@ var BENCH = (function () {
     installRefDispatch();
     return NS.Elite;
   }
+  /* M1 blueprint leaves for the live Elite (dup.js bp=<leafgen json> [bpabs=<abstraction dir>]): loads js/ai/bpabs.js +
+     bpleaf.js, registers the table and a fast flop/turn bucket lookup from the offline tables. The leaves are used only with
+     cfg=bpLeaf:true (P.Elite.CONFIG.search.bpLeaf); elite-ref's frozen solver has no 'bp' leaf and is unaffected. */
+  function loadBP(leafJson, absDir) {
+    var P = loadAll();
+    load('js/ai/bpabs.js'); load('js/ai/bpleaf.js'); load('sim/blueprint/tables.js');
+    var TB = BPTables.load(absDir || 'sim/blueprint/data/a50', true);
+    P.BPAbs.data = TB.data;
+    P.BPLeaf.lookup = function (board) { return board.length === 5 ? P.BPAbs.bucketsOf(board, TB.data) : TB.bucketsOf(board); };
+    P.BPLeaf.register(JSON.parse(read(leafJson)));
+    return P.BPLeaf;
+  }
   function installRefDispatch() {
     var P = loadAll(), E = P.Elite;
     if (E.__refDispatch) return;
@@ -378,5 +390,5 @@ var BENCH = (function () {
     return out;
   }
 
-  return { args: args, loadAll: loadAll, installSeatConf: installSeatConf, parseKV: parseKV, eliteRead: eliteRead, TILT_KEYS: TILT_KEYS, loadOld: loadOld, loadRef: loadRef, installRefDispatch: installRefDispatch, OLD_CAPS: OLD_CAPS, makeGame: makeGame, prepHand: prepHand, seedHand: seedHand, playHand: playHand, aivatCorrections: aivatCorrections, meanSd: meanSd, ci95: ci95, mix: mix };
+  return { args: args, loadAll: loadAll, installSeatConf: installSeatConf, parseKV: parseKV, eliteRead: eliteRead, TILT_KEYS: TILT_KEYS, loadOld: loadOld, loadRef: loadRef, loadBP: loadBP, installRefDispatch: installRefDispatch, OLD_CAPS: OLD_CAPS, makeGame: makeGame, prepHand: prepHand, seedHand: seedHand, playHand: playHand, aivatCorrections: aivatCorrections, meanSd: meanSd, ci95: ci95, mix: mix };
 })();

@@ -18,3 +18,6 @@ sim/bench/ext/claude/out/
 
 # Slumbot connector logs, snapshots, locks (sim/bench/ext/slumbot.py)
 sim/bench/ext/out/
+sim/blueprint/data/
+sim/blueprint/tmp/
+sim/blueprint/runs/
