@@ -1691,3 +1691,150 @@ Fold frequencies below are over both variants unless noted. The two variants sha
 - Then the 100bb iso-vs-jam preflop node.
 
 Raw outputs, plus `agg.py` and `freq.py`, are in the session scratchpad (`m0/`). They are not kept in the repo.
+
+
+## M0 fixes
+
+Branch `m0-fixes` (from main @e8ba29d), not merged or deployed. The four Elite issues the deep-stack LBR runs and the Slumbot baseline found, plus the path-tag mislabel. `sim/bench/diag/tier_hash.js -- root=.` still gives `99d31d41` (9,164 actions). All 16 `sim/test_*.js` (including the new `sim/test_m0fix.js`, 19 checks), `sim/bench/test_aivat.js`, `test_pairing.js` and `ext/test_proto.js` pass. `test_ref.sh`: see "Checks" below.
+
+All bench runs: `dup.js` det=1 caps=0.35 rs=1, HU, AIVAT-lite, 95% CIs. "Paired" = per-deal difference of the live Elite and the frozen `elite-ref` on identical deals (`sim/bench/m0fix_bench.sh`, pairing script in the session scratchpad).
+
+### 1. Postflop all-in (js/ai/solver.js)
+
+**Bug.** `buildTree` pushed `capTo` (all-in) into every bet/raise list. At 200bb Elite shoved 199bb into a 2bb pot. In the Slumbot baseline it did this 26 times in the first 900 hands (net −312 bb, mostly +1bb wins and two −200bb losses).
+
+**Fix.** All-in is a bet/raise option only when the chips it adds beyond a call are at most `JAM_MAX` (12) × the pot after that call (a bet: × the pot), or when a listed size already rounds up to it (≥ 0.67 of the stack, unchanged). Calling an all-in is always possible; an opponent's real off-tree shove still enters the root via `extraTo` and the safe gadget. The 3-way tree (`Solver3`) uses the same rule. `spec.jamMax = Infinity` restores the old tree.
+
+**Threshold, by solver quality** (`sim/bench/diag/allin_spr.js`). Real HU 200bb Elite decision spots (Elite vs Advanced, no bet facing), stacks rescaled to SPR 3/6/12/40. Each candidate tree is solved at Elite's det cap (caps 0.35), then scored in the full tree (all-in everywhere): each player's nodes are locked to the candidate's strategy where the action exists, the rest is re-solved (800 iterations), and `gLoss` = guaranteed value of a free full-tree solve minus the candidate's, % of the root pot, averaged over both players. Spots per cell in brackets.
+
+| street | SPR | old (always all-in) | jm2 | jm3 | jm4 | jm6 | **jm8** |
+|---|---|---|---|---|---|---|---|
+| flop | 3 | 0.18 (6) | 0.30 (2) | 0.19 (2) | 0.18 | 0.17 (4) | 0.17 |
+| flop | 6 | 0.22 | 0.93 | 1.15 | 0.27 | 0.22 | 0.22 |
+| flop | 12 | 0.40 | 1.44 (1) | 1.44 (1) | 0.89 | 0.61 | 0.35 |
+| flop | 40 | 1.14 | 1.07 | 1.46 | 0.93 | 0.71 | 0.97 |
+| turn | 3 | 0.09 (7) | 0.13 (3) | 0.13 | 0.09 | 0.06 (4) | 0.06 |
+| turn | 6 | 0.20 | 0.67 | 0.15 | 0.17 | 0.22 | 0.22 |
+| turn | 12 | 0.35 | 0.25 | 0.13 | 0.26 | 0.34 | 0.34 |
+| turn | 40 | 1.07 | 0.21 | 0.21 | 0.34 | 0.51 | 0.51 |
+| river | 3 | 0.27 (10) | 0.34 (4) | 0.33 | 0.27 | 0.22 (6) | 0.22 |
+| river | 6 | 0.47 | 1.61 | 1.73 | 0.21 | 0.36 | 0.36 |
+| river | 12 | 1.07 | 1.69 | 1.76 | 1.13 | 0.85 | 0.40 |
+| river | 40 | 2.73 | 1.11 | 1.40 | 1.11 | 1.02 | 1.05 |
+
+- The "≤ 2–3× pot" rule suggested in the brief is too tight: jm2/jm3 lose 1–1.7% of the pot at SPR 6–12 on the flop and river (the threat of a jam over a bet matters even when it is rarely used).
+- jm8 is never worse than the old tree beyond noise and is 0.6–1.7% pot better at SPR 40, where the always-all-in tree is badly under-converged at the det cap (its own exploitability 1.3–3.5% pot vs 0.4–1.0%).
+- **First shipped as `JAM_MAX = 8`, then raised to 12.** With 8, the 20bb limped-pot bet-jam (19bb into 2bb = 9.5×) disappeared, and the 20bb gate vs `s:station` came out **−18.8 ± 17.6** bb/100 paired (table in "Measurements"): a station pays off those value shoves. 12 is the same tree as the old one at every SPR ≤ 12 (where 8 already matched the old tree in quality) and still removes the 50–100× shoves. Every heads-up 20bb tree is then identical to before (SPR ≤ 9.5), so at 20bb HU the live Elite equals `elite-ref` deal for deal (`test_ref.sh` checks 1/1b/2 pass again). At 200bb into a 2bb pot the largest all-in left in the tree is 9.5× the pot after a call (`test_m0fix.js`).
+- Check of the shipped value (river, 6 new spots, seed 2, SPR 12/20/40): jm12 0.47 (SPR 12, identical to old) and 0.66 ± 0.30 at SPR 20–40, against old 1.10 ± 0.34 and jm8 1.12 ± 0.49. Its own exploitability at the cap: 0.54% vs 1.42% pot for the old tree.
+- Single-spot values are noisy (±0.3–1% pot); the table is for ranking only.
+
+### 2. Heads-up preflop charts (sim/solve_preflop.js n=2, js/ai/pf/pf2n*.js)
+
+**Problem.** HU used the 5-max no-ante chart with three folds in front, solved 6–100bb, so 200bb HU played the 100bb chart (notes said "chart 200bb"). Worse, the 5-max model makes the SB act **first** postflop (`POST` order), so the HU SB was modelled out of position.
+
+**Solves.** `n=2` now puts the SB (button) last postflop; `sbopen=`/`iso=` override sizes. n=5 and n=6 output are byte-identical to before (checked at 300k iterations), and rebuilding all charts from the main checkout's `sim/pf_out` reproduces every shipped file byte for byte. 100/150/200bb, 400M iterations each (~6 min per depth, 2 processes, ≈15 process-minutes in total), SB open 2.5bb (best SB EV of 2.0/2.5/3.0 in the model at both 100 and 200bb, by 0.003–0.005 bb/hand, i.e. within noise), iso 3.5bb, 3-bet 3.7×, 4-bet 2.2×. Convergence (4M-deal sampled best response): NashConv in-sample 0.0044 / 0.0043 / 0.0051 bb/hand, held-out ≤ 0. 12 nodes kept per depth (reach ≥ 0.0004); the SB first-in jam and over-limp/over-open jams are pruned (they use `allInCall` with the push/fold cap, as before).
+
+| HU, SB first in | fold | limp | raise |
+|---|---|---|---|
+| 5-max chart at 100bb (old HU) | 37.2% | 32.7% | 30.2% |
+| HU chart 100bb | 14.0% | 32.2% | 53.8% |
+| HU chart 200bb | 13.3% | 34.4% | 52.2% |
+
+BB vs a limp: iso 43.2% (100bb) / 41.9% (200bb), was 43.9%.
+
+**SB limping is not an artefact of the mapping.** The properly in-position HU solve limps the same ~32–34% as the 5-max mapping did. What the mapping got wrong was the folds (37% vs 14%): the out-of-position SB played far too tight. Limping stays a model output of this abstraction (equity-realisation leaves, one iso size), not a bug.
+
+**Wiring.** `CONFIG.pfHU` (default on): a heads-up hand whose effective starting stack is ≥ 0.9 × the shallowest HU depth (≥ 90bb) uses K = 2 (`pfHistory` keys without the "fff" prefix, interpolated 100/150/200bb in log depth, clamped above 200bb). Below that, with antes, or while the file is loading in the browser, HU keeps the 5-max chart, so **20bb play is unchanged by this part**. The pfx exploitation layer's postflop order is fixed for K = 2. The files load lazily like the n-max charts (10 KB total). The notes now name the chart used: "chart HU 200bb", "chart 100bb (200bb deep)" for the 5-max fallback.
+
+### 3. 100bb iso-then-jam (`Oc Er Oa Ef`): not a call-off leak
+
+`sim/bench/diag/isojam.js` takes Elite's chart iso range and vs-jam call probabilities, builds LBR's jam set by LBR's own rule (limps 100%; facing the iso, jam iff exact all-in EV beats both fold and check-down call), and compares Elite's call-off with the best response to that jam set.
+
+| chart | Elite calls (share of iso range) | LBR jams (share of its limps) | best response to LBR's jams calls | best response to the chart's own jam range |
+|---|---|---|---|---|
+| 5-max, 100bb (old) | 10.7% | 3.5% | 3.1% | 5.1% |
+| HU, 100bb (new) | 12.6% | 6.0% | 6.3% | – (eq. jam range ≈ 0) |
+| HU, 200bb (new) | 6.6% | 1.7% | 2.2% | – |
+
+- Against what LBR actually jams (its traps: the top few percent it limped), Elite already calls **more** than the best response. Folding 26 of 27 was right; calling wider would lose more. The −24 ± 9 bb/100 in M0 is the iso raise lost to a limp-trap jam, which the fold line records but is not a counterfactual loss of the call-off decision.
+- LBR's gain from jamming over its best other option is small: 0.10 (old) / 0.13 (HU 100bb) / 0.07 (HU 200bb) bb per limped hand that faces an iso.
+- **No change made.** Exploiting a 100% limper (iso less, or wider calls once the opponent shows it jams weak) is exploitation, gated by evidence (M5), not a chart fix.
+
+### 4. BB over-folding facing a pot-sized bet after checking
+
+Decision-level, new code, 100bb, Elite vs LBR fcpa (`limp.js` with the new `pl=` option, seed 11, 150 hands, `dump=1`; `limpref.js` re-solves of the 8 facing-pot-bet spots):
+
+| | Elite's range-level fold vs a pot bet |
+|---|---|
+| in the game (shipped gadget, det cap) | 0.562 (flop 0.60 / 26 spots `Oc Ek`; iso pots 0.52–0.59) |
+| same spec re-solved at the cap | 0.554 |
+| 600 iterations, k4 leaf | 0.557 |
+| no gadget worst case (`enter`: every prior hand bets) | 0.473 |
+| gadget alt values − 25% pot | 0.485 |
+
+- **Iterations and leaves are ruled out** at 100bb too (±1 pp). The leaf's single 0.66-pot continuation bet, if anything, under-states later pressure, i.e. it favours calling.
+- **The Resolve gadget is worth 8–9 pp of folding.** Without it Elite defends at about MDF (47% folds vs 50%). The gadget answers a worst-case, value-heavy entering range. LBR instead bets almost everything after a check (50 of its 64 decisions after Elite's check in this run, 78%), which the gadget cannot know.
+- **Beliefs.** The HU chart changes the modelled SB limp range (32% limps of a 14%-fold, 54%-raise first-in strategy; before 33% of a 37%-fold strategy). LBR limps 100%, so its true range is still wider and weaker than either chart's.
+- The M0 counts (63–79% folds of actual decisions) are higher than the range frequencies (≈ 56–60%) because LBR bets more often into weak Elite holdings: the observed decisions are a biased sample of the range.
+- **Not fixed here.** Without M1, the remaining levers are (a) a less conservative safe re-solve (Reach/Maxmargin gadgets, Brown & Sandholm 2017), which keeps safety but needs the gifts from earlier decisions and so a blueprint to compute them; (b) frequency-gated exploitation of an opponent that bets far more often than equilibrium after a check, which is the Phase 2/3 machinery (shipped off; no gain inside 25-hand models). Both are listed for M1/M5.
+- **c-bet then fold to a raise (`Eb Or Ef`).** In these spots Elite's response to LBR's pot raise now often includes a jam (28–30% of its range; e.g. a 96bb shove over a 17.6bb raise into 35bb, 2.2× the pot after the call), which was there before too. The c-bet range construction itself (sizes, which hands c-bet) is a blueprint question: M1/M3.
+
+### 5. Path tag
+
+Without `P.EliteDiag`, a chart decision was never tagged, so the logged path was `pre:fallback:other`. It is now `pre:chart` (`pre:chart:limpers`); the diag path is unchanged.
+
+### Measurements
+
+**20bb gate set, paired new − elite-ref** (`target=elite` and `target=ref` on the same deals, hands=50 per block, maxsecs 1500 each). Run with the intermediate `JAM_MAX = 8` (commit b0a3d33):
+
+| opponent | deals | new | elite-ref | **paired new − ref** | identical deals |
+|---|---|---|---|---|---|
+| Advanced | 2,000 | +13.09 ± 5.66 | +12.15 ± 5.57 | **+0.93 ± 3.35** | 1,809 |
+| Intermediate | 2,000 | +12.83 ± 8.24 | +14.13 ± 8.17 | **−1.30 ± 4.73** | 1,745 |
+| Beginner | 1,050 | +49.29 ± 16.24 | +42.97 ± 16.20 | **+6.32 ± 12.99** | 775 |
+| s:station | 700 | +42.34 ± 23.80 | +61.18 ± 22.61 | **−18.84 ± 17.55** | 461 |
+| pooled | 5,750 | | | −1.27 ± 3.78 | 4,790 |
+
+The station result is a significant regression (the CI just excludes 0), so `JAM_MAX` went to 12. With 12 every 20bb heads-up tree is the old one and the HU charts are not used below 90bb, so **at 20bb HU the shipped branch is the old Elite, deal for deal**: `test_ref.sh` (run with its six jobs sequential) passes all four checks again: 1 (24 deals, 76 ref decisions, max |deal| 0.0000 bb), 1b (+5.18 vs +5.18), 2 (+15.15 both), 3, and 4 (md5). The 20bb gates therefore cannot regress, and the 20bb head-to-head vs elite-ref is exactly 0 by construction (the planned 20bb h2h run was dropped).
+
+**LBR at 100/200bb on the M0 deals** (same seeds 11/12, 3 × 25 deals each, `tags=1`, JAM_MAX 12; paired per deal against the M0 runs kept in the session scratchpad `m0/run/`). Elite bb/100, dup + AIVAT-lite:
+
+| run | new | M0 (main) | paired new − M0 |
+|---|---|---|---|
+| 100bb fcpa+j s11 | −174.8 ± 197.9 | −125.0 ± 239.3 | −49.8 ± 211.5 |
+| 100bb fcpa+j s12 | +176.8 ± 264.6 | +20.3 ± 136.1 | +156.5 ± 268.5 |
+| 100bb fcpa s11 | −92.6 ± 234.3 | −102.5 ± 235.5 | +10.0 ± 279.4 |
+| 100bb fcpa s12 | +160.8 ± 266.4 | −22.3 ± 153.3 | +183.1 ± 280.8 |
+| 200bb fcpa s11 | −86.2 ± 174.5 | +27.5 ± 283.7 | −113.7 ± 287.6 |
+| 200bb fcpa s12 | +3.1 ± 187.4 | +74.6 ± 350.3 | −71.5 ± 271.0 |
+
+As in M0, 75-deal runs say nothing about the totals (±200–280). The spot counts are the signal (Elite's actual response to LBR's bet/raise; counts over both variants at 100bb, which share deals):
+
+| spot | 100bb new | 100bb M0 | 200bb new | 200bb M0 |
+|---|---|---|---|---|
+| limped, flop, `Ek Ob` fold | 61% (57/94) | 69% (43/62) | 63% (31/49) | 69% (20/29) |
+| iso pot, flop, `Ek Ob` fold | 56% (10/18) | 73% (36/49) | 58% (7/12) | 73% (24/33) |
+| limped, turn, `Ek Ob` fold | 52% (13/25) | 68% (17/25) | 64% (7/11) | 78% (7/9) |
+| iso pot, flop, `Eb Or` fold | 50% (14/28) | 48% (22/46) | 64% (7/11) | 39% (11/28) |
+| limped, flop, `Eb Or` fold | 64% (21/33) | 36% (8/22) | 61% (11/18) | 25% (2/8) |
+| iso then jam, `Oc Er Oa` fold (fcpa+j) | 1/1 | 20/21 | – | – |
+
+- Folding to a pot bet after checking drops 8–17 pp in every spot, to near the range-level 0.56 of section 4. Part of it is the HU chart: Elite's BB ranges and its beliefs about the SB are different.
+- LBR's jam over Elite's iso almost disappears (1 instead of 21 on the same deals): against the HU chart's iso range, LBR's own EV no longer favours it.
+- **New weakness:** after betting a limped (and at 200bb also an iso) pot, Elite now folds to LBR's raise 61–64%, up from 25–36%. Small samples (p ≈ 0.03 at 100bb), but consistent across depths. Likely the new BB bet range (HU chart ranges, no oversized jams in the tree) is more bluff-heavy; for M1/M3.
+
+**Head-to-head vs elite-ref** (HU duplicate, both seats on the `machine` archetype, hands=25 per block, maxsecs-bounded; 0.31–0.38 hands/s per process). The 20bb head-to-head is exactly 0 by construction (above).
+
+| depth | JAM_MAX | seed | deals | live Elite vs elite-ref, bb/100 (AIVAT) |
+|---|---|---|---|---|
+| 200bb | 12 | 213 | 1,050 | −4.4 ± 52.6 |
+| 200bb | 12 | 214 | 675 | +27.9 ± 42.9 |
+| 200bb | 8 | 203 | 950 | −12.9 ± 54.2 |
+| **200bb pooled (12)** | | | 1,725 | **+8.2 ± 36.1** |
+| 200bb pooled (8 and 12) | | | 2,675 | +0.7 ± 30.2 |
+| 100bb | 12 | 212 | 850 | −43.5 ± 44.1 |
+| 100bb | 8 | 202 | 975 | +2.8 ± 37.3 |
+| **100bb pooled** | | | 1,825 | **−18.8 ± 28.6** |
+
+- Neither depth is significant. Against an opponent this close, ±30 bb/100 is what about 2k deals buy at 100–200bb (per-deal AIVAT SD ≈ 6–8 bb); a ±10 answer needs ~20k deals ≈ 15 process-hours.
+- The 100bb point estimate is negative. The only 100bb changes are the HU chart and the jam rule (identical up to SPR 12, so it rarely matters at 100bb). Combined with the new `Eb Or` fold rates above, the HU 100bb chart is the thing to re-check first if more 100bb data confirms it; `CONFIG.pfHUMin` can move the HU-chart switch to >100bb (e.g. 1.2 → only ≥ 120bb) without other changes.
