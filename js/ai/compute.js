@@ -21,6 +21,18 @@
      starts and every solve of the turn is cut off by then, so the realised delay never reveals how hard the solve was.
    - Fallback: a solve that produced nothing (worker failure) yields an empty result; elite.js then takes its usual
      brain.js fallback for that decision.
+   - Pondering (M2, research/elite-diagnosis.md "M2 speed and pondering"; CFG.ponder, ?ponder=0 turns it off). While
+     the opponent of an Elite bot in a heads-up postflop pot is thinking (a person or a bot), a second worker pre-solves
+     the decision that bot would face after the opponent's likely actions that keep the betting round going (a check
+     by the first player; bets/raises at the table's preset sizes and min / all-in). Each branch is a dry run of the
+     bot's own observation hook and decision on a copy of ITS OWN view (seat view, its own store, tracker and RNG
+     copies): only public information plus its own cards, nothing of another bot, no card that is not dealt yet
+     (branches that would end the betting round are never pondered). The observation solve of a branch runs with the
+     same budget a live one gets and is then frozen; the decision solve keeps iterating while the worker is idle. When
+     the real action matches, the real requests carry the same fingerprint (fp + a hash of the whole spec) and owner
+     seat: the observation result is handed over as is (so the beliefs, hence the decision spec, are identical) and the
+     decision solve continues from its pondered state for the usual think-time window. Think time is untouched (the
+     search window is still fixed by the plan when the turn starts), so pondering only adds iterations.
    Dev: ?perf=1 logs PERF / PERFOBS lines per Elite decision and LONGTASK lines (PerformanceObserver 'longtask'). */
 (function (P) {
   'use strict';
@@ -37,6 +49,9 @@
     sliceMs: 24,         // main-thread fallback: longest run of solver iterations between yields
     workerChunkMs: 60,   // worker: yields this often so cancel messages get through
     watchdogMs: 900,     // a worker answer this late past the hard cap: the worker is dropped for the fallback
+    ponder: true,        // M2: pre-solve the bot's likely next decision while its opponent thinks (?ponder=0 / =1)
+    ponderMax: 12,       // pondered solves kept in the ponder worker (lowest priority dropped first)
+    ponderObsWaitMs: 6000, // a pondered observation solve that has not frozen by then is given up (main side)
     guardMs: 250         // flat timing: every solve of the turn (decision, forced re-solve, observation prefetch) must end by
                          // span + reserve + guardMs, and the bot never acts before that (dec.minWait), so the realised delay
                          // is max(think time, a bound fixed when the turn starts): it cannot depend on the hand or the solve
@@ -51,16 +66,19 @@
   /* ------------------------------------------------------------------ worker */
   /* runs inside the worker (its source is shipped as text, so it may only use P = the worker's own Poker namespace) */
   function workerMain(P) {
-    var jobs = {}, queue = [], ch = new MessageChannel();
+    var jobs = {}, queue = [], ch = new MessageChannel(), real = 0, held = false, pc = {}, pumping = false;
     ch.port1.onmessage = function () { var f = queue.shift(); if (f) f(); };
     function later(f) { queue.push(f); ch.port2.postMessage(0); }
     self.onmessage = function (e) {
       var m = e.data;
       if (m.cmd === 'ping') { self.postMessage({ id: m.id, pong: 1 }); return; }
+      if (m.cmd === 'ponder') { addPonder(m); return; }
+      if (m.cmd === 'pdrop') { dropPonder(m); return; }
+      if (m.cmd === 'hold') { held = !!m.on; if (!held) pump(); return; } // a real solve runs in the other worker
       if (m.cmd === 'cancel') { if (jobs[m.id]) jobs[m.id].stop = true; return; }
       if (m.cmd !== 'solve') return;
       var job = jobs[m.id] = { stop: false };
-      try { run(m, job); } catch (err) { delete jobs[m.id]; self.postMessage({ id: m.id, error: String((err && err.stack) || err) }); }
+      try { run(m, job); } catch (err) { delete jobs[m.id]; real = 0; self.postMessage({ id: m.id, error: String((err && err.stack) || err) }); }
     };
     function snapshot(s, m, build) {
       var H = s.H.map(function (x) { return { n: x.n, combo: x.combo, c1: x.c1, c2: x.c2, w: x.w, pos: x.pos, map: x.map, nRep: x.nRep }; });
@@ -76,10 +94,65 @@
       }
       return o;
     }
+    /* M2 pondering (ponder worker only): pc[key] = { owner, kind 'obs' | 'dec', tag {hand, idx}, prio, m, s, frozen }.
+       Real solves always come first; pondering runs in chunks only while no real solve is in progress. */
+    function addPonder(m) {
+      if (pc[m.key]) return;
+      pc[m.key] = { owner: m.owner, kind: m.kind, tag: m.tag, prio: m.prio, m: m, s: null, frozen: null, runMs: 0, build: 0 };
+      var keys = Object.keys(pc);
+      while (keys.length > m.max) { // drop the lowest-priority unfrozen decision entry
+        var lo = null;
+        keys.forEach(function (k) { var e = pc[k]; if (e.kind === 'dec' && (!lo || e.prio < pc[lo].prio)) lo = k; });
+        if (!lo) break; delete pc[lo]; keys = Object.keys(pc);
+      }
+      pump();
+    }
+    function dropPonder(m) {
+      Object.keys(pc).forEach(function (k) {
+        var e = pc[k];
+        if (e.tag.hand !== m.hand || e.tag.idx < m.idx) { if (e.kind === 'obs' && !e.frozen) self.postMessage({ pondered: k, gone: true }); delete pc[k]; }
+      });
+    }
+    function pump() { if (!pumping) { pumping = true; later(tick); } }
+    function tick() {
+      if (real > 0 || held) { pumping = false; return; } // resumed when the real solve ends
+      var best = null, bk = null;
+      Object.keys(pc).forEach(function (k) {
+        var e = pc[k];
+        if (e.frozen || (e.s && e.s.t >= e.m.iters)) return;
+        var sc = e.kind === 'obs' ? 1e9 + e.prio : e.prio / (1 + (e.s ? e.s.t : 0));
+        if (!best || sc > best.sc) { best = { sc: sc }; bk = k; }
+      });
+      if (!bk) { pumping = false; return; }
+      var e = pc[bk], tc = Date.now();
+      try {
+        if (!e.s) {
+          var sp = e.m.spec; if (e.m.rng !== null) sp.rng = new P.RNG(e.m.rng);
+          e.s = new P.Solver.Solver(sp); e.build = Date.now() - tc;
+        } else {
+          while (e.s.t < e.m.iters && Date.now() - tc < e.m.chunk) e.s.run(1, 0);
+          e.runMs += Date.now() - tc;
+          if (e.kind === 'obs' && (e.s.t >= e.m.iters || (e.runMs >= e.m.ms && e.s.t >= e.m.minIt))) {
+            e.frozen = snapshot(e.s, e.m, e.build); e.s = null;
+            self.postMessage({ pondered: bk, r: e.frozen });
+          }
+        }
+      } catch (err) { delete pc[bk]; if (e.kind === 'obs') self.postMessage({ pondered: bk, gone: true }); }
+      later(tick);
+    }
     function run(m, job) {
-      var spec = m.spec;
-      if (m.rng !== null) spec.rng = new P.RNG(m.rng);
-      var t0 = Date.now(), s = m.three ? new P.Solver.Solver3(spec) : new P.Solver.Solver(spec), build = Date.now() - t0;
+      var spec = m.spec, pe = m.pkey ? pc[m.pkey] : null, s, build, pt = 0, t0 = Date.now();
+      if (pe && pe.owner === m.owner && !m.three) { // a pondered solve of this exact spec, by this bot
+        delete pc[m.pkey];
+        if (pe.frozen) { delete jobs[m.id]; pe.frozen.pondered = 'frozen'; self.postMessage({ id: m.id, r: pe.frozen }); return; }
+        if (pe.kind === 'obs') self.postMessage({ pondered: m.pkey, gone: true }); // the real solve takes it over
+        if (pe.s) { s = pe.s; pt = s.t; build = pe.build; }
+      }
+      if (!s) {
+        if (m.rng !== null) spec.rng = new P.RNG(m.rng);
+        s = m.three ? new P.Solver.Solver3(spec) : new P.Solver.Solver(spec); build = Date.now() - t0;
+      }
+      real++;
       var deadline = m.deadline, est = 0, runnable = !m.three || !!s.tree.cur;
       // the bot's own hand is not in this (public) solve's list: a forced re-solve follows, leave it its share
       if (m.own >= 0 && !m.three && s.H[s.tree.root.p].pos[m.own] < 0) deadline = t0 + (deadline - t0) * m.ownFrac;
@@ -94,13 +167,18 @@
           var d = Date.now() - tn; est = est ? 0.7 * est + 0.3 * d : d;
         }
         delete jobs[m.id];
-        self.postMessage({ id: m.id, r: snapshot(s, m, build) });
+        var snap = snapshot(s, m, build); snap.pt = pt; if (pt) snap.pondered = 'warm';
+        real--;
+        self.postMessage({ id: m.id, r: snap });
+        if (real === 0 && Object.keys(pc).length) pump();
       }
       step();
     }
   }
 
   var worker = null, wReady = null, jobs = {}, nextId = 1;
+  var PON = CFG.ponder && !/[?&]ponder=0\b/.test(Q), pw = null, preg = {}, pwait = {}, pobs = {}, ptok = 0;
+  var PST = { branches: 0, obsPondered: 0, decPondered: 0, hitObs: 0, hitDec: 0, decMiss: 0, ponderIt: 0 };
   function workerSource() {
     var S = P.SRC || {}, names = ['rng', 'cards', 'evaluator', 'equity', 'solver'];
     names.forEach(function (n) { if (typeof S[n] !== 'function') throw new Error('module source missing: ' + n); });
@@ -109,10 +187,30 @@
   }
   function toFallback(why) {
     if (mode === 'slice') return;
-    mode = 'slice'; modeWhy = why;
+    mode = 'slice'; modeWhy = why; ponderOff('fallback');
     if (worker) { try { worker.terminate(); } catch (e) { /* already gone */ } worker = null; }
     Object.keys(jobs).forEach(function (id) { var j = jobs[id]; delete jobs[id]; if (j.ping) j.ping(false); else j.resolve(null); });
     console.log('COMPUTE mode=slice (' + why + ')');
+  }
+  function onWorkerMsg(e) {
+    var m = e.data;
+    if (m.pondered) { var w = pwait[m.pondered]; if (w) { delete pwait[m.pondered]; w(m.gone ? null : m.r); } if (m.gone) delete preg[m.pondered]; return; }
+    var j = jobs[m.id];
+    if (!j) return;
+    delete jobs[m.id];
+    if (j.ping) j.ping(true); else j.resolve(m);
+  }
+  var holds = 0;
+  function holdPonder(d) {
+    var was = holds > 0; holds = Math.max(0, holds + d);
+    if (pw && was !== (holds > 0)) pw.postMessage({ cmd: 'hold', on: holds > 0 });
+  }
+  function ponderOff(why) {
+    if (!PON) return;
+    PON = false; preg = {}; pobs = {};
+    if (pw) { try { pw.terminate(); } catch (e) { /* gone */ } pw = null; }
+    Object.keys(pwait).forEach(function (k) { var w = pwait[k]; delete pwait[k]; w(null); });
+    console.log('COMPUTE ponder off (' + why + ')');
   }
   function startWorker() {
     var url;
@@ -120,13 +218,12 @@
       url = URL.createObjectURL(new Blob([workerSource()], { type: 'text/javascript' }));
       worker = new Worker(url);
     } catch (e) { toFallback('no worker: ' + e.message); wReady = Promise.resolve(false); return; }
-    worker.onmessage = function (e) {
-      var m = e.data, j = jobs[m.id];
-      if (!j) return;
-      delete jobs[m.id];
-      if (j.ping) j.ping(true); else j.resolve(m);
-    };
+    worker.onmessage = onWorkerMsg;
     worker.onerror = function (e) { toFallback('worker error: ' + (e && e.message)); };
+    if (PON) {
+      try { pw = new Worker(url); pw.onmessage = onWorkerMsg; pw.onerror = function (e) { ponderOff('ponder worker error: ' + (e && e.message)); }; }
+      catch (e2) { ponderOff('no ponder worker: ' + e2.message); }
+    }
     wReady = new Promise(function (res) {
       var id = nextId++;
       jobs[id] = { ping: function (ok) { if (ok) console.log('COMPUTE mode=worker (' + location.protocol + ')'); res(ok); } };
@@ -146,6 +243,7 @@
     this.t = r.t; this.ms = r.ms; this.buildMs = r.build; this.H = r.H; this.spec = spec; this.remote = true;
     this.tree = r.three ? { root: null, cur: r.cur } : { root: r.root };
     this._st = r.st || null; this._ev = r.ev || null; this._br = r.br !== undefined ? r.br : null;
+    this.pt = r.pt || 0; this.pondered = r.pondered || null; // M2: iterations done while pondering / 'warm' | 'frozen'
   }
   Remote.prototype.brValue = function () { return this._br !== null ? this._br : 0; };
   Remote.prototype.rootProbs = function (combo) {
@@ -182,12 +280,14 @@
     return o;
   }
 
-  function workerSolve(spec, three, j) {
+  function workerSolve(spec, three, j, viaPonder) {
+    var W = viaPonder ? pw : worker;
     return new Promise(function (resolve) {
       var id = nextId++, done = false;
       var timer = setTimeout(function () {
         if (done) return; done = true; delete jobs[id];
-        toFallback('watchdog: no answer ' + CFG.watchdogMs + ' ms past the hard cap'); resolve(null);
+        if (viaPonder) ponderOff('watchdog'); else toFallback('watchdog: no answer ' + CFG.watchdogMs + ' ms past the hard cap');
+        resolve(null);
       }, Math.max(0, j.hard - now()) + CFG.watchdogMs);
       jobs[id] = { resolve: function (m) {
         if (done) return; done = true; clearTimeout(timer);
@@ -195,8 +295,9 @@
         if (m.error) { console.error('COMPUTE worker solve failed: ' + m.error); resolve(null); return; }
         resolve(new Remote(m.r, spec));
       } };
-      worker.postMessage({ cmd: 'solve', id: id, spec: wire(spec), rng: spec.rng ? spec.rng.s : null, three: three, iters: j.iters,
-        deadline: j.deadline, hard: j.hard, minIt: j.minIt, own: j.own, ownFrac: CFG.ownFrac, wantEV: j.wantEV, chunk: CFG.workerChunkMs });
+      W.postMessage({ cmd: 'solve', id: id, spec: wire(spec), rng: spec.rng ? spec.rng.s : null, three: three, iters: j.iters,
+        deadline: j.deadline, hard: j.hard, minIt: j.minIt, own: j.own, ownFrac: CFG.ownFrac, wantEV: j.wantEV, chunk: CFG.workerChunkMs,
+        pkey: viaPonder ? j.pkey : null, owner: spec.owner });
     });
   }
   /* main-thread fallback: the same loop as the worker's, in slices of at most sliceMs (one iteration can be longer) */
@@ -228,7 +329,16 @@
   }
   async function solveAsync(spec, three, j) {
     if (mode === 'worker' && wReady) await wReady;
-    var r = mode === 'worker' && worker ? await workerSolve(spec, three, j) : await sliceSolve(spec, three, j);
+    var pe = PON && pw && j.pkey && !three ? preg[j.pkey] : null, r = null;
+    if (pe && pe.owner === spec.owner) { // M2: this bot pondered exactly this solve: continue it in the ponder worker
+      delete preg[j.pkey];
+      r = await workerSolve(spec, three, j, true);
+      if (r) { if (pe.kind === 'obs') PST.hitObs++; else { PST.hitDec++; PST.ponderIt += r.pt || 0; } return r; }
+      if (now() >= j.hard) return null;
+    } else if (PON && j.dec) PST.decMiss++;
+    // pondering pauses while a real solve runs elsewhere, so it never takes CPU from a live decision
+    holdPonder(1);
+    try { r = mode === 'worker' && worker ? await workerSolve(spec, three, j) : await sliceSolve(spec, three, j); } finally { holdPonder(-1); }
     if (r === null && mode === 'slice' && now() < j.hard) r = await sliceSolve(spec, three, j); // the worker died mid-solve
     return r;
   }
@@ -244,6 +354,17 @@
     spec.ranges.forEach(function (r, q) { if (r) for (var k = q; k < r.length; k += 5) sum += r[k] * (k + 1); });
     return s + '|' + sum;
   }
+  /* M2: fingerprint of the WHOLE spec (fp plus a hash of every range / gadget weight and the remaining tree fields): the
+     key under which a pondered solve is matched, so a hit is always a solve of the identical spec */
+  var hbuf = new Float32Array(1), hbits = new Uint32Array(hbuf.buffer);
+  function hashArr(h, a) { if (!a) return Math.imul(h ^ 0x9e37, 16777619) >>> 0; for (var i = 0; i < a.length; i++) { hbuf[0] = a[i]; h = Math.imul(h ^ hbits[0], 16777619) >>> 0; } return h; }
+  function pkeyOf(spec, f) {
+    var h = 2166136261 >>> 0;
+    (spec.ranges || []).forEach(function (r) { h = hashArr(h, r); });
+    if (spec.gadget) { h = hashArr(h, spec.gadget.alt); h = hashArr(h, spec.gadget.e || null); }
+    var rest = [spec.lastRaise, spec.raises, spec.checked, spec.noRaise, spec.maxHands, spec.resid, spec.flopRunouts, spec.bb, spec.rootSizes || null, spec.owner, spec.iters];
+    return f + '#' + (h >>> 0).toString(36) + '#' + JSON.stringify(rest);
+  }
   P.Solver.provider = function (spec, three) {
     var c = cur;
     if (!c) return null;
@@ -251,7 +372,7 @@
     if (hit && hit.fp === f) return hit.sol;
     if (hit) c.cache.length = k; // the call diverged from the dry run (should not happen): recompute from here
     if (c.final) { c.syncMiss = (c.syncMiss || 0) + 1; return null; } // inside a real Game.apply: solve here, synchronously
-    c.miss = { spec: spec, three: three, k: k, fp: f };
+    c.miss = { spec: spec, three: three, k: k, fp: f, pkey: PON && !three ? pkeyOf(spec, f) : null, stage: c.stage || null };
     throw NEED;
   };
   async function drive(ctx, fn, plan) {
@@ -262,10 +383,11 @@
       if (!err) return { ok: true, out: out };
       if (err !== NEED) throw err;
       var m = ctx.miss, j = plan(ctx, m), t0 = now();
+      j.pkey = m.pkey; j.dec = ctx.phase === 'decide' && !m.three;
       var sol = await solveAsync(m.spec, m.three, j);
       if (ctx.alive && !ctx.alive()) return { ok: false };
       ctx.cache[m.k] = { fp: m.fp, sol: sol || empty(m.three) };
-      ctx.solves.push({ it: sol ? sol.t : 0, ms: now() - t0, run: sol ? Math.round(sol.ms) : 0, build: sol ? sol.buildMs : 0, three: m.three,
+      ctx.solves.push({ it: sol ? sol.t : 0, pt: sol && sol.pt ? sol.pt : 0, pond: sol && sol.pondered ? sol.pondered : undefined, ms: now() - t0, run: sol ? Math.round(sol.ms) : 0, build: sol ? sol.buildMs : 0, three: m.three,
         forced: !!(m.spec.must && m.spec.must.some(function (x) { return x >= 0; })), empty: !sol, street: m.spec.board.length - 2 });
     }
   }
@@ -329,6 +451,131 @@
       if (p.ctx.syncMiss) console.warn('COMPUTE: ' + p.ctx.syncMiss + ' observation solve(s) missed the prefetch');
     }
   }
+  /* ------------------------------------------------------------------ M2 pondering (main side) */
+  function cloneView(v) { return typeof structuredClone === 'function' ? structuredClone(v) : JSON.parse(JSON.stringify(v)); }
+  function cloneTracker(tr) {
+    var t = Object.create(Object.getPrototypeOf(tr)), k;
+    for (k in tr) if (Object.prototype.hasOwnProperty.call(tr, k)) t[k] = tr[k];
+    t.w = tr.w.map(function (a) { return Float32Array.from(a); });
+    return t;
+  }
+  function cloneStore(S) {
+    var o = {}, k;
+    for (k in S) o[k] = S[k];
+    if (S.prof) { o.prof = {}; for (k in S.prof) o.prof[k] = S.prof[k]; }
+    if (S.hand) {
+      var hb = {}; for (k in S.hand) hb[k] = S.hand[k];
+      if (hb.b) hb.b = hb.b.map(function (w) { return w ? Float32Array.from(w) : w; });
+      ['sigs', 'gifts'].forEach(function (a) { if (hb[a]) hb[a] = hb[a].slice(); });
+      o.hand = hb;
+    }
+    return o;
+  }
+  /* the Elite bot's own view (Game.eliteView) on private copies: its seat view, store, tracker and RNG; nothing else */
+  function hypoView(game, E) {
+    var view = game.seatView(E), W = game.worldFor(E, view), W2 = {}, k;
+    for (k in W) W2[k] = W[k];
+    W2.tracker = cloneTracker(W.tracker); W2.elite = cloneStore(W.elite || {});
+    return { seat: E, bot: game.bots[E], state: cloneView(view), world: function () { return W2; }, tracker: W2.tracker, aiRng: new P.RNG(game.aiRng.s),
+      trialScale: game.trialScale, botSeed: game._botSeed(E), bench: null };
+  }
+  /* public candidate actions of `actor` that keep the betting round going with E to act next */
+  function raiseStep(bb) { var half = bb / 2, best = 1; for (var p = 1; p <= half; p *= 10) [1, 2, 2.5, 5].forEach(function (m) { var v = m * p; if (v <= half && v === Math.round(v) && v > best) best = v; }); return best; }
+  function hypoActions(game, actor, E) {
+    var En = P.Engine, st = game.state, L = En.legal(st), out = [], seen = {};
+    if (!L || L.seat !== actor) return out;
+    function add(a) {
+      var key = a.type + (a.to || ''); if (seen[key]) return; seen[key] = 1;
+      try {
+        var s2 = cloneView(game.seatView(E));
+        if (!En.act(s2, a)) return;
+        var h2 = s2.hand;
+        if (!h2.done && h2.street === st.hand.street && h2.toAct === E) out.push(a);
+      } catch (e) { /* would deal a card: not pondered */ }
+    }
+    if (L.canCheck) add({ type: 'check' });
+    if (L.canRaise) {
+      var RS = raiseStep(st.bb), potAfterCall = L.pot + L.toCall;
+      [0.75, 0.5, 1].forEach(function (f) { // the table's preset buttons (ui.js preset / snapRaise)
+        var v = Math.round((L.currentBet + f * potAfterCall) / RS) * RS;
+        add({ type: 'raise', to: v >= L.maxTo ? L.maxTo : v <= L.minTo ? L.minTo : v });
+      });
+      add({ type: 'raise', to: L.minTo }); add({ type: 'raise', to: L.maxTo });
+    }
+    return out;
+  }
+  /* one branch: E's observation hook for action a, the action on the copy, E's belief update and decision (dry run) */
+  function hypoRun(game, E, a, ctx) {
+    var V = hypoView(game, E), street = V.state.hand.street;
+    ctx.stage = 'obs';
+    var pend = P.Elite.preAct(V, a);
+    if (!P.Engine.act(V.state, a)) return null;
+    V.tracker.sync(V.state);
+    ctx.stage = 'dec';
+    P.Elite.postAct(V, pend);
+    var h1 = V.state.hand;
+    if (h1.done || h1.toAct !== E || h1.street !== street) return null;
+    return P.Elite.decide(game.bots[E], V);
+  }
+  function ponderObs(m, E, tag, prio) {
+    if (pobs[m.pkey]) return Promise.resolve(pobs[m.pkey]);
+    return new Promise(function (resolve) {
+      var done = false, fin = function (r) { if (done) return; done = true; var sol = r ? new Remote(r, m.spec) : null; if (sol) { pobs[m.pkey] = sol; PST.obsPondered++; } resolve(sol); };
+      pwait[m.pkey] = fin;
+      setTimeout(function () { if (pwait[m.pkey] === fin) delete pwait[m.pkey]; fin(null); }, CFG.ponderObsWaitMs);
+      preg[m.pkey] = { owner: E, kind: 'obs', tag: tag };
+      pw.postMessage({ cmd: 'ponder', key: m.pkey, owner: E, kind: 'obs', tag: tag, prio: prio, spec: wire(m.spec), rng: m.spec.rng ? m.spec.rng.s : null,
+        iters: m.spec.iters || 200, ms: m.spec.msBudget || 400, minIt: m.spec.msBudget ? 9 : 1, wantEV: true, chunk: CFG.workerChunkMs, max: CFG.ponderMax });
+    });
+  }
+  async function branch(game, E, a, prio, tok, tag) {
+    var ctx = { phase: 'ponder', cache: [], solves: [], stage: null };
+    PST.branches++;
+    for (var guard = 0; guard < 4; guard++) {
+      ctx.k = 0; ctx.miss = null; cur = ctx;
+      var err = null;
+      try { hypoRun(game, E, a, ctx); } catch (e) { err = e; } finally { cur = null; }
+      if (err !== NEED) { if (err && PERF) console.warn('COMPUTE ponder branch failed: ' + (err.stack || err)); return; }
+      var m = ctx.miss;
+      if (!m.pkey || m.three) return;
+      if (m.stage === 'dec') {
+        if (!preg[m.pkey]) {
+          var dt = { hand: tag.hand, idx: tag.idx + 1 };
+          preg[m.pkey] = { owner: E, kind: 'dec', tag: dt }; PST.decPondered++;
+          pw.postMessage({ cmd: 'ponder', key: m.pkey, owner: E, kind: 'dec', tag: dt, prio: prio, spec: wire(m.spec), rng: m.spec.rng ? m.spec.rng.s : null,
+            iters: CFG.iterMax, ms: 0, minIt: 1, wantEV: !!m.spec.wantEV, chunk: CFG.workerChunkMs, max: CFG.ponderMax });
+        }
+        return;
+      }
+      if (tok !== ptok) return;
+      var sol = await ponderObs(m, E, tag, prio);
+      if (!sol) return;
+      ctx.cache[m.k] = { fp: m.fp, sol: sol };
+    }
+  }
+  /* the seat `actor` starts thinking: every Elite opponent of it (heads-up pot) ponders its own next decision */
+  async function ponder(game, actor) {
+    if (!PON || !pw || !active()) return;
+    var h = game.state.hand;
+    if (!h || h.done || h.street === 0 || !P.Elite) return;
+    var tok = ++ptok, tag = { hand: h.id, idx: h.actions.length };
+    pw.postMessage({ cmd: 'pdrop', hand: tag.hand, idx: tag.idx });
+    Object.keys(preg).forEach(function (k) { var e = preg[k]; if (e.tag.hand !== tag.hand || e.tag.idx < tag.idx) delete preg[k]; });
+    Object.keys(pobs).forEach(function (k) { if (!preg[k]) delete pobs[k]; });
+    var live = liveSeats(h);
+    if (live.length !== 2) return;
+    var E = live[0] === actor ? live[1] : live[0];
+    if (E === actor || !isElite(game, E)) return;
+    if (wReady) await wReady;
+    var acts = hypoActions(game, actor, E);
+    for (var i = 0; i < acts.length; i++) {
+      if (tok !== ptok || !PON || game.state.hand !== h || h.actions.length !== tag.idx) return;
+      await branch(game, E, acts[i], acts.length - i, tok, tag);
+      await new Promise(function (r) { yieldMain(r); });
+    }
+  }
+  function ponderStop() { ptok++; }
+
   /* bot thinking window (for the long-task log) */
   function thinking(on) {
     var t = performance.now();
@@ -352,5 +599,6 @@
 
   if (mode === 'worker') startWorker(); else console.log('COMPUTE mode=' + mode + ' (' + modeWhy + ')');
   P.Compute = { CFG: CFG, decideBot: decideBot, prefetchApply: prefetchApply, apply: apply, thinking: thinking,
+    ponder: ponder, ponderStop: ponderStop, ponderStats: function () { return PST; }, pondering: function () { return PON; },
     mode: function () { return mode; }, active: active, _solve: solveAsync }; // _solve: tests only
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));
