@@ -51,8 +51,9 @@
   /* M0 fixes: all-in is a bet/raise option only when it is a sensible size: the chips it adds beyond a call are at most
      JAM_MAX x the pot after that call (bet: x the pot), or a listed size already rounds up to it (>= 0.67 of the stack).
      Before, it was always offered, and at 200bb Elite shoved 50-100x the pot (199bb into 2bb). Calling an all-in is
-     always possible. spec.jamMax overrides (Infinity = the old tree); threshold chosen by sim/bench/diag/allin_spr.js. */
-  var JAM_MAX = 8;
+     always possible. spec.jamMax overrides (Infinity = the old tree); threshold chosen by sim/bench/diag/allin_spr.js:
+     8-12 match the old tree up to SPR 12 and beat it at SPR 40; 12 keeps every 20bb heads-up tree identical (SPR <= 9.5). */
+  var JAM_MAX = 12;
   var ROUND = 5;
   /* continuation ("blueprint") model at k4 leaves: on each run-out, a hand's strength q is its equity on the final
      board against the other player's root range; the first player bets beta*pot with value hands (q above vThr) and
