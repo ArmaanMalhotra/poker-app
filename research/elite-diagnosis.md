@@ -1691,3 +1691,106 @@ Fold frequencies below are over both variants unless noted. The two variants sha
 - Then the 100bb iso-vs-jam preflop node.
 
 Raw outputs, plus `agg.py` and `freq.py`, are in the session scratchpad (`m0/`). They are not kept in the repo.
+
+# M2 speed and pondering (2026-11-26)
+
+Branch `m2-speed`, not merged or deployed. Roadmap §3 M2 (G2). Pure JS, no WebAssembly.
+
+## 1. Solver speed
+
+### Where the time goes
+- jsc profile of 48 captured real heads-up specs (20bb and 100bb, flop/turn/river, decision / forced / observation, with and without the gadget and locks), 40 iterations each: `leafVals` (k4 leaves) **65%**, `share` (showdowns and the 20bb check-down leaf) **25%**, everything else (compat, regret updates, strategies, locks) under 10%. V8 (headless Chrome) gives the same split: leafVals 54%, share 25%.
+- The showdown was already an O(n) sorted-strength sweep (check from the roadmap: done since Stage 1). There is no algorithmic slack left in the sweep itself.
+
+### The big one in JSC: object-shape instability
+- Running specs **in sequence in one process** (as the long-lived worker, and the jsc bench, do) was up to **12× slower per spec** than running the same spec alone (spec "hu20 decide b3 eq": 172 ms alone, 2069 ms after five other specs).
+- Cause (`--printEachOSRExit`): thousands of `BadCache` speculation failures in `share`, `cfr`, `terminal`, `compat`. Tree nodes, Solver instances and run-out objects had different hidden classes depending on the spec (lock or gadget present, `node.ro` added only on some boards, `pol` added lazily, `ms`/`cancelled` added in `run`, ...). After enough re-optimisations JSC gives up and leaves the functions in the baseline tier for the rest of the process.
+- Fix: one node constructor `TN` for every node kind of both trees (all fields present), all Solver / Solver3 instance fields created in a fixed order in the constructor, run-out objects with all fields up front.
+
+### Hot-loop changes
+- `planOf`: per run-out and traverser a cached sweep plan (cards in sorted order, tie-group bounds, same-combo positions), used by `share` and `leafVals` instead of re-deriving groups and double indirection on every call.
+- `leafVals`: opponent channels and win masses interleaved by sorted-list position, per-card sums interleaved (`Sc[3·card + c]`), K = 4 loops unrolled (left-to-right sums kept), traverser branch hoisted, k4 policy tables also stored in each player's sorted-list order (sequential reads).
+- `cfr`: per-node scratch arrays (reach per action, value, current strategy) instead of fresh typed arrays on every visit.
+- Float32 vs Float64: accumulators stay Float64 (changing them would change results); the policy tables stay Float32 (Float64 copies were measured: no gain).
+
+### Exactness
+- Every change performs the same floating-point operations in the same order. Check: the **full** regret and strategy-sum state of every node after a fixed iteration count is **bit-identical** to the old solver on all 52 captured specs (48 HU + 4 three-way), in jsc and in Chrome.
+- Elite det-mode hash (`elite_hash.js`, 4 tables, iteration caps 0.3, 956 actions, 159 solver decisions): **538698ab** on main and on this branch. Non-Elite tier hash: **99d31d41**. Since det mode stops on iteration counts, the det hash does not change.
+
+### Measured speed (iterations per second, same 52 specs, 40 iterations each, all in one process)
+| spec group (n specs) | V8 / Chrome: before → after | JSC / jsc: before → after |
+|---|---|---|
+| 20bb flop, check-down leaf (10) | 232 → 274–277 it/s (×1.19) | 30 → 282 (×9.4, shape fix) |
+| 20bb turn, k4 (7) | 95 → 119–120 (×1.26) | 49 → 120 (×2.4) |
+| 20bb river (7) | 1440–1467 → 1859–1939 (×1.29) | 817 → 2214 (×2.7) |
+| 100bb flop, k4 (10) | 61–64 → 76 (×1.21) | 63 → 82 (×1.30) |
+| 100bb turn, k4 (8) | 71–72 → 92–96 (×1.31) | 76 → 102 (×1.34) |
+| 100bb river (6) | 1248–1289 → 1540–1722 (×1.27) | 1809 → 1658 (×0.92, noise on 133 ms) |
+| 3-way, k4 (4) | 19 → 18–19 (×1.0, not optimised) | 19 → 19 |
+| **all 52** | **110–111 → 134–136 it/s (×1.22; heads-up only ×1.25)** | **61 → 142 it/s (×2.3)** |
+
+V8: two sequential page runs per version (`cb.sh`, `--dump-dom`), Chrome headless, 10-core Apple-silicon laptop with 2 other jsc jobs running. jsc: both versions run at the same time (`cmp.sh`). Per-spec times are best-of within the run; the shared load moves absolute numbers by ±10%, the ratios are stable across repeats.
+
+- In the browser (V8) the gain is **about 1.2×** overall, 1.25–1.3× on the k4-leaf spots that dominate 100bb. The roadmap's ≥2× gate is **not met by the solver core alone**. In JSC (the jsc bench, Safari) the gain is ~2× on mixed workloads, almost all of it from the shape fix.
+- Why not more: the remaining loop is a data-dependent sweep with scatter-adds into per-card sums; without SIMD/threads the scalar JS is close to what the engines produce. WebAssembly was again not attempted (no toolchain; the earlier 1.2–1.5× estimate stands).
+
+## 2. Pondering (js/ai/compute.js, `CFG.ponder`, default on; `?ponder=0` turns it off)
+### What it does
+- **When:** a seat starts thinking (the human's turn, or a bot's turn in `ui.js`) and an Elite bot is its only opponent in a postflop pot. Multi-way pots are not pondered (the 3-way solver is a different code path, and in 3-way pots the "next decision" depends on a third player).
+- **What:** the Elite bot's next decision after each of the opponent's likely actions that keep the betting round going, in this order: check (only when the opponent is first to act), bets/raises at the table's own preset buttons (0.75, 0.5, 1 pot, snapped to the ½-bb grid exactly as `ui.js` does), min-raise and all-in. Calls and checks that close the round are skipped: the next card is not known, and the engine would deal it from the real deck.
+- **How (warm start keyed by the public state fingerprint):** each branch is a dry run, on the main thread, of that bot's own `preAct` → engine action → tracker sync → `postAct` → `decide`, against copies of its own view (seat view, store, tracker, RNG). The solves it needs are sent to a second Web Worker:
+  - the observation solve of the opponent's action gets exactly the budget a live one gets (`spec.iters` / `spec.msBudget`) and is then **frozen**;
+  - the decision solve keeps iterating (up to the 4000 cap) whenever no real solve is running.
+  - When the real action comes, the real requests are matched on `fp` plus a hash of the whole spec (all range and gadget weights, tree fields) and the owner seat. The frozen observation is handed over unchanged, so the bot's beliefs and therefore its decision spec are bit-for-bit the pondered ones; the decision solve then continues from its pondered state for the normal think-time window.
+- **Rules kept:**
+  - Only public information and the bot's own cards: the dry run sees only `game.seatView(E)` and E's own store/tracker copies. No branch deals a card. Each entry carries its owner seat (`spec.owner`, new in elite.js) and is only ever handed to that bot; specs are also seeded per bot.
+  - Think time unchanged: the search window is still fixed by `thinkPlan` when the turn starts. Pondering only changes how many iterations are already done when that window opens.
+  - Pondering **pauses whenever any real solve is running** (`hold` messages), so it never takes CPU from a live decision. The first version did not, and the live-window iterations of misses at 100bb dropped (flop median 84 vs 152 without pondering). With the hold, pondering in practice runs during the human's think time and during bots' idle waits.
+  - No main-thread jank: 0 long tasks ≥ 50 ms in the four 20-minute pondering runs (one 69 ms task at page load in an early run, before any hand).
+- **Side benefit:** a human action that was pondered applies at once (its observation solve is already frozen). 20bb observation prefetch median 224 → 130 ms.
+
+### Measured (headless Chrome, `?autotest=elite&perf=1&thinkscale=1&hthink=3000-10000`, 5 seats, human think time drawn from 3–10 s, 20 minutes per run, the human plays the autotest's preset+nudge sizing)
+
+| | 20bb, ponder off | 20bb, ponder on | 100bb, ponder off | 100bb, ponder on |
+|---|---|---|---|---|
+| heads-up Elite decisions | 87 | 74 | 84 | 100 |
+| pondered (warm) hits | — | 17 (23%) | — | 17 (17%) |
+| iterations on the hits: pondered + live | — | 1226 + 668 = 1894 (**×2.8**) | — | 1104 + 343 = 1447 (**×4.2**) |
+| iterations, all HU decisions: mean / median | 842 / 276 | 1190 / 558 | 691 / 245 | 910 / 266 |
+| sum of iterations / sum of live-window iterations | 1 | **×1.31** | 1 | **×1.26** |
+| long tasks ≥ 50 ms | 0 | 0 | 0 | 0 |
+
+- **Effective-iteration gain: ×2.8–4.2 on the decisions it hits, ×1.26–1.31 over all heads-up decisions.** The between-run on/off comparison (mean +41% at 20bb, +32% at 100bb) agrees but is noisier (different hands).
+- **Why only 17–23% hits:** most heads-up decisions follow a card (Elite out of position at the start of a street) or a bet size that is not a preset (the autotest human nudges half its raises and types custom amounts 30% of the time), and in `autotest=elite` every other bot is an Elite whose own search time is held. A human who uses the preset buttons would see more hits. Rivers often hit the 4000-iteration cap already.
+- **Not done:** next-street pondering (would need to solve the 45–47 possible cards, or approximate warm starts on a different tree), pondering 3-way pots.
+
+## 3. Strength
+- **Method: iteration-cap scaling, not wall clock.** The bench runs in jsc, where the speedup (×2.3) is not the browser's (×1.22), and det mode is what makes paired runs meaningful. Since the new solver is bit-identical at equal iterations, "faster at equal wall time" is exactly "more iterations at the same caps". The target Elite gets `tgtconf=capMul:…` (new det-mode knobs in elite.js, only the target seat), elite-ref keeps its caps.
+- `dup.js ref=elite-ref n=2 caps=0.35 seed=11 hands=25 perdeal=1`, HU, archetypes cycling. At capMul 1 the live Elite plays **identically** to elite-ref (checked: every deal pairs to exactly 0), so each arm's result vs elite-ref **is** the effect of the extra iterations. Deals where nothing differs pair to 0 (only 13% of deals differ).
+- Arms: **speed** = capMul 1.2 (the measured V8 gain, all solves); **speed + pondering** = capMul 1.2 × capMulDec 1.3 on decision solves (≈ the measured ×1.26–1.31 effective-iteration gain of pondering, spread evenly; in the browser it is concentrated on ~20% of decisions at ×2.8–4.2, which this does not model).
+
+| arm | 20bb HU (seed 11) | 100bb HU, seed 11 | 100bb HU, seed 12 | 100bb pooled |
+|---|---|---|---|---|
+| speed (capMul 1.2) vs elite-ref | −1.3 ± 2.7 bb/100 (5,575 deals) | +17.5 ± 11.7 (3,225) | −16.2 ± 16.9 (1,775) | **+5.5 ± 9.6** (5,000) |
+| speed + pondering (×1.2, decisions ×1.56) vs elite-ref | +0.8 ± 2.3 (8,725) | +14.4 ± 16.3 (2,100) | +1.8 ± 16.3 (1,600) | **+8.9 ± 11.6** (3,700) |
+| pondering on top of speed (paired, same deals) | +0.9 ± 2.7 (5,575) | −1.7 ± 17.8 (2,100) | +18.2 ± 17.9 (1,600) | **+6.9 ± 12.7** (3,700) |
+
+(dup + AIVAT, 95% CIs; caps 0.35; one process per arm, ≤ 3 at a time.)
+- **No arm is significant.** All point estimates at 100bb are positive when pooled, 20bb sits at 0. The seed-11 100bb result alone (+17.5, CI excluding 0) did not replicate on seed 12 (−16.2), so it should not be quoted on its own.
+- Expected: 20% more iterations is a small change; at 20bb most of the game is preflop/jam and the postflop solves are cheap. Resolving a few bb/100 at 100bb needs ~5× more deals than one night allows with ≤ 3 processes.
+- Gate (roadmap M2: paired vs elite-ref ≥ 0): consistent with it (no negative estimate outside noise; pooled 100bb +5.5 ± 9.6), not demonstrated significantly. Gate (≥ 2× iterations at equal wall time): met in JSC (×2.3), not by the solver alone in V8 (×1.22); with pondering ×1.22 × 1.26–1.31 ≈ ×1.55–1.6 effective over heads-up browser decisions.
+
+## 4. Tests
+- All 15 `sim/test_*.js` pass (button, elite, engine, eval, learn, misc, p2, pfx, ranges, rising, search, solver, stage1, tablesize, tourney), re-run after the last solver change.
+- Hashes: tier hash **99d31d41**, Elite det hash **538698ab** (= main).
+- Headless Chrome autotests of this worktree (pondering on by default, `perf=1`), uncaught = 0 and JSERROR = 0 in all four:
+
+| query | days | uncaught | compute | ponder hits | long tasks ≥ 50 ms |
+|---|---|---|---|---|---|
+| `?autotest=elite` | 1 | 0 | worker | 6 | 0 |
+| `?autotest=elite&players=9` | 1 | 0 | worker | 1 | 0 |
+| `?autotest=mixed&tourney=1` | 1 | 0 | worker | 0 | 0 |
+| `?autotest=elite&compute=slice` | 1 | 0 | slice (pondering off) | — | 1 (53 ms, during a bot's think: the main-thread fallback, one iteration longer than a slice; pre-existing, not pondering) |
+
+- The four 20-minute pondering A/B runs above: uncaught 0, JSERROR 0, no `ponder off` fallbacks.
+- Scripts (session scratchpad `m2/`, not in the repo): `capture.js` (spec capture), `cbench.js` + `jb.js` / `cb.sh` (jsc / Chrome speed and state-hash bench), `cmp.sh`, `crun.sh` (autotests of this worktree), `plog.py` (PERF log summary), `str.sh` + `sres.py` (strength runs).
