@@ -137,6 +137,12 @@ Sources used for `research/roadmap-world-class.md`. Every item was read from the
   - API sample: https://slumbot.com/sample_api.py
   - Usage terms: https://github.com/ericgjackson/slumbot2019/issues/49 (20–30k hands, one session, ≥ 500 ms between requests)
   - slumbot2019 is MIT-licensed.
+- GTO Wizard Benchmark (client: `sim/bench/ext/gtow.py`, written from the OpenAPI spec only). Checked 2026-11-26.
+  - Site and FAQ: https://benchmark.gtowizard.com. Game "HUNL 200BB" is HU NLHE, blinds 50/100, 200bb stacks reset each hand, scored server-side with AIVAT. Leaderboard ranks by the lower 95% CI bound of AIVAT bb/100.
+  - Caps (FAQ, may change): 10,000 hands/day, 25,000/week, 50,000/month per user and game. Resets at UTC midnight, on Monday, and on the 1st.
+  - Terms: https://benchmark.gtowizard.com/terms. Licence is for benchmarking only. No scraping or systematic querying to extract the strategy, and no training other AIs on benchmark data (§4.1). The agent must act autonomously (§4.2). No rate-limit evasion or excessive load (§5.1). Keep the key secret (§2.2). They may publish the bot's name, rank and hand histories (§3.1). Governed by Czech law.
+  - API: https://researcher.gtowizard.com (Swagger at `/docs`, spec at `/openapi.json`). Header `X-API-Key`. Endpoints: `POST /hands`, `POST /hands/{id}/act`, `GET /hands/in-progress`, `GET /results`, `GET /leaderboard`, `GET /winnings`, `POST /users/request` (key request, approved by email). The reference client says about 20 concurrent hands are allowed; we play one at a time.
+  - Client repo: https://github.com/gtowizard-ai/researcher-api-client. **No licence**, so it was read for the API shape only and no code was copied.
 - ACPC archive: http://www.computerpokercompetition.org.
 - OpenSpiel (Apache-2.0); PokerKit (MIT); RLCard (MIT); PokerRL (MIT).
 - noregrets (MIT, conorarmstrong).
