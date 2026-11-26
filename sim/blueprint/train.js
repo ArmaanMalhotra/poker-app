@@ -11,7 +11,7 @@ load('sim/blueprint/game.js'); load('sim/blueprint/mccfr.js'); load('sim/bluepri
 var P = Poker, C = P.Cards, E = P.Eval, NC = C.NCOMBO;
 var args = {}; arguments.forEach(function (a) { var kv = a.split('='); args[kv[0]] = kv.slice(1).join('='); });
 var STACK = +(args.stack || 20), ABS = args.abs || 'sim/blueprint/data/a50', OUT = args.out || 'sim/blueprint/runs/r' + STACK;
-var SECS = +(args.secs || 0), ITERS = +(args.iters || 0), STATS = +(args.stats || 60), rng = new P.RNG(+(args.seed || 1) * 7919 + 17);
+var CKE = +(args.ck || 0), lastCk = Date.now(), SECS = +(args.secs || 0), ITERS = +(args.iters || 0), STATS = +(args.stats || 60), rng = new P.RNG(+(args.seed || 1) * 7919 + 17);
 var TB = BPTables.load(ABS), nb = TB.nb;
 var G = BPGame.full({ stack: STACK * 50 }, nb);
 var WORKER = args.worker === '1';
@@ -51,6 +51,10 @@ while (true) {
     var el = (Date.now() - T0) / 1000;
     if ((SECS && el >= SECS) || (ITERS && it >= ITERS)) break;
     if ((Date.now() - lastStat) / 1000 >= STATS) stat(false);
+    if (CKE && (Date.now() - lastCk) / 1000 >= CKE) { // periodic checkpoint <out>_<minutes>m
+      lastCk = Date.now(); var lab = OUT + '_' + Math.round(el / 60) + 'm';
+      BPTables.saveCkpt(lab, M, { t: M.t, iters: M.t - t0Iter, stack: STACK, abs: ABS, nb: nb, size: G.size, secs: el, args: args }); print('saved ' + lab);
+    }
   } else if (ITERS && it >= ITERS) break;
 }
 stat(true);

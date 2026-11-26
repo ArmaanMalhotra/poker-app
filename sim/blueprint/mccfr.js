@@ -25,6 +25,7 @@ function BPMC(G, o) {
   this.pruneC = o.pruneC === undefined ? -1e9 : o.pruneC; this.rFloor = o.rFloor === undefined ? -1.03e9 : o.rFloor;
   this.rng = o.rng; this.nodesVisited = 0;
   this.sig = new Float64Array(16 * 64); // per-depth scratch strategy rows
+  this.vb = []; for (var d = 0; d < 64; d++) this.vb.push(new Float64Array(16)); // per-depth action values
   this.bk = [new Int32Array(4), new Int32Array(4)]; // buckets [player][street], set by the deal
   this.res = 0; // showdown: +1 player 0 wins, -1 player 1 wins, 0 tie
 }
@@ -49,7 +50,7 @@ BPMC.prototype.trav = function (n, i, d, prune) {
   if (k === 3) return this.trav(G.kid[G.ka[n]], i, d, prune);
   var p = G.p[n], A = G.nA[n], off = G.off[n] + this.bk[p][G.st[n]] * A, sb = this.strat(off, A, d), sg = this.sig, ka = G.ka[n], a;
   if (p === i) {
-    var vals = new Float64Array(A), v = 0, river = G.st[n] === 3, R = this.R, skip = null;
+    var vals = this.vb[d], v = 0, river = G.st[n] === 3, R = this.R, skip = null;
     for (a = 0; a < A; a++) {
       if (prune && !river && !G.termKid[ka + a] && R[off + a] < this.pruneC) { (skip || (skip = new Uint8Array(A)))[a] = 1; continue; }
       vals[a] = this.trav(G.kid[ka + a], i, d + 1, prune);
