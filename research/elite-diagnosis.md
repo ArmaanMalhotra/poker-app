@@ -1834,7 +1834,33 @@ As in M0, 75-deal runs say nothing about the totals (±200–280). The spot coun
 | 200bb pooled (8 and 12) | | | 2,675 | +0.7 ± 30.2 |
 | 100bb | 12 | 212 | 850 | −43.5 ± 44.1 |
 | 100bb | 8 | 202 | 975 | +2.8 ± 37.3 |
-| **100bb pooled** | | | 1,825 | **−18.8 ± 28.6** |
+| 100bb | 12 | 215 | 1,225 | −7.2 ± 28.4 |
+| 100bb | 12 | 216 | 1,225 | −2.0 ± 32.0 |
+| **100bb pooled (12)** | | | 3,300 | **−14.6 ± 19.5** |
+| 100bb pooled (8 and 12) | | | 4,275 | −10.6 ± 17.3 |
 
 - Neither depth is significant. Against an opponent this close, ±30 bb/100 is what about 2k deals buy at 100–200bb (per-deal AIVAT SD ≈ 6–8 bb); a ±10 answer needs ~20k deals ≈ 15 process-hours.
-- The 100bb point estimate is negative. The only 100bb changes are the HU chart and the jam rule (identical up to SPR 12, so it rarely matters at 100bb). Combined with the new `Eb Or` fold rates above, the HU 100bb chart is the thing to re-check first if more 100bb data confirms it; `CONFIG.pfHUMin` can move the HU-chart switch to >100bb (e.g. 1.2 → only ≥ 120bb) without other changes.
+- The 100bb point estimate is negative but not significant (two more seeds pulled it from −43.5 to −14.6). The only 100bb changes are the HU chart and the jam rule (identical up to SPR 12, so it rarely matters at 100bb). Combined with the new `Eb Or` fold rates above, the HU 100bb chart is the thing to re-check first if more 100bb data confirms it; `CONFIG.pfHUMin` can move the HU-chart switch to >100bb (e.g. 1.2 → only ≥ 120bb) without other changes.
+
+**Slumbot** (200bb HU, `sim/bench/ext/slumbot.py`, `machine` archetype, caps 1, one client at a time; started after the baseline finished). The fixes run used commit b0a3d33 (`JAM_MAX = 8`; 12 only differs at SPR 8–12 nodes) with the HU 200bb chart (2,841 preflop decisions labelled "chart HU 200bb"). Logs: baseline in the main checkout `sim/bench/ext/out/slumbot/baseline.jsonl`, fixes in this worktree's `sim/bench/ext/out/slumbot/fixes.jsonl`.
+
+| Elite bb/100 vs Slumbot | baseline (main, 5,000 hands) | **fixes (3,000 hands)** | difference (unpaired) |
+|---|---|---|---|
+| raw chips | −143.8 ± 81.8 | **−14.0 ± 60.3** | +129.8 ± 101.6 |
+| all-in adjusted | −126.4 ± 64.0 | −6.8 ± 53.8 | +119.6 ± 83.6 |
+| AIVAT-lite (chance only) | −115.6 ± 55.4 | **−6.2 ± 47.8** | +109.4 ± 73.2 |
+| Slumbot server baseline-adj | −0.2 ± 49.8 | −11.4 ± 66.0 | −11.1 ± 82.7 |
+| Elite in BB / SB (raw) | −258.5 / −29.1 | −24.5 / −3.5 | |
+| postflop all-ins to ≥ 190bb | 96 hands | 7 hands | |
+
+- The improvement is significant on raw, all-in-adjusted and AIVAT-lite (all CIs of the difference exclude 0); the BB, which made most of the 199bb-into-2bb shoves, went from −258 to −25.
+- Slumbot's server-side baseline-adjusted number does not move (−0.2 vs −11.4, both ≈ 0). Its definition is Slumbot's own, and it disagrees with the AIVAT-lite estimate on the baseline by 115 bb/100, so it is reported for reference only.
+- Elite is now indistinguishable from break-even against Slumbot (−6 ± 48 AIVAT-lite); T1 (significant win over ≥ 20k hands) is not shown.
+
+### What remains for M1
+
+- BB defence after checking: the Resolve gadget costs 8–9 pp of folding; a less conservative safe re-solve needs blueprint values (gifts) — M1.
+- The new `Eb Or` fold rates (61–64% after betting a limped pot) and the 100bb head-to-head lean (−14.6 ± 19.5): the bet range / c-bet construction at depth needs blueprint continuation leaves and real sizing (M1/M3).
+- Exploiting a 100% limper (iso less, call wider once it shows weak jams): evidence-gated exploitation, M5.
+- The HU charts' postflop model is still the equity-realisation factor; with an M1 postflop blueprint the HU (and n-max) charts should be re-solved against blueprint leaf values.
+- 20bb HU still uses the 5-max chart (SB modelled out of position). A HU 6–70bb ladder is cheap to solve (~6 min per depth) but must pass the 20bb gates first.
