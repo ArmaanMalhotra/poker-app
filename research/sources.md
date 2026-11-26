@@ -111,3 +111,59 @@ PDFs read for numbers: Ganzfried & Sandholm 2011 and 2015, Johanson et al. 2008,
 - GTOkiller, "They Fold 59% on the River. You're Not Barreling Enough." (GG NL100–200, BTN vs BB, 18,639 opportunities): https://gtokiller.com/blog/river-triple-barrel-overfold/ (vendor data, unverified.)
 - Poker Academy, "Timing tells in poker": https://poker.academy/blog/post/the-hidden-power-of-timing-tells (practitioner view; notes its own retracted statistic.)
 - PokerSnowie training manual: https://www.pokersnowie.com/online-manual/training. Poker Scientist practice mode: https://www.poker-scientist.com/features/practice
+
+## Roadmap research (2026-11-25)
+
+Sources used for `research/roadmap-world-class.md`. Every item was read from the web; no code was copied.
+
+**Superhuman NLHE systems**
+- Moravčík et al. (2017), DeepStack, arXiv:1701.01724.
+- Brown & Sandholm (2018), Libratus, *Science* 359:418, doi:10.1126/science.aao1733.
+- Brown, Sandholm & Amos (2018), Modicum / depth-limited solving, arXiv:1805.08195.
+- Brown & Sandholm (2019), Pluribus, *Science* 365:885, doi:10.1126/science.aay2400.
+- Brown et al. (2020), ReBeL, arXiv:2007.13544. Code: facebookresearch/rebel, Apache-2.0, Liar's Dice only.
+- Zarick et al. (2020), Supremus, arXiv:2007.10442.
+- Zhao et al. (2022), AlphaHoldem, AAAI-22.
+- Schmid et al. (2023), Student of Games, arXiv:2112.03178.
+- GTO Wizard AI:
+  - "Crushing a top HUNL poker bot": https://blog.gtowizard.com/crushing-a-top-hunl-poker-bot/
+  - GTO Wizard Benchmark paper: arXiv:2603.23660 (CC BY 4.0).
+  - Benchmark site: https://benchmark.gtowizard.com. Its client repo has no licence, so nothing is copied from it.
+- Obscuro / KLUSS (ICLR 2026), arXiv:2506.01242. Fog-of-war chess, context only.
+- phulin/poker2 (holdem.computer): in-browser WebGPU neural re-solver. **No licence**, so all rights are reserved and it was not read for code.
+
+**Benchmarks and tools**
+- Slumbot (E. Jackson), https://www.slumbot.com.
+  - API sample: https://slumbot.com/sample_api.py
+  - Usage terms: https://github.com/ericgjackson/slumbot2019/issues/49 (20–30k hands, one session, ≥ 500 ms between requests)
+  - slumbot2019 is MIT-licensed.
+- ACPC archive: http://www.computerpokercompetition.org.
+- OpenSpiel (Apache-2.0); PokerKit (MIT); RLCard (MIT); PokerRL (MIT).
+- noregrets (MIT, conorarmstrong).
+- matthewkennedy5/Poker (AGPL-3.0, not used).
+- wasm-postflop / postflop-solver / TexasSolver (AGPL-3.0, not used).
+- LLM poker:
+  - PokerBench, arXiv:2501.08328
+  - PokerSkill, arXiv:2605.30094
+  - Husky Hold'em Bench, https://github.com/NousResearch/huskyholdem-bench (no licence)
+  - PokerNews report on GTO Wizard Benchmark LLM results (2026-04)
+  - Chipzen, "LLMs outscored Slumbot"
+  - PokerBattle.ai (2025)
+
+**Exploitation**
+- Bard, Johanson, Burch & Bowling (2013), Online implicit agent modelling, AAMAS. https://poker.cs.ualberta.ca/publications/AAMAS13-modelling.pdf
+- Ganzfried & Sandholm (2011), DBBR, AAMAS. https://www.cs.cmu.edu/~sandholm/opponentModeling.aamas11.pdf
+- Ganzfried & Sandholm (2012/2015), Safe exploitation.
+- Prime-safe exploitation, arXiv:2307.12338.
+- Johanson, Zinkevich & Bowling (2007), RNR; Johanson & Bowling (2009), DBR; Johanson PhD thesis (2016).
+- Milec, Kubíček & Lisý (AAMAS 2024), CDBR/CDRNR, arXiv:2112.12594.
+- Milec, Kovařík & Lisý (AAMAS 2025), ABD, arXiv:2501.10464.
+- Ganzfried & Sun, Bayesian exploitation, arXiv:1603.03491; multiplayer follow-up, arXiv:2212.06027.
+- Jacob et al. (2022), piKL, arXiv:2112.07544.
+- StratFormer, arXiv:2604.25796; AlphaExploitem, arXiv:2605.09150.
+- GTOkiller population report, GG NL10–50 (vendor data, unaudited): https://gtokiller.com/population-report/gg-nl10-50/
+- GTO Wizard blog, "The biggest failure of modern poker theory".
+
+**Data**
+- PHH dataset (uoftcprg): https://github.com/uoftcprg/phh-dataset; Zenodo https://zenodo.org/records/13997158 (CC BY 4.0; credited as in elite-v2.md §6).
+- IRC Poker Database (U. Alberta): no licence stated, not used.
