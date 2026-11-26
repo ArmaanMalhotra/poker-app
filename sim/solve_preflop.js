@@ -11,7 +11,7 @@
    facing an open: fold/call/3-bet/jam (squeezes size up per caller); facing a 3-bet: fold/call/4-bet/jam;
    facing a 4-bet: fold/call/jam; at most 3 players see a flop; non-all-in raises only while they are < 42% of
    the stack.  usage: jsc sim/solve_preflop.js -- stack=20 ante=0 iters=4000000 seed=1 > /tmp/pf_20_0.json
-   Stage 2.1: n=<seats> (default 5; 6..10 = n-max tree: seats 0..n-3 open-raise/jam, n-2 = SB, n-1 = BB; n=5 output is
+   Stage 2.1: n=<seats> (default 5; 2 = heads-up (M0 fixes: SB in position postflop); 6..10 = n-max tree: seats 0..n-3 open-raise/jam, n-2 = SB, n-1 = BB; n=5 output is
    bit-identical to the original 5-max solver) and br=<deals> (after solving, a sampled best response against the
    average strategy, per seat: in-sample and held-out gain in bb/hand; written to out.br). */
 ['js/core/rng.js', 'js/core/cards.js', 'js/ai/preflop_data.js'].forEach(function (f) { load(f); });
@@ -32,11 +32,16 @@ var OPEN = S <= 12 ? 2.0 : S <= 25 ? 2.1 : S <= 45 ? 2.3 : 2.5;
 var OC = +(args.oc || 0), OOP = args.oop !== undefined ? +args.oop : 0.12;
 if (args.open && S > 45) OPEN = +args.open;
 var SB_OPEN = S <= 15 ? 2.5 : 3.0, ISO = S <= 15 ? 3.0 : 3.5;
+// M0 fixes: sbopen=<bb> / iso=<bb> override the SB open / BB iso-raise sizes (heads-up charts; default sizes unchanged)
+if (args.sbopen) SB_OPEN = +args.sbopen;
+if (args.iso) ISO = +args.iso;
 var RAISE_CAP = 0.42;
 var KAPPA = +(args.kappa || 1.15), SPRD = +(args.sprd || 3.5); // how strongly realisation tracks equity // non-all-in raises allowed while raise-to < 42% of stack
 var SBi = NP - 2, BBi = NP - 1;
 // postflop order: SB, BB, UTG, CO, BTN
 var POST = []; for (var ps = 0; ps < NP; ps++) POST.push(ps < SBi ? ps + 2 : ps - SBi); // POST[seat] = postflop acting index (higher = later = more in position); n=5: [2,3,4,0,1]
+// M0 fixes: heads-up (n=2) the SB is the button and acts last postflop (the n-max formula would put it first)
+if (NP === 2) POST = [1, 0];
 
 // ---- realisation factor per class
 var HF = new Float32Array(169);
