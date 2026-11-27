@@ -318,6 +318,31 @@ Aggregate throughput peaks at about 3 processes. **Conclusion:**
 - Extra processes are for other configurations (depths, bucket counts) or seed-spread checks, not for speeding up one blueprint.
 - Real data-parallel speed-up would need shared-memory threads (not available in jsc) or a native trainer.
 
+### 6.8 Powered paired test: blueprint leaves vs shipped leaves (2026-11-26/27)
+
+**Setup.**
+- Blueprint: `on20`, 20bb heads-up, 100/100/100 buckets, 3 independent seeds × 2.0B iterations averaged (`overnight.sh`). Leaf table with 4× samples.
+- Arm A: Elite with `cfg=bpLeaf:true` (blueprint leaves on flops only; turns keep k4).
+- Arm B: Elite as shipped.
+- Both against elite-ref, 20bb HU, caps 0.35, deterministic, AIVAT-lite, both seats, the same deals in both arms. The 95% CI is over paired deals.
+- New deal seeds 601-653 (500 deals each; `pair20k.sh`, 4 processes, 22:46-06:54), reported separately from the first 3,000 deals (seeds 501-503, from `overnight.sh`).
+
+| deals per arm | A (bp leaves) | B (shipped) | **A − B (paired)** | 95% CI |
+|---|---|---|---|---|
+| first 3,000 (seeds 501-503) | +3.07 ± 5.18 | +0.26 ± 2.76 | +2.80 ± 5.88 | includes 0 |
+| **new 26,500 (seeds 601-653)** | +4.38 ± 1.67 | −0.96 ± 1.02 | **+5.33 ± 1.94** | **excludes 0** |
+| **pooled 29,500** | +4.24 ± 1.59 | −0.83 ± 0.96 | **+5.08 ± 1.84** | **excludes 0** |
+
+**Reading.** Blueprint continuation leaves on flops are worth about **+5 bb/100 against elite-ref at 20bb HU** (pooled 95% CI +3.2 to +6.9). This is the first significant bb/100 gain from M1. The shipped arm is about 0 against elite-ref, as it should be (it is nearly the same bot).
+
+**Caveats.**
+- One opponent (elite-ref), one depth (20bb), one table size (HU), bench iteration caps.
+- The leaf only affects flops; turns use k4.
+- Not yet checked: LBR safety, other opponents, the browser (worker wiring, flop bucketing cost), 100/200bb.
+- The result is for this specific `on20` table; another blueprint or leaf table needs its own test.
+
+Summary file: `sim/blueprint/runs/on20_pair20k_summary.txt` (`pair20k_sum.py`).
+
 ## 7. Projections for full runs
 
 **Basis (all measured on this laptop).**
