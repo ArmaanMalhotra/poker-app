@@ -72,6 +72,7 @@
     self.onmessage = function (e) {
       var m = e.data;
       if (m.cmd === 'ping') { self.postMessage({ id: m.id, pong: 1 }); return; }
+      if (m.cmd === 'bp') { if (P.BPLeaf) P.BPLeaf.register(m.data); return; } // M1: a blueprint leaf table (decoded on the main thread)
       if (m.cmd === 'ponder') { addPonder(m); return; }
       if (m.cmd === 'pdrop') { dropPonder(m); return; }
       if (m.cmd === 'hold') { held = !!m.on; if (!held) pump(); return; } // a real solve runs in the other worker
@@ -182,6 +183,7 @@
   function workerSource() {
     var S = P.SRC || {}, names = ['rng', 'cards', 'evaluator', 'equity', 'solver'];
     names.forEach(function (n) { if (typeof S[n] !== 'function') throw new Error('module source missing: ' + n); });
+    if (typeof S.bpabs === 'function' && typeof S.bpleaf === 'function') names = names.concat(['bpabs', 'bpleaf']); // M1 (code only; tables arrive by message)
     return 'self.Poker = {};\n' + names.map(function (n) { return '(' + S[n].toString() + ')(self.Poker);'; }).join('\n') +
       '\n(' + workerMain.toString() + ')(self.Poker);\n';
   }
@@ -224,6 +226,13 @@
       try { pw = new Worker(url); pw.onmessage = onWorkerMsg; pw.onerror = function (e) { ponderOff('ponder worker error: ' + (e && e.message)); }; }
       catch (e2) { ponderOff('no ponder worker: ' + e2.message); }
     }
+    // M1: every blueprint leaf table the page registers (js/ai/bp/, loaded on demand by elite.js) goes to both workers, before
+    // any solve that uses it (elite.js only picks leaf 'bp' once the table is registered here, and messages arrive in order)
+    if (P.BPLeaf && P.BPLeaf.listen) P.BPLeaf.listen(function (w) {
+      var t0 = now();
+      [worker, pw].forEach(function (W) { if (W) try { W.postMessage({ cmd: 'bp', data: w }); } catch (e) { console.warn('COMPUTE: blueprint table not sent: ' + e.message); } });
+      if (PERF) console.log('PERFBP ' + JSON.stringify({ stack: w.stack, post: now() - t0 }));
+    });
     wReady = new Promise(function (res) {
       var id = nextId++;
       jobs[id] = { ping: function (ok) { if (ok) console.log('COMPUTE mode=worker (' + location.protocol + ')'); res(ok); } };
@@ -388,7 +397,7 @@
       if (ctx.alive && !ctx.alive()) return { ok: false };
       ctx.cache[m.k] = { fp: m.fp, sol: sol || empty(m.three) };
       ctx.solves.push({ it: sol ? sol.t : 0, pt: sol && sol.pt ? sol.pt : 0, pond: sol && sol.pondered ? sol.pondered : undefined, ms: now() - t0, run: sol ? Math.round(sol.ms) : 0, build: sol ? sol.buildMs : 0, three: m.three,
-        forced: !!(m.spec.must && m.spec.must.some(function (x) { return x >= 0; })), empty: !sol, street: m.spec.board.length - 2 });
+        forced: !!(m.spec.must && m.spec.must.some(function (x) { return x >= 0; })), empty: !sol, street: m.spec.board.length - 2, leaf: m.three ? undefined : m.spec.leaf });
     }
   }
   function liveSeats(h) { var o = []; for (var i = 0; i < h.p.length; i++) if (h.p[i].inHand && !h.p[i].folded) o.push(i); return o; }

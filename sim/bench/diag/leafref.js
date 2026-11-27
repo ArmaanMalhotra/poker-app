@@ -19,6 +19,13 @@
    Output: "LR {...}" lines. */
 load('sim/bench/diag/common.js');
 var A = DX.args, P = DX.loadAll(), S = P.Solver;
+// M1: bp=<leafgen json> [bpabs=<abstraction dir>] adds candidate bp_cap (blueprint continuation leaves, same iterations)
+if (A.bp) {
+  load('js/ai/bpabs.js'); load('js/ai/bpleaf.js'); load('sim/blueprint/tables.js');
+  var BPT = BPTables.load(A.bpabs || 'sim/blueprint/data/a50', true);
+  P.BPAbs.data = BPT.data; P.BPLeaf.lookup = function (b) { return b.length === 5 ? P.BPAbs.bucketsOf(b, BPT.data) : BPT.bucketsOf(b); };
+  P.BPLeaf.register(JSON.parse(read(A.bp)));
+}
 var N = +(A.n || 5), DEPTH = +(A.depth || 20), HANDS = +(A.hands || 300), SPOTS = +(A.spots || 8), MH = +(A.mh || 120), REFIT = +(A.refit || 300);
 var TN = +(A.tn || 5), RN = +(A.rn || 5), SCALE = +(A.scale || 0.35), STREETS = (A.streets || '1,2').split(',').map(Number), CAND = (A.cand || 'eq_cap,k4_cap,k4_t,dl_t').split(',');
 var CAPS = P.Elite.CONFIG.iterCap.decide, LATER = { bet: [0.5, 1.0], raise: [3.0] };
@@ -69,6 +76,7 @@ function heroBR(s, hero) { var b = s.br(s.tree.root, hero, s.H[1 - hero].w), v =
     function run(name, o, iters, ms) { var s = mk(spec, o); var t1 = Date.now(); s.run(iters, ms); s.wall = Date.now() - t1; cands[name] = s; return s; }
     var eqc = run('eq_cap', { leaf: 'eq' }, cap, 0);
     if (CAND.indexOf('k4_cap') >= 0 || CAND.indexOf('dl_t') >= 0) run('k4_cap', { leaf: 'k4' }, cap, 0);
+    if (CAND.indexOf('bp_cap') >= 0) run('bp_cap', { leaf: 'bp', bpStack: DEPTH }, cap, 0);
     if (CAND.indexOf('k4_t') >= 0) run('k4_t', { leaf: 'k4' }, 100000, Math.max(5, eqc.wall));
     if (CAND.indexOf('dl_t') >= 0) run('dl_t', street === 2 ? { leaf: 'eq', depth: 1, chanceN: { 3: RN }, sizesBy: { 3: LATER } } : { leaf: 'k4', depth: 1, chanceN: { 2: TN }, sizesBy: { 2: LATER } }, 100000, Math.max(5, cands.k4_cap.wall));
     if (A.conv === '1') { run('eq_conv', { leaf: 'eq' }, 600, 0); run('k4_conv', { leaf: 'k4' }, 600, 0); }

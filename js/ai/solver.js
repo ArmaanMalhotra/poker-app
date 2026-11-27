@@ -251,6 +251,7 @@
     this.fo = 0; this.live = null; this.cur = false;
     this.ro = null; this.reg = null; this.sum = null; this.lreg = null; this.lsum = null; this.fixed = null;
     this.bx = null; this.bv = null; this.bs = null; // (M2: per-node scratch of Solver.cfr: reach per action, value, strategy)
+    this.bpT = null; // (M1: blueprint-leaf table of an 'L' node, solver leaf 'bp')
   }
   function rnd(x) { return Math.round(x / ROUND) * ROUND; }
   function streetOf(len) { return len === 3 ? 1 : len === 4 ? 2 : 3; }
@@ -266,7 +267,7 @@
       return (spec.sizesBy && spec.sizesBy[street]) || SIZES[street];
     }
     function endStreet(X, b, s) {
-      if (X.street === 3 || s[0] === 0 || s[1] === 0 || (X.d <= 0 && leafMode !== 'k4')) { counts.eq++; return new TN('s', -1, b, s, X.pc, X.board); }
+      if (X.street === 3 || s[0] === 0 || s[1] === 0 || (X.d <= 0 && leafMode !== 'k4' && leafMode !== 'bp')) { counts.eq++; return new TN('s', -1, b, s, X.pc, X.board); }
       if (X.d <= 0) { counts.L++; return new TN('L', -1, b, s, X.pc, X.board); }
       return chance(X, b, s);
     }
@@ -379,12 +380,15 @@
     var rootKey = boardKey(spec.board), cache = {};
     // hands of each player containing each card (zeroed below a chance node)
     this.cardHands = H.map(function (Hq) { var lists = []; for (var c = 0; c < 52; c++) lists.push([]); for (var hh = 0; hh < Hq.n; hh++) { lists[Hq.c1[hh]].push(hh); lists[Hq.c2[hh]].push(hh); } return lists.map(function (l) { return Int16Array.from(l); }); });
+    // M1 blueprint leaves (leaf 'bp', research/m1-blueprint-design.md §5): null unless a table is registered (P.BPLeaf);
+    // then every 'L' node is valued by bpLeafVals instead of the CONT heuristic (no policy tables needed)
+    this.bpl = spec.leaf === 'bp' ? bpInit(spec, H) : null;
     eachNode(this.tree.root, function (node) {
       if ((node.t === 's' || node.t === 'L') && node.board && boardKey(node.board) !== rootKey) {
         var key = boardKey(node.board);
         node.ro = cache[key] || (cache[key] = buildRunouts(node.board, H, 0, null));
       }
-      if (node.t === 'L') ensurePol(node.ro || self.ro, H);
+      if (node.t === 'L' && !self.bpl) ensurePol(node.ro || self.ro, H);
     });
     // safe re-solving gadget in front of player gp's root range
     if (spec.gadget) {
@@ -625,6 +629,7 @@
      (1-b0)c0), one sorted sweep gives W (win mass, half ties) and C (compatible mass) of all three channels; the
      traverser's value is then linear in (W0..2, C0..2) with its own b, c as coefficients. Pooled over run-outs. */
   Solver.prototype.leafVals = function (node, i, rO, avgOpp) {
+    if (this.bpl) return this.bpLeafVals(node, i, rO, avgOpp);
     var o = 1 - i, Hi = this.H[i], Ho = this.H[o], ni = Hi.n, K = KL, sm = this.same[i];
     var pc = node.pc !== undefined ? node.pc : this.potCommon;
     var T = pc + node.b[0] + node.b[1], E2 = Math.min(node.s[0], node.s[1]), jam = E2 <= CONT.jamSpr * T, cls = jam ? 8 : 0;
@@ -700,6 +705,55 @@
     }
     return out;
   };
+  /* M1 blueprint leaf: value of the traverser's four continuations (blueprint, fold-, call-, raise-biased) against the
+     opponent's leaf mix = exact check-down equity over the run-outs (as the 'eq' leaf) plus the blueprint's betting
+     correction D[j][m][b_i][b_o] (pot units, by the two hands' street buckets; sim/blueprint/leafgen.js), linear in the
+     opponent's reach per bucket and continuation (card removal of the correction term: scaled by compatible mass). */
+  Solver.prototype.bpLeafVals = function (node, i, rO, avgOpp) {
+    var o = 1 - i, Hi = this.H[i], ni = Hi.n, no = this.H[o].n, K = KL, BP = this.bpl, h, j, m, b;
+    var pc = node.pc !== undefined ? node.pc : this.potCommon, T = pc + node.b[0] + node.b[1], E2 = Math.min(node.s[0], node.s[1]);
+    var tab = node.bpT || (node.bpT = P.BPLeaf.table(BP.stack, streetOf(node.board.length), E2 / T));
+    var bk = BP.bk(node.board), bi = bk[i], bo = bk[o], B = tab.B, D = tab.D, BB2 = B * B;
+    var so = this.leafStrat(node, o, avgOpp), Mo = new Float64Array(K * B), tot = 0, x, ob;
+    for (h = 0; h < no; h++) {
+      x = rO[h]; if (x === 0) continue; ob = bo[h]; if (ob < 0) continue;
+      tot += x; for (m = 0; m < K; m++) Mo[m * B + ob] += x * so[h * K + m];
+    }
+    var W = new Float64Array(K * B), seen = new Uint8Array(B);
+    for (h = 0; h < ni; h++) {
+      var bh = bi[h]; if (bh < 0 || seen[bh]) continue; seen[bh] = 1;
+      for (j = 0; j < K; j++) {
+        var acc = 0;
+        for (m = 0; m < K; m++) {
+          var mo = m * B;
+          if (i === 0) { var r0 = (j * 4 + m) * BB2 + bh * B; for (b = 0; b < B; b++) acc += D[r0 + b] * Mo[mo + b]; }
+          else { var r1 = (m * 4 + j) * BB2 + bh; for (b = 0; b < B; b++) acc -= D[r1 + b * B] * Mo[mo + b]; }
+        }
+        W[j * B + bh] = acc;
+      }
+    }
+    var eq = this.share(i, rO, node.ro), cm = this.compat(i, rO), base = node.s[i] - this.s0[i], out = [];
+    for (j = 0; j < K; j++) {
+      var arr = new Float64Array(ni);
+      for (h = 0; h < ni; h++) { var bb = bi[h], v = cm[h] * (base + T * eq[h]); if (bb >= 0 && tot > 0) v += T * cm[h] / tot * W[j * B + bb]; arr[h] = v; }
+      out.push(arr);
+    }
+    return out;
+  };
+  /* blueprint-leaf state of a solve: the blueprint depth used (spec.bpStack, else the effective stack at the root in bb) and
+     the hands' buckets per leaf board; null (k4 heuristic leaves) when no table is registered */
+  function bpInit(spec, H) {
+    var BL = P.BPLeaf, bb = spec.bb || 50;
+    if (!BL || !BL.ready()) return null;
+    var stack = spec.bpStack || (Math.min(spec.stacks[0] + spec.bets[0], spec.stacks[1] + spec.bets[1]) + spec.pot / 2) / bb, per = {};
+    if (!BL.table(stack, streetOf(spec.board.length), 1)) return null;
+    return { stack: stack, bk: function (board) {
+      var key = boardKey(board);
+      if (per[key]) return per[key];
+      var all = BL.bucketsFor(board);
+      return (per[key] = H.map(function (Hq) { var a = new Int16Array(Hq.n); for (var q = 0; q < Hq.n; q++) a[q] = all[Hq.combo[q]]; return a; }));
+    } };
+  }
   Solver.prototype.leafCfr = function (node, i, rI, rO) {
     var n = this.H[i].n, vals = this.leafVals(node, i, rO, false), st = this.leafStrat(node, i, false), v = new Float64Array(n);
     for (var h = 0; h < n; h++) { var s = 0; for (var j = 0; j < KL; j++) s += st[h * KL + j] * vals[j][h]; v[h] = s; }
