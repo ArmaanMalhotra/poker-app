@@ -1,29 +1,59 @@
 /* M1 blueprint continuation leaves: data registry for the real-time solver's leaf 'bp' (solver.js bpLeafVals;
-   research/m1-blueprint-design.md §5). Off unless P.Elite.CONFIG.search.bpLeaf is set AND a table is registered.
+   research/m1-blueprint-design.md §5). Used by Elite when P.Elite.CONFIG.search.bpLeaf allows it (elite.js bpGate) AND a
+   table is registered; with no table every solve is exactly as before.
 
    P.BPLeaf.register(obj) with obj = sim/blueprint/leafgen.js output ({stack, nb, B, ctx:[{st, spr, ...}], D: base64 Float32
-   [ctx][16][B][B]}) or a shipped data file calling the same. D[c][j*4+m][bOOP][bIP] = the OOP player's blueprint betting
-   correction in pot units for continuation pair (j = OOP's, m = IP's; 0 blueprint, 1 fold-, 2 call-, 3 raise-biased).
+   [ctx][16][B][B]}), or a shipped data file (js/ai/bp/bp<stack>.js, sim/blueprint/ship.py: D as int16 Dq + per-slice scales
+   Ds, the abstraction's centroids `abs` and the offline flop bucket table `flop`), or the decoded form wire() returns (what
+   js/ai/compute.js posts to its workers). A table registered again for the same stack replaces the old one.
+   D[c][j*4+m][bOOP][bIP] = the OOP player's blueprint betting correction in pot units for continuation pair (j = OOP's,
+   m = IP's; 0 blueprint, 1 fold-, 2 call-, 3 raise-biased).
    table(stackBB, street, spr) -> { B, D: Float32Array(16*B*B) } interpolated in log SPR between the two nearest contexts of
    that leaf street, from the registered depth nearest in log stack (cached).
-   bucketsFor(board) -> Int16Array(1326) street buckets of every combo (P.BPAbs; a board cache, and an optional fast
-   lookup P.BPLeaf.lookup(board) installed by the bench from the offline tables). */
+   bucketsFor(board) -> Int16Array(1326) street buckets of every combo (a board cache; the bench's lookup P.BPLeaf.lookup if
+   installed, else the shipped flop table for flops, else P.BPAbs from the centroids). */
 (function bpleafModule(P) {
   'use strict';
   if (!Object.prototype.hasOwnProperty.call(P, 'SRC')) P.SRC = {};
   P.SRC.bpleaf = bpleafModule;
-  var sets = [], cache = {}, bcache = {}, bkeys = [];
-  function decode(b64) {
+  var sets = [], cache = {}, bcache = {}, bkeys = [], flop = null, wired = {}, subs = [];
+  function bytes(b64) {
     var s = atob(b64), u = new Uint8Array(s.length);
     for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
-    return new Float32Array(u.buffer);
+    return u;
   }
+  function decode(b64) { return new Float32Array(bytes(b64).buffer); }
+  /* int16 D (sim/blueprint/ship.py): one scale per (context, continuation pair) slice of B*B values */
+  function dequant(b64, scales, BB) {
+    var q = new Int16Array(bytes(b64).buffer), D = new Float32Array(q.length), r, i;
+    for (r = 0; r < scales.length; r++) { var s = scales[r], o = r * BB; for (i = 0; i < BB; i++) D[o + i] = q[o + i] * s; }
+    return D;
+  }
+  function f32(a) { return a instanceof Float32Array ? a : Float32Array.from(a); }
   function register(o) {
-    var D = typeof o.D === 'string' ? decode(o.D) : o.D;
+    var D = o.Dq ? dequant(o.Dq, o.Ds, o.B * o.B) : typeof o.D === 'string' ? decode(o.D) : o.D;
+    var ab = o.abs ? { nb: o.abs.nb, cF: f32(o.abs.cF), cT: f32(o.abs.cT), rEdges: f32(o.abs.rEdges) } : null;
+    if (o.flop) {
+      var keys = typeof o.flop.keys === 'string' ? new Int32Array(bytes(o.flop.keys).buffer) : o.flop.keys;
+      var bkt = typeof o.flop.bkt === 'string' ? bytes(o.flop.bkt) : o.flop.bkt, idx = new Map();
+      for (var i = 0; i < keys.length; i++) idx.set(keys[i], i);
+      flop = { keys: keys, bkt: bkt, idx: idx };
+    }
+    sets = sets.filter(function (x) { return x.stack !== o.stack; });
     sets.push({ stack: o.stack, nb: o.nb, B: o.B, ctx: o.ctx, D: D });
     sets.sort(function (a, b) { return a.stack - b.stack; });
-    cache = {};
-    if (o.abs && P.BPAbs && !P.BPAbs.data) P.BPAbs.data = o.abs;
+    cache = {}; bcache = {}; bkeys = [];
+    if (ab && P.BPAbs && !P.BPAbs.data) P.BPAbs.data = ab;
+    wired[o.stack] = { stack: o.stack, nb: o.nb, B: o.B, ctx: o.ctx, D: D, abs: ab, flop: flop ? { keys: flop.keys, bkt: flop.bkt } : null };
+    subs.forEach(function (f) { f(wired[o.stack]); });
+  }
+  /* the shipped flop table: buckets of every combo on a 3-card board (the same bytes as sim/blueprint/tables.js reads) */
+  function flopLookup(board) {
+    var A = P.BPAbs, cn = A.canon(board, 3), r = flop.idx.get(cn.key), out = new Int16Array(1326);
+    if (r === undefined) return null;
+    r *= 1326;
+    for (var k = 0; k < 1326; k++) { var v = flop.bkt[r + A.mapCombo(k, cn.perm)]; out[k] = v === 255 ? -1 : v; }
+    return out;
   }
   function pick(stackBB) {
     var best = null, bd = 1e9;
@@ -52,11 +82,16 @@
   function bucketsFor(board) {
     var key = board.slice().sort(function (a, b) { return a - b; }).join(',');
     if (bcache[key]) return bcache[key];
-    var out = P.BPLeaf.lookup ? P.BPLeaf.lookup(board) : P.BPAbs.bucketsOf(board);
+    var out = P.BPLeaf.lookup ? P.BPLeaf.lookup(board) : (board.length === 3 && flop && flopLookup(board)) || P.BPAbs.bucketsOf(board);
     if (bkeys.length >= 24) delete bcache[bkeys.shift()];
     bkeys.push(key); bcache[key] = out;
     return out;
   }
-  function ready(stackBB) { return sets.length > 0 && !!P.BPAbs && (!!P.BPAbs.data || !!P.BPLeaf.lookup); }
-  P.BPLeaf = { register: register, table: table, bucketsFor: bucketsFor, ready: ready, sets: sets, lookup: (P.BPLeaf && P.BPLeaf.lookup) || null };
+  function ready(stackBB) { return sets.length > 0 && !!P.BPAbs && (!!P.BPAbs.data || !!P.BPLeaf.lookup || !!flop); }
+  function has(stackBB) { return sets.some(function (x) { return x.stack === stackBB; }); }
+  /* subscribe to registrations (js/ai/compute.js forwards each decoded table to its workers); fn(wire) also runs for the
+     tables registered so far */
+  function listen(fn) { subs.push(fn); Object.keys(wired).forEach(function (k) { fn(wired[k]); }); }
+  P.BPLeaf = { register: register, table: table, bucketsFor: bucketsFor, ready: ready, has: has, listen: listen,
+    sets: function () { return sets; }, lookup: (P.BPLeaf && P.BPLeaf.lookup) || null };
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));

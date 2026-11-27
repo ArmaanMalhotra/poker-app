@@ -1040,7 +1040,7 @@
     // test: table options (&players=8&bb=20&stack=50&ante=1); stored like the start-screen options
     var qp = function (k) { var r = new RegExp('[?&]' + k + '=(\\d+)').exec(location.search); return r ? +r[1] : null; };
     var to = tableOpts();
-    if (qp('players') !== null) to.players = Math.max(3, Math.min(10, qp('players')));
+    if (qp('players') !== null) to.players = Math.max(2, Math.min(10, qp('players'))); // (2: test only, heads-up Elite / M1 blueprint leaves)
     if (qp('bb') !== null) to.bb = Math.max(2, qp('bb'));
     if (qp('stack') !== null) to.stackBB = Math.max(1, qp('stack'));
     if (qp('ante') !== null) to.ante = qp('ante') > 0;

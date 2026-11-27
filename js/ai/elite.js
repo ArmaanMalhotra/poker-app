@@ -372,11 +372,13 @@
               (research/elite-diagnosis.md, "LBR regression investigation")
      ownSizes extra sizes for Elite's OWN root options (null = the standard tree)
      three    3-way pots: depth-limited 3-player solve (Solver3) instead of the brain.js fallback
-     bpLeaf   M1 (research/m1-blueprint-design.md): heads-up solves that would use k4 leaves use the blueprint continuation
-              leaves (solver leaf 'bp', P.BPLeaf tables from sim/blueprint/leafgen.js) instead of the CONT heuristic; with
-              bpFlop also on flops below k4FlopMinBB (which otherwise use the check-down leaf). OFF: nothing ships a table yet,
-              and with it off (or no table registered) every solve is bit-identical to before. bpTurn: also on turns
-              (off: leafref at 20bb measured bp worse than k4 on turns, +0.60 +- 0.29% of the pot; better on flops)
+     bpLeaf   M1 (research/m1-blueprint-design.md; research/elite-diagnosis.md "M1 blueprint leaves shipped"): flop solves
+              use the blueprint continuation leaves (solver leaf 'bp', table js/ai/bp/bp20.js from sim/blueprint/ship.py)
+              instead of the check-down leaf (bpFlop; or of k4 at flops of k4FlopMinBB and deeper) - ONLY where it was tested
+              (bpGate): a heads-up table (2 players dealt in), no antes, the hand's effective starting stack within
+              [bpMinBB, bpMaxBB] and a shipped table for that depth (bpDepths, loaded on demand). Measured +5.08 +- 1.84
+              bb/100 vs elite-ref at 20bb HU (29,500 paired deals). Everywhere else, and until the file has loaded, every
+              solve is exactly as before. bpTurn: also on turns (off: leafref at 20bb measured bp worse than k4 on turns)
      iterCap  deterministic bench caps (Poker.EliteBench): iterations per street of each solve kind, medians reached at
               browser settings (sim/bench/diag/iters.js; see the diagnosis doc) */
   var SEARCH = CONFIG.search = {
@@ -384,7 +386,7 @@
     deepen: false, deepTurns: 5, deepHands: 150, deepMin: 8, deepIters: { 1: 40 },
     safe: 'all', safeTol: 0.05,
     ownSizes: null,
-    bpLeaf: false, bpFlop: true, bpTurn: false,
+    bpLeaf: true, bpFlop: true, bpTurn: false, bpMinBB: 16, bpMaxBB: 25, bpDepths: [20],
     three: true, threeLeaf: 'k4', threeHands: 100, threeResid: 10, threeRunouts: 10, threeRivers: 12, threeMsMul: 1.9, threeMinIters: 12,
     iterCap: { decide: { 1: 180, 2: 220, 3: 260 }, obs: { 1: 110, 2: 140, 3: 150 }, decide3: { 1: 30, 2: 60, 3: 260 } }
   };
@@ -741,9 +743,44 @@
     if (mode !== 'k4' || spec.board.length !== 3) return mode;
     return Math.min(spec.stacks[0] + spec.bets[0], spec.stacks[1] + spec.bets[1]) >= SEARCH.k4FlopMinBB * (spec.bb || 50) ? 'k4' : 'eq';
   }
-  function setLeaf(mode, spec) {
+  function setLeaf(mode, spec, game) {
     spec.leaf = leafFor(mode, spec); if (spec.leaf === 'eq' && mode === 'k4' && spec.msBudget) spec.msBudget /= SEARCH.msMul;
-    if (SEARCH.bpLeaf && mode === 'k4' && P.BPLeaf && P.BPLeaf.ready() && (spec.board.length === 3 ? spec.leaf === 'k4' || SEARCH.bpFlop : SEARCH.bpTurn)) spec.leaf = 'bp'; // (M1, off by default)
+    if (mode === 'k4' && (spec.board.length === 3 ? spec.leaf === 'k4' || SEARCH.bpFlop : spec.board.length === 4 && SEARCH.bpTurn) && bpGate(game)) spec.leaf = 'bp'; // (M1)
+  }
+  /* M1 blueprint leaves: the depth of the shipped table this hand may use, or 0. Explicit guard: a heads-up table (exactly
+     2 players dealt in; heads-up pots of bigger tables are excluded), no antes, the effective starting stack of the hand
+     within [bpMinBB, bpMaxBB] (the table was trained and benched at 20bb HU). Starts the lazy load of the table file
+     (browser: a script tag, so the first solves before it arrives keep the old leaves; jsc: a synchronous load()). */
+  var BP_BASE = PFN_BASE.replace(/pf\/$/, 'bp/'), bpPending = {};
+  function bpDepth(game) {
+    if (!SEARCH.bpLeaf || !game || !game.state) return 0;
+    var st = game.state, h = st.hand, n = 0, e = Infinity, i;
+    if (!h || st.ante > 0 || !h.startStacks) return 0;
+    for (i = 0; i < h.p.length; i++) if (h.p[i].inHand) { n++; e = Math.min(e, h.startStacks[i] / st.bb); }
+    if (n !== 2 || !(e >= SEARCH.bpMinBB && e <= SEARCH.bpMaxBB)) return 0;
+    var ds = SEARCH.bpDepths || [], d = 0, bd = Infinity;
+    for (i = 0; i < ds.length; i++) { var x = Math.abs(Math.log(ds[i] / e)); if (x < bd) { bd = x; d = ds[i]; } }
+    return d;
+  }
+  function bpLoad(d) {
+    if ((P.BPLeaf && P.BPLeaf.has(d)) || bpPending[d]) return;
+    bpPending[d] = 1;
+    try {
+      if (typeof document !== 'undefined' && document.createElement) {
+        var el = document.createElement('script'); el.src = BP_BASE + 'bp' + d + '.js'; el.async = true;
+        (document.head || document.documentElement).appendChild(el);
+      } else if (typeof load === 'function') {
+        if (!P.BPAbs) load(BP_BASE + '../bpabs.js');
+        if (!P.BPLeaf) load(BP_BASE + '../bpleaf.js');
+        load(BP_BASE + 'bp' + d + '.js');
+      }
+    } catch (e) { /* missing file: keep the old leaves */ }
+  }
+  function bpGate(game) {
+    var d = bpDepth(game);
+    if (!d) return false;
+    bpLoad(d);
+    return !!(P.BPLeaf && P.BPLeaf.has(d) && P.BPLeaf.ready());
   }
   function hu(h) { var L = liveIn(h); return L.length === 2 ? L : null; }
   function oopIp(h, two) {
@@ -803,7 +840,7 @@
     if (xp && xp.sh) spec.lock = { player: 1 - me, shift: 0, sh: xp.sh }; // Phase 2 budgeted spot locks (exploit solve only)
     if (x2 && x2.br) spec.wantBR = 1 - me;   // one BR pass of the opponent (budget); the worker returns it with the result
     if (xp) spec.wantEV = true;
-    setLeaf(SEARCH.leaf, spec);
+    setLeaf(SEARCH.leaf, spec, game);
     var own = SEARCH.ownSizes && SEARCH.ownSizes[h.street];
     if (own) spec.rootSizes = own;
     // safe re-solving: the opponent's last action was a bet/raise we observed; its whole prior range may "enter" (take that
@@ -924,7 +961,7 @@
       maxHands: Math.round(CONFIG.maxHands * CONFIG.obsHandsFrac), resid: CONFIG.resid, flopRunouts: CONFIG.flopRunouts, bb: st.bb, noRaise: !L.canRaise, extraTo: extra, owner: game.seat,
       rng: new P.RNG((game.botSeed ^ (h.id * 2246822519) ^ (h.actions.length * 31)) >>> 0)
     };
-    setLeaf(SEARCH.obsLeaf, spec);
+    setLeaf(SEARCH.obsLeaf, spec, game);
     return P.Solver.solve(spec);
   }
   function scale(game) { return Math.max(0.15, Math.min(1, game.trialScale || 1)); }
@@ -1894,6 +1931,7 @@
     var D = P.EliteDiag;
     curPath = null;
     if (D) { D.path = null; D.pfx = null; }
+    if (h.street === 0) { var bpd = bpDepth(game); if (bpd) bpLoad(bpd); } // (M1: fetch the blueprint leaves before the flop)
     var res = h.street === 0 ? preflopDecide(bot, game, rng, notes) : postflopDecide(bot, game, rng, notes);
     var path = curPath || (h.street === 0 ? 'pre:fallback:other' : 'post:fallback:other');
     if (D && D.onDecision) D.onDecision({ bot: bot, game: game, path: path, res: res, pfx: D.pfx, notes: notes });

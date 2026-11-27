@@ -148,10 +148,10 @@ At B=200, the full 4×4 table is 16× larger (41 MB Float32). The options are:
 
 Choosing between them is part of the full-run decision (§7).
 
-**Not wired yet** (only needed once the flag ships):
-- the Web Worker (`compute.js` builds the worker from `P.SRC` modules, and `bpabs`/`bpleaf` register themselves in `P.SRC`, but the table must be posted to the worker);
-- lazy loading of `js/ai/bp/bp<depth>.js`, as for `js/ai/pf/`;
-- 3-way solves (Solver3 keeps its heuristic leaves).
+**Shipped (2026-11-27; `research/elite-diagnosis.md`, "M1 blueprint leaves shipped"):**
+- `js/ai/bp/bp20.js` (`sim/blueprint/ship.py`): the 8 flop-end contexts of `on20.leaf.json`, D as int16 with one scale per (context, pair) slice, the a100 centroids and the offline flop bucket table. Loaded on demand by `elite.js` (`bpGate`).
+- `compute.js` adds `bpabs`/`bpleaf` to the worker source and posts every registered table to both workers (decision and ponder) before any solve that uses it.
+- Still not wired: 3-way solves (Solver3 keeps its heuristic leaves), turn leaves (`bpTurn` off), other depths.
 
 ## 6. Validation (prototype, 20bb, 50/50/50 buckets)
 

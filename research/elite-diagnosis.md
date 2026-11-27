@@ -1967,3 +1967,94 @@ V8: two sequential page runs per version (`cb.sh`, `--dump-dom`), Chrome headles
 
 - The four 20-minute pondering A/B runs above: uncaught 0, JSERROR 0, no `ponder off` fallbacks.
 - Scripts (session scratchpad `m2/`, not in the repo): `capture.js` (spec capture), `cbench.js` + `jb.js` / `cb.sh` (jsc / Chrome speed and state-hash bench), `cmp.sh`, `crun.sh` (autotests of this worktree), `plog.py` (PERF log summary), `str.sh` + `sres.py` (strength runs).
+
+# M1 blueprint leaves shipped (2026-11-27)
+
+Branch `m1-blueprint` (with main @5111225 merged in), merged into main and deployed. Design, training and the powered test are in `research/m1-blueprint-design.md` §5-6.8. The powered test: blueprint leaves on flops vs the shipped leaves, against elite-ref at 20bb heads-up, caps 0.35, **+5.08 ± 1.84 bb/100 over 29,500 paired deals**.
+
+## What ships
+- **Where (explicit guard, `elite.js bpGate`, `CONFIG.search.bpLeaf` now true):** Elite's heads-up solves on **flops only**, and only when the table is heads-up (exactly 2 players dealt in; heads-up pots of bigger tables are excluded), there are no antes, and the hand's effective starting stack is in **[16, 25] bb** (`bpMinBB` / `bpMaxBB`). The table was trained and benched at exactly 20bb, so the band is a judgement call around the tested depth, not a tested range. Turns keep k4 (`bpTurn` false). Everywhere else, and in the browser until the file has loaded, every solve is exactly as before.
+- **In the UI this is a narrow case:** the default day table is 5 players at 20bb, so the leaves apply once it is down to two players with stacks still in the band; tournaments have antes from level 4, so their heads-up stage is excluded.
+- **Data file `js/ai/bp/bp20.js`** (`sim/blueprint/ship.py` from the gitignored `sim/blueprint/runs/on20.leaf.json` and `sim/blueprint/data/a100`). It holds:
+  - the 8 flop-end contexts only (the turn contexts are dropped);
+  - D as int16 with one scale per (context, continuation pair) slice, so the maximum absolute error is 7.1e-5 of the pot;
+  - the a100 centroids;
+  - the offline flop bucket table, the same bytes the bench lookup reads, so the browser never computes flop features.
+- **Size:** 6.56 MB on disk (base64 inside JS), 3.3 MB gzipped (2.55 MB of that is D, which is essentially incompressible noise). The full Float32 table would be 10.0 MB on disk.
+- **Lazy loading.** `elite.js` starts loading the file at the first preflop decision of a hand that passes the guard: a script tag in the browser, a synchronous `load()` under jsc. Other modes never fetch it; the four standard autotests below load no `bp20.js`. `bpabs.js` and `bpleaf.js` (code only, about 15 kB) are in `index.html` so `P.SRC` has them. `compute.js` adds them to the worker source and posts every registered table, decoded, to both workers (decision and ponder) before any solve that uses it. Messages arrive in order, and elite.js only picks leaf `bp` once the table is registered on the main thread.
+
+## Equivalence
+1. **Plumbing (exact table).** The shipped code path (lazy load, guard, shipped flop table, worker-free jsc) with a Float32 build of the same contexts reproduces the bench arm A **bit for bit**: 50/50 deals identical, seed 601. The bench's own loader (`bp=on20.leaf.json`) on the merged code is also 50/50 identical.
+2. **Quantisation, per solve** (`sim/blueprint/ship_check.js`). At every flop solve that used `bp` in real Elite vs elite-ref play, the spot is re-solved at the same iterations and run-out seed with each table (256 spots from 115 deals: 15 of seed 601, 100 of seed 602). The distance is the range-weighted total variation of the root player's strategy, vs the exact table:
+
+   | table vs exact Float32 | spots | mean TV | worst spot (mean TV) |
+   |---|---|---|---|
+   | int16 (shipped) | 256 | 0.00049 | 0.029 |
+   | int8 (not shipped) | 256 | 0.0106 | 0.086 |
+   | exact table, another run-out seed (the solver's own sampling noise) | 256 | 0.138 | 0.40 |
+
+   The int16 error is about 280× smaller than the solver's own run-out noise.
+3. **Sanity dup** (shipped int16 build, the same command as the powered test, seeds 601-602, 1,000 deals). 930 of 1,000 deals are identical to arm A: a solve that differs in the last bits sometimes flips a sampled action, and the opponent models carry that into later deals. Results:
+
+   | | bb/100 (dup + AIVAT) |
+   |---|---|
+   | shipped build | +7.03 ± 9.55 |
+   | arm A (bench) | +7.51 ± 9.35 |
+   | arm B (old leaves) | −2.78 ± 4.28 |
+   | **shipped − arm A (paired)** | **−0.48 ± 5.08** |
+   | shipped − arm B (paired) | +9.81 ± 10.72 |
+
+   At 1,000 deals this only rules out gross differences. The +5 claim rests on the powered test.
+
+## Browser cost (headless Chrome, V8; 2-4 other heavy jsc jobs running on the machine)
+- **Table load** (script parse + decode + register, main thread): 53 ms, once per page. Posting it to the two workers takes 5 ms. In the HU runs below it caused no long task of 50 ms or more.
+- **Flop bucketing:** a shipped-table lookup takes under 0.5 ms per new flop (median about 0 ms over 30 boards). Computing the buckets from the centroids would cost 503-680 ms; the two agree on 2,352/2,352 combos.
+- **Solve cost in the worker** (6 synthetic 20bb flop spots, 300 hands per side):
+
+  | | eq (old 20bb flop leaf) | bp |
+  |---|---|---|
+  | ms per iteration (mean) | 8.07 | 11.26 (×1.40) |
+  | first iteration on a new board, extra | — | +3-25 ms (bucketing + table interpolation) |
+  | iterations in a 2.3 s window | 224-567 | 153-366 |
+
+  - The bench compared the arms at **equal iterations** (caps 0.35: 63 decision iterations on the flop). In the browser, bp gets about 30% fewer iterations than eq would in the same window. That is still 2-6× the benched count. The +5 was not measured at equal wall time.
+- **Live heads-up autotests** (`?autotest=elite&players=2&perf=1`; `players=2` is a new test-only option):
+  - With pondering (`thinkscale=1&hthink=2000-6000`, 3 days + 1 day): 16 bp flop decision solves, median 143-647 iterations, all decisions ended by 2,304 ms (cap 2,300 ms + guard; hard cap 2.5 s), 6 of them warm pondered hits. No long tasks, no `ponder off`, uncaught 0, JSERROR 0.
+  - `compute=slice` (main-thread fallback): bp used, decisions ended by 803 ms, uncaught 0.
+  - Some heads-up flop solves in these runs still used eq (11 of 27 in the worker runs). They are expected for hands outside the stack band (stacks drift during a day) and before the file arrives; they were not checked one by one.
+
+## LBR safety check (20bb HU, fcpa+j, `dup.js opp=lbr:fcpa+j n=2 depth=20 hands=25 blocks=40 seed=31 caps=0.35 tags=1`)
+
+| arm | Elite bb/100 vs LBR (dup + AIVAT, 1,000 deals) |
+|---|---|
+| bp leaves (shipped) | −2.29 ± 14.13 |
+| old leaves (`cfg=bpLeaf:false`) | −3.17 ± 14.10 |
+| paired, bp − old | **+0.88 ± 14.70** (497 of 1,000 deals identical) |
+
+- **No new leak shows in the total.** The old 20bb gate-4b numbers are in the same range (−5.7 ± 16.3, −9.0 ± 10.0).
+- **One tendency to watch (not significant):** after checking a limped pot as the BB, Elite faces LBR flop bets more often and folds more:
+  - folds 226/348 = 65% with bp vs 180/306 = 59% without (about 1.6 SE);
+  - its flop bets are raised more often and it folds to those raises 69% (33/48) vs 60% (15/25).
+  - This is the known `Oc Ek | Ek Ob` over-fold (M0) slightly larger, not a new spot. A larger LBR run, or a leaf with blueprint-based gadget values, should settle it.
+
+## Invariance and tests
+- Tier hash: `actions 9164 hash 99d31d41` (unchanged).
+- Elite det hash per table (scratchpad `elite_hash_cfg.js`, the M2 `elite_hash.js` split per table):
+  - with `bpLeaf` off, all four tables are identical to main @5111225 (total `6c2a3633`);
+  - with it on, only the heads-up 20bb table changes (`b62dca65` → `da3b46b2`). The 5-max 20bb, 3-way 100bb and 6-max 20bb tables are identical.
+- All 16 `sim/test_*.js` pass.
+- `sim/blueprint/test_leaf.js` passes.
+- Headless Chrome autotests: no `bp20.js` loaded in any of them, and no long task attributable to M1:
+
+  | query | days | uncaught | JSERROR | compute | long tasks ≥ 50 ms |
+  |---|---|---|---|---|---|
+  | `?autotest=elite` | 1 | 0 | 0 | worker | 0 |
+  | `?autotest=elite&players=9` | 1 | 0 | 0 | worker | 0 |
+  | `?autotest=mixed&tourney=1` | 1 | 0 | 0 | worker | 1 (52 ms at page load, before any hand) |
+  | `?autotest=elite&compute=slice` | 1 | 0 | 0 | slice | 1 (51 ms in a bot's think: the slice fallback, pre-existing) |
+
+## Caveats
+- One opponent (elite-ref), one depth (20bb), bench iteration caps.
+- The browser runs fewer iterations per second with bp (×1.4 cost) than the bench's equal-iteration comparison assumed.
+- LBR has only 1,000 deals.
+- The table is specific to `on20`; a retrained blueprint needs its own paired test before it replaces `bp20.js`.
