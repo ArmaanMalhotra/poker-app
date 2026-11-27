@@ -551,7 +551,9 @@
           raiseTo = L.minTo; render();
           // think time: from the moment the action buttons are live to the action, minus any time spent paused
           var t0 = Date.now(), p0 = pausedTotal();
+          if (CP && CP.ponder) CP.ponder(game, HUMAN); // M2: the Elite opponent pre-solves its likely next decision meanwhile
           action = await new Promise(function (r) { humanResolve = r; });
+          if (CP && CP.ponderStop) CP.ponderStop();
           if (myRun !== runId) return;
           thinkMs = Math.max(0, Date.now() - t0 - (pausedTotal() - p0));
         }
@@ -569,6 +571,7 @@
       thinkingSeat = seat; render();
       if (CP) {
         CP.thinking(true);
+        if (CP.ponder) CP.ponder(game, seat); // M2: an Elite opponent of this bot ponders while it thinks
         dec = await CP.decideBot(game, { scale: thinkScale(), alive: function () { return myRun === runId; } });
         if (myRun !== runId || !dec) { CP.thinking(false); return; }
         // flat timing: an Elite acts at max(think time, minWait), both fixed when its turn started (js/ai/compute.js)
@@ -576,6 +579,7 @@
         var obsP = CP.prefetchApply(game, dec.action, { hard: tb + (dec.minWait ? waitTo : CP.CFG.hardMs), t0: tb, alive: function () { return myRun === runId; } });
         await sleep(Math.max(0, waitTo - (Date.now() - tb)));
         await obsP;
+        if (CP.ponderStop) CP.ponderStop();
         CP.thinking(false);
       } else {
         dec = game.decideBot();
@@ -1063,7 +1067,8 @@
         }
       }, 500);
     }
-    var waiting = false;
+    var waiting = false, hth = /[?&]hthink=(\d+)-(\d+)/.exec(location.search); // test: the auto-human thinks lo..hi ms (M2 pondering)
+    var HTHINK = hth ? [+hth[1], +hth[2]] : null;
     setInterval(function () {
       if (humanResolve && !waiting) {
         waiting = true;
@@ -1084,7 +1089,7 @@
             humanAct('raise');
           } else if (L.toCall > 0 && L.toCall > 0.25 * L.stack && r < 0.55) humanAct('fold');
           else humanAct('call');
-        }, human ? 1000 + Math.random() * 3000 : 0);
+        }, human ? 1000 + Math.random() * 3000 : HTHINK ? HTHINK[0] + Math.random() * (HTHINK[1] - HTHINK[0]) : 0);
       }
       var nd = document.getElementById('btnNewDay');
       if (nd && !$('modal').classList.contains('hidden') && !window.__dayDone) {
