@@ -2229,7 +2229,7 @@ python3 sim/bench/ext/gtow.py --run benchfix --hands 5000 --caps 1 --arch machin
 python3 sim/bench/ext/gtow.py --summary --run benchfix
 ```
 
-Compare with the first 5,000 hands of `measure/.../gtow/main.jsonl` (also a fresh opponent model). Expected if the fixes work: BB jams facing a 4-bet near the chart's ~5%, no postflop all-in above 4x the pot, BB fold vs 2.25bb opens near 29%. Server AIVAT SD is about 1.2-1.5 bb/hand, so 5,000 hands give about ±4 bb/100. The fix-1 jams alone were worth about -2.6 bb/100, so that is enough to see fix 1 but not the others separately.
+Compare with the first 5,000 hands of `measure/.../gtow/main.jsonl` (also a fresh opponent model). Expected if the fixes work: BB jams facing a 4-bet near the chart's ~5%, no postflop all-in above 4x the pot, BB fold vs 2.25bb opens near 29%. The server's per-hand AIVAT SD in `main.jsonl` is 4.2 bb/hand, so 5,000 hands give about ±11.6 bb/100 (unpaired: ±16 for the difference with main's first 5,000). That cannot resolve the fix-1 effect (about +2.6 bb/100) or the others in total; the frequency checks are what 5,000 hands will settle, and a bb/100 claim needs about 20k+ hands.
 
 ## Next
 - The 20bb heads-up chart is the 5-max chart with a 3.0bb SB open, so 2.0-2.5bb opens at 20bb get a 3.0bb defence. A HU 20bb ladder with open families would fix it, but it must pass the 20bb gates.
