@@ -2129,7 +2129,7 @@ The GTO Wizard log has the bot's hole cards for every hand (`api_bot_cards`, aft
 - **Preflop belief: a quarter of GTO Wizard's real flop hands sat in Elite's 1.5% floor.** Elite believed the SB's 2.25–2.75bb open to be the HU chart's raise range (52% raise, 34% limp). GTO Wizard opens 81.5% and limps 4%, so most of the chart's limp hands are in its raise range. The geometric HUD blend (alpha ≤ 0.45) did not recover them.
 - **Postflop observation likelihoods are over-confident.** The log score of the real hand under the posterior improves monotonically with a hand-independent tremble ε: −8.03 (ε 0) → −7.39 (0.1) → −7.26 (0.2) → −7.11 (0.5), on every street.
 - Strength calibration of the posterior is only mildly off (PIT 0.455 ± 0.034, flop 0.436: real hands a little weaker than believed).
-- **But better-calibrated beliefs barely move the fold rate.** Paired on the same 300 spots, the pfx belief changes Elite's fold by −1.6 ± 0.6 pp (flop), +0.2 ± 0.9 (turn) and −2.0 ± 1.5 (river). The tremble adds nothing measurable (0.0 / −0.3 / −0.4 pp). The gadget and the equilibrium are driven by the bulk of the believed range, not by its tail; only a much wider bulk (`eqUni`) moves them. So the tremble is left at 0 (`CONFIG.likTremble`, a bench knob).
+- **But better-calibrated beliefs barely move the fold rate.** Paired on the same 300 spots, the pfx belief changes Elite's fold by −1.6 ± 0.6 pp (flop), +0.5 ± 0.9 (turn) and −1.5 ± 1.5 (river). The tremble adds nothing measurable (0.0 / −0.3 / −0.4 pp). The gadget and the equilibrium are driven by the bulk of the believed range, not by its tail; only a much wider bulk (`eqUni`) moves them. So the tremble is left at 0 (`CONFIG.likTremble`, a bench knob).
 
 ## 4. The change (js/ai/elite.js)
 
