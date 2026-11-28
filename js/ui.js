@@ -557,6 +557,7 @@
           if (myRun !== runId) return;
           thinkMs = Math.max(0, Date.now() - t0 - (pausedTotal() - p0));
         }
+        if (P.Learn && P.Learn.noteDecision) P.Learn.noteDecision(game, action); // Learn mode hand review: graded before the action is applied
         var snap = betSnapshot();
         // Elite observation solves of this action run off the main thread first (js/ai/compute.js)
         if (CP) { await CP.prefetchApply(game, action, { alive: function () { return myRun === runId; } }); if (myRun !== runId) return; }
