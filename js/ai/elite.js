@@ -68,7 +68,9 @@
     deepBB: 25, deepJamMax: 4, deepOver: 0,
     // bench-fixes (fix 3): heads-up charts per SB open size (see chart()); false = the 2.5bb chart for every open size.
     // benchSbOpen (bench only, never set by the game): this Elite's SB plays the root of that open-size family and opens it.
-    pfOpenFam: true, benchSbOpen: 0
+    pfOpenFam: true, benchSbOpen: 0,
+    // experiment 4 (bench only, never set by the game): the out-of-position player never leads the flop into the preflop raiser
+    benchNoLead: false
   };
 
   /* ------------------------------------------------------------------ preflop chart lookup */
@@ -780,6 +782,7 @@
     if (mode !== 'k4' || spec.board.length !== 3) return mode;
     return Math.min(spec.stacks[0] + spec.bets[0], spec.stacks[1] + spec.bets[1]) >= SEARCH.k4FlopMinBB * (spec.bb || 50) ? 'k4' : 'eq';
   }
+  function pfLastRaiser(h) { var r = -1; h.actions.forEach(function (a) { if (a.street === 0 && (a.type === 'raise' || a.type === 'bet')) r = a.seat; }); return r; }
   /* fix 2: deep-stack tree options (see CONFIG.deepBB); the same for decision and observation solves of a hand */
   function deepTree(spec, game) {
     var st = game && game.state, h = st && st.hand, two = h && hu(h), e = Infinity, i;
@@ -883,6 +886,7 @@
       bb: st.bb, noRaise: !L.canRaise, rng: new P.RNG((game.botSeed ^ (h.id * 2654435761) ^ (h.actions.length * 97)) >>> 0),
       owner: game.seat // (M2 pondering, js/ai/compute.js: a pre-solved result is only ever handed to the bot that pondered it)
     };
+    if (CONFIG.benchNoLead && h.street === 1 && me === 0 && L.toCall === 0 && !spec.checked && pfLastRaiser(h) === opp) spec.noRaise = true; // (experiment 4, bench only)
     if (lockFor && (!p2on() || P2.legacy)) spec.lock = { player: 1 - me, shift: foldShift(game.world(), lockFor, opp) }; // (p2.legacy: keep the global fold shift)
     var x3 = x2 && x2.p3;
     if (lockFor && x3 && x3.fq && spec.lock) spec.lock.fq = x3.fq; // Phase 3 per-spot fold-frequency targets (other nodes: the global shift)
