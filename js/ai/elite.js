@@ -55,7 +55,20 @@
     // M0 fixes: heads-up charts (js/ai/pf/pf2n<depth>.js, sim/solve_preflop.js n=2: the SB is in position postflop) for
     // heads-up hands at least pfHUMin x the shallowest solved HU depth deep; shallower (or with antes, or while the file
     // loads) heads-up keeps the 5-max chart with three folds in front. false = never.
-    pfHU: true, pfHUMin: 0.9
+    pfHU: true, pfHUMin: 0.9,
+    // bench-fixes (fix 1): above this effective stack (bb) the preflop exploitation layer (pfx) may never raise the
+    // all-in probability above the chart's. pfx evaluates a jam the chart (nearly) never makes against the responder's
+    // chart strategy at the facing-jam node, which deep is fitted to a nut-only jam range (fold all but AA/KK), so an
+    // off-path 200bb jam looks like a free steal; the 3% tau anchor then turned 0% into 96-100% (vs GTO Wizard: Q5o
+    // over a 3-bet, AJo/KQs over a 4-bet). 0 = off (the old behaviour). 20bb play (validated) is untouched.
+    pfxDeepJamBB: 40,
+    // bench-fixes (fix 2): postflop trees when the hand's effective starting stack is above deepBB (bb). All-in is a bet/raise
+    // option only up to deepJamMax x the pot after the call (solver.js JAM_MAX = 12 otherwise); deepOver > 0 adds a bet of
+    // that many pots on the flop and turn. At or below deepBB every tree is unchanged (20bb play identical).
+    deepBB: 25, deepJamMax: 4, deepOver: 0,
+    // bench-fixes (fix 3): heads-up charts per SB open size (see chart()); false = the 2.5bb chart for every open size.
+    // benchSbOpen (bench only, never set by the game): this Elite's SB plays the root of that open-size family and opens it.
+    pfOpenFam: true, benchSbOpen: 0
   };
 
   /* ------------------------------------------------------------------ preflop chart lookup */
@@ -70,8 +83,9 @@
     return 'js/ai/pf/';
   })();
   var pfnPending = {};
-  function pfnEntry(K, ante, depth) { // the loaded table for (size, ante, depth), or null (and a load is started)
-    var id = K + (ante ? 'a' : 'n') + depth, S = P.ElitePreflopN || (P.ElitePreflopN = {});
+  function famTag(fam) { return fam ? 'o' + Math.round(fam * 100) : ''; } // fix 3: heads-up open-size family ('' = the 2.5bb base)
+  function pfnEntry(K, ante, depth, fam) { // the loaded table for (size, ante, depth[, open family]), or null (and a load is started)
+    var id = K + (ante ? 'a' : 'n') + depth + famTag(fam), S = P.ElitePreflopN || (P.ElitePreflopN = {});
     if (S[id] || pfnPending[id]) return S[id] || null;
     pfnPending[id] = 1;
     var file = PFN_BASE + 'pf' + id + '.js';
@@ -84,20 +98,20 @@
     return S[id] || null;
   }
   function pfnDepths(K, ante) { var I = P.ElitePreflopIndex, e = I && I[K]; return e ? e[ante ? 'a' : 'n'] || null : null; }
-  function table(ante, K) {
+  function table(ante, K, fam) {
     if (K && K !== 5) { // a sparse view of the depths loaded so far
       var ds = pfnDepths(K, ante), o = {}, S = P.ElitePreflopN || {};
-      if (ds) ds.forEach(function (d) { var e = S[K + (ante ? 'a' : 'n') + d]; if (e) o[d] = e; });
+      if (ds) ds.forEach(function (d) { var e = S[K + (ante ? 'a' : 'n') + d + famTag(fam)]; if (e) o[d] = e; });
       return Object.keys(o).length ? o : null;
     }
     var PF = P.ElitePreflop; return PF ? (ante ? PF.ante : PF.noante) : null;
   }
   function depthsOf(tb) { return Object.keys(tb).map(Number).sort(function (a, b) { return a - b; }); }
-  function decode(ante, depth, key, K) {
+  function decode(ante, depth, key, K, fam) {
     K = K || 5;
-    var ck = (K !== 5 ? K : '') + (ante ? 'a' : 'n') + depth + ':' + key;
+    var ck = (K !== 5 ? K : '') + (ante ? 'a' : 'n') + depth + famTag(fam) + ':' + key;
     if (cache[ck] !== undefined) return cache[ck];
-    var d = K !== 5 ? pfnEntry(K, ante, depth) : (table(ante) || {})[depth], n = d && d.nodes[key];
+    var d = K !== 5 ? pfnEntry(K, ante, depth, fam) : (table(ante) || {})[depth], n = d && d.nodes[key];
     if (!n) { if (d) cache[ck] = null; return null; }
     var acts = n[0].split(' ').map(function (s) { return { t: s[0], to: s.length > 1 ? +s.slice(1) : 0 }; });
     var A = acts.length, pr = new Float32Array(169 * A), s = n[1];
@@ -116,20 +130,38 @@
   }
   /* strategy at a tree key for a stack depth: interpolated in log-depth between the two nearest solved depths.
      returns {acts:[t...], probs(cls)->{f,c,r,a}, open,...} or null */
-  function chart(ante, effBB, key, K) {
+  /* fix 3: heads-up, once the SB has open-raised to oz bb (toks.oz), the strategy is interpolated (in log open size) between
+     the two nearest charts solved with that SB open size (pf2n<depth>o<100 x open>.js; the base pf2n<depth>.js files are
+     the 2.5bb solve). Any other line, an open of exactly 2.5bb, or CONFIG.pfOpenFam false: the base chart, as before. */
+  var PF_HU_OPEN = 2.5;
+  function chart(ante, effBB, key, K, oz) {
+    var I = P.ElitePreflopIndex, fl = K === 2 && oz > 0 && CONFIG.pfOpenFam !== false && I && I[2] && I[2]['o' + (ante ? 'a' : 'n')];
+    if (!fl || Math.abs(oz - PF_HU_OPEN) < 1e-6) return chart1(ante, effBB, key, K, 0);
+    var fs = fl.concat([PF_HU_OPEN]).sort(function (a, b) { return a - b; }), f1 = fs[0], f2 = fs[fs.length - 1], j;
+    if (oz <= f1) f2 = f1; else if (oz >= f2) f1 = f2;
+    else for (j = 0; j + 1 < fs.length; j++) if (fs[j] <= oz && oz <= fs[j + 1]) { f1 = fs[j]; f2 = fs[j + 1]; break; }
+    var w = f1 === f2 ? 0 : (Math.log(oz) - Math.log(f1)) / (Math.log(f2) - Math.log(f1));
+    var A = chart1(ante, effBB, key, K, f1 === PF_HU_OPEN ? 0 : f1), B = f2 === f1 ? A : chart1(ante, effBB, key, K, f2 === PF_HU_OPEN ? 0 : f2);
+    if (!A && !B) return chart1(ante, effBB, key, K, 0); // family files not loaded (yet): the base chart
+    if (!A || !B || A === B) return A || B;
+    var nr = w < 0.5 ? A : B;
+    return { depth: nr.depth, near: nr.near, lo: nr.lo, hi: nr.hi, fam: [f1, f2, w],
+      probs: function (cls) { var o1 = A.probs(cls), o2 = B.probs(cls), o = {}; ['f', 'c', 'r', 'a'].forEach(function (t) { o[t] = (1 - w) * o1[t] + w * o2[t]; }); return o; } };
+  }
+  function chart1(ante, effBB, key, K, fam) {
     K = K || 5;
     if (K !== 5) { // ask for the two solved depths around effBB first, so they are what gets used once loaded
       var all = pfnDepths(K, ante) || [], j0;
       for (j0 = 0; j0 < all.length && all[j0] < effBB; j0++);
-      pfnEntry(K, ante, all[Math.min(j0, all.length - 1)]); if (j0 > 0) pfnEntry(K, ante, all[j0 - 1]);
+      pfnEntry(K, ante, all[Math.min(j0, all.length - 1)], fam); if (j0 > 0) pfnEntry(K, ante, all[j0 - 1], fam);
     }
-    var tb = table(ante, K);
+    var tb = table(ante, K, fam);
     if (!tb) return null;
     var ds = depthsOf(tb), lo = ds[0], hi = ds[ds.length - 1], k;
     for (k = 0; k < ds.length; k++) { if (ds[k] <= effBB) lo = ds[k]; if (ds[k] >= effBB) { hi = ds[k]; break; } }
     if (effBB <= ds[0]) lo = hi = ds[0];
     if (effBB >= ds[ds.length - 1]) lo = hi = ds[ds.length - 1];
-    var A = decode(ante, lo, key, K), B = decode(ante, hi, key, K);
+    var A = decode(ante, lo, key, K, fam), B = decode(ante, hi, key, K, fam);
     if (!A && !B) return null;
     if (!A) A = B; if (!B) B = A;
     var w = lo === hi ? 0 : (Math.log(effBB) - Math.log(lo)) / (Math.log(hi) - Math.log(lo));
@@ -215,6 +247,11 @@
     });
     if (off) return null;
     toks.K = K; toks.spare = spare; toks.entered = entered; toks.mapped = mapped;
+    // fix 3: heads-up, the SB's open-raise size (bb) selects the open-size family of the chart (0 = none: the base chart)
+    toks.oz = 0;
+    if (CONFIG.pfOpenFam === false) toks.oz = 0;
+    else if (K === 2 && toks.length && toks[0].seat === h.sbSeat && toks[0].t === 'r') toks.oz = toks[0].to / state.bb;
+    else if (K === 2 && !toks.length && CONFIG.benchSbOpen > 0) toks.oz = +CONFIG.benchSbOpen; // bench only: an SB that plays the family's root
     return toks;
   }
   function key(toks, upto) { var s = ''; for (var i = 0; i < upto; i++) if (!toks[i].ghost) s += toks[i].t; return s; } // absorbed limpers have no chart seat
@@ -229,14 +266,14 @@
   /* Strategy for a class at preflop decision index `upto` of the history (the decision *after* toks[0..upto-1]).
      If the last opponent raise was a non-standard size, blend the "raise" and "all-in" branches. */
   function pfStrategyAt(state, toks, upto, cls, effBB, ante) {
-    var K = toks.K || 5, k0 = key(toks, upto), base = chart(ante, effBB, k0, K);
+    var K = toks.K || 5, k0 = key(toks, upto), oz = toks.oz, base = chart(ante, effBB, k0, K, oz);
     // find the most recent aggressive token before upto
     var j = -1;
     for (var q = upto - 1; q >= 0; q--) if (toks[q].t === 'r' || toks[q].t === 'a') { j = q; break; }
     if (j < 0 || toks[j].seat < 0) return base ? base.probs(cls) : null;
     var tk = toks[j], bb = state.bb;
     // tree sizes at the node where that raise happened
-    var parent = chart(ante, effBB, key(toks, j), K);
+    var parent = chart(ante, effBB, key(toks, j), K, oz);
     if (!parent) return base ? base.probs(cls) : null;
     var Ntree = parent.near, rAct = null;
     Ntree.acts.forEach(function (a) { if (a.t === 'r') rAct = a; });
@@ -246,7 +283,7 @@
     var A = rAct ? (rAct.to - curBefore) / potBefore : null;
     var alt = toks.slice(0, upto).map(function (t) { return { t: t.t, ghost: t.ghost }; });
     alt[j].t = tk.t === 'r' ? 'a' : 'r';
-    var other = chart(ante, effBB, key(alt, upto), K);
+    var other = chart(ante, effBB, key(alt, upto), K, oz);
     if (A === null || A >= B) return base ? base.probs(cls) : (other ? other.probs(cls) : null);
     var wR = clamp(harmonic(Math.max(0, A), B, x), 0, 1); // weight on the "standard raise" branch (a valid mixture)
     if (P.EliteDiag && cls === 0) (P.EliteDiag.pfmap = P.EliteDiag.pfmap || []).push({ hand: state.hand.id, upto: upto, x: x, A: A, B: B, wR: wR, t: tk.t, seat: tk.seat, effBB: effBB, to: tk.to / bb, cur: tk.cur / bb, pot: potBefore, rTo: rAct ? rAct.to : null, jamTo: jamTo, facing: (tk.facing || 0) / bb, key: key(toks, j) });
@@ -743,7 +780,20 @@
     if (mode !== 'k4' || spec.board.length !== 3) return mode;
     return Math.min(spec.stacks[0] + spec.bets[0], spec.stacks[1] + spec.bets[1]) >= SEARCH.k4FlopMinBB * (spec.bb || 50) ? 'k4' : 'eq';
   }
+  /* fix 2: deep-stack tree options (see CONFIG.deepBB); the same for decision and observation solves of a hand */
+  function deepTree(spec, game) {
+    var st = game && game.state, h = st && st.hand, two = h && hu(h), e = Infinity, i;
+    if (!two || !h.startStacks || !(CONFIG.deepJamMax > 0 || CONFIG.deepOver > 0)) return;
+    for (i = 0; i < two.length; i++) e = Math.min(e, h.startStacks[two[i]] / st.bb);
+    if (!(e > CONFIG.deepBB)) return;
+    if (CONFIG.deepJamMax > 0) spec.jamMax = CONFIG.deepJamMax;
+    if (CONFIG.deepOver > 0) {
+      var Z = P.Solver.SIZES, o = +CONFIG.deepOver;
+      spec.sizesBy = { 1: { bet: Z[1].bet.concat([o]), raise: Z[1].raise }, 2: { bet: Z[2].bet.concat([o]), raise: Z[2].raise }, 3: Z[3] };
+    }
+  }
   function setLeaf(mode, spec, game) {
+    deepTree(spec, game);
     spec.leaf = leafFor(mode, spec); if (spec.leaf === 'eq' && mode === 'k4' && spec.msBudget) spec.msBudget /= SEARCH.msMul;
     if (mode === 'k4' && (spec.board.length === 3 ? spec.leaf === 'k4' || SEARCH.bpFlop : spec.board.length === 4 && SEARCH.bpTurn) && bpGate(game)) spec.leaf = 'bp'; // (M1)
   }
@@ -1072,7 +1122,7 @@
   }
   /* M0 fixes: the chart actually used (before, the label showed the effective stack: "chart 200bb" for the 100bb chart) */
   function chartLabel(toks, effBB, ante) {
-    var K = toks.K || 5, ch = chart(ante, effBB, key(toks, toks.length), K), name = K === 2 ? 'HU ' : K !== 5 ? K + '-max ' : '';
+    var K = toks.K || 5, ch = chart(ante, effBB, key(toks, toks.length), K, toks.oz), name = K === 2 ? 'HU ' : K !== 5 ? K + '-max ' : '';
     if (!ch) return 'chart ' + name + '(' + Math.round(effBB) + 'bb deep)';
     var d = ch.lo === ch.hi ? ch.lo + 'bb' : ch.lo + '/' + ch.hi + 'bb';
     return 'chart ' + name + d + (ch.lo === ch.hi && Math.abs(effBB - ch.lo) > 0.05 * ch.lo ? ' (' + Math.round(effBB) + 'bb deep)' : '');
@@ -1119,7 +1169,7 @@
 
   /* the tree's raise size, applied to the real situation */
   function raiseSize(st, h, seat, toks, effBB, ante, game, bot) {
-    var bb = st.bb, ch = chart(ante, effBB, key(toks, toks.length), toks.K), d = ch ? ch.near : null;
+    var bb = st.bb, ch = chart(ante, effBB, key(toks, toks.length), toks.K, toks.oz), d = ch ? ch.near : null;
     var level = 0; toks.forEach(function (t) { if (t.t === 'r' || t.t === 'a') level++; });
     var cur = h.currentBet;
     if (level === 0) {
@@ -1197,7 +1247,7 @@
     var j = -1, q, c;
     for (q = toks.length - 1; q >= 0; q--) if (toks[q].t === 'r' || toks[q].t === 'a') { j = q; break; }
     if (j < 0 || toks[j].seat < 0) return null;
-    var ck = toks.K + '|' + (ante ? 1 : 0) + '|' + effBB.toFixed(3) + '|' + toks.map(function (t) { return t.t + t.seat + ':' + (t.to || 0) + (t.ghost ? 'g' : ''); }).join(',');
+    var ck = toks.K + '|' + (ante ? 1 : 0) + '|' + effBB.toFixed(3) + '|' + toks.oz + '|' + toks.map(function (t) { return t.t + t.seat + ':' + (t.to || 0) + (t.ghost ? 'g' : ''); }).join(',');
     if (jamCache.k === ck) return jamCache.v;
     var s = toks[j].seat, wb = new Float64Array(169), pa = new Float64Array(169), pR = new Float64Array(169), ok = true, ma = 0;
     for (c = 0; c < 169; c++) wb[c] = 1;
@@ -1229,7 +1279,7 @@
     var st = game.state, h = st.hand, L = En.legal(st), seat = bot.seat;
     // the vs-jam node itself must be on the chart: when a deep jam was pruned from the solve (never reached), the
     // size mapping would answer with the node behind the standard raise instead (a 50bb shove read as a 3bb open)
-    for (var q = toks.length - 1; q >= 0; q--) if (toks[q].t === 'r' || toks[q].t === 'a') { if (toks[q].t === 'a' && !chart(ante, effBB, key(toks, toks.length), toks.K)) return null; break; }
+    for (var q = toks.length - 1; q >= 0; q--) if (toks[q].t === 'r' || toks[q].t === 'a') { if (toks[q].t === 'a' && !chart(ante, effBB, key(toks, toks.length), toks.K, toks.oz)) return null; break; }
     var pr = pfStrategyAt(st, toks, toks.length, cls, effBB, ante);
     if (!pr) return null;
     var tot = (pr.f || 0) + (pr.c || 0) + (pr.r || 0) + (pr.a || 0);
@@ -1387,11 +1437,11 @@
   }
   // chart strategy at a tree key as 4 columns f/c/r/a per class (interpolated in depth), the tree's raise size, which actions exist
   var pfxNodeCache = {}, pfxNodeN = 0;
-  function pfxNode(ante, effBB, key, K) {
-    var ck = K + (ante ? 'a' : 'n') + effBB.toFixed(2) + ':' + key;
+  function pfxNode(ante, effBB, key, K, oz) {
+    var ck = K + (ante ? 'a' : 'n') + effBB.toFixed(2) + (oz ? 'o' + oz.toFixed(3) : '') + ':' + key;
     if (pfxNodeCache[ck] !== undefined) return pfxNodeCache[ck];
     if (++pfxNodeN > 4000) { pfxNodeCache = {}; pfxNodeN = 0; }
-    var ch = chart(ante, effBB, key, K), v = null;
+    var ch = chart(ante, effBB, key, K, oz), v = null;
     if (ch) {
       var pr = new Float64Array(676), has = [0, 0, 0, 0], rTo = null;
       ch.near.acts.forEach(function (a) { has[TI[a.t]] = 1; if (a.t === 'r') rTo = a.to; });
@@ -1404,7 +1454,7 @@
   // the strategy at history index i (real sizes, pseudo-harmonic mapping), same 4-column layout
   var pfxVecCache = { k: null, v: {} };
   function pfxVec(st, toks, i, effBB, ante) {
-    var hk = st.hand.id + '|' + toks.map(function (t) { return t.t + t.seat + ':' + (t.to || 0); }).join(','), ck = i + '|' + effBB.toFixed(2) + '|' + (ante ? 1 : 0);
+    var hk = st.hand.id + '|' + toks.oz + '|' + toks.map(function (t) { return t.t + t.seat + ':' + (t.to || 0); }).join(','), ck = i + '|' + effBB.toFixed(2) + '|' + (ante ? 1 : 0);
     if (pfxVecCache.k !== hk) { pfxVecCache.k = hk; pfxVecCache.v = {}; }
     if (pfxVecCache.v[ck] !== undefined) return pfxVecCache.v[ck];
     var pr = new Float64Array(676), has = [0, 0, 0, 0], v = { pr: pr, has: has };
@@ -1427,7 +1477,7 @@
       var p = tNext(s); if (p < 0) return null;
       seatAt.push(p); real[p] = tk.seat;
       var to = 0, tto = 0;
-      if (tk.t === 'r') { var nd = pfxNode(st.ante > 0, S, key(toks, i), K); to = (tk.to || 0) / bb; tto = nd && nd.rTo ? nd.rTo : to; }
+      if (tk.t === 'r') { var nd = pfxNode(st.ante > 0, S, key(toks, i), K, toks.oz); to = (tk.to || 0) / bb; tto = nd && nd.rTo ? nd.rTo : to; }
       s = tApply(s, p, tk.t, to, tto, S); ii++;
     }
     return { s: s, seatAt: seatAt, real: real };
@@ -1551,7 +1601,7 @@
     var p = tNext(s);
     if (p < 0) return pfxTerm(ctx, s, V);
     if (++ctx.nodes > 20000) throw new Error('pfx: tree too large');
-    var node = pfxNode(ctx.ante, ctx.S, k, ctx.K), toCall = s.cur - s.c[p];
+    var node = pfxNode(ctx.ante, ctx.S, k, ctx.K, ctx.oz), toCall = s.cur - s.c[p];
     if (!node) { var t0 = toCall > 1e-9 ? 'f' : 'c'; return pfxWalk(ctx, tApply(s, p, t0, 0, 0, ctx.S), k + t0, V, model); } // pruned from the chart
     var rTo = node.rTo ? node.rTo * s.cur / s.tc : 0, a, v;
     if (p === ctx.me) {
@@ -1593,9 +1643,9 @@
     s.cur = Math.max(1, h.currentBet / bb);
     var hole = h.holes[seat], compat = new Float64Array(169);
     for (var k = 0; k < NC; k++) { if (CA[k] === hole[0] || CA[k] === hole[1] || CB[k] === hole[0] || CB[k] === hole[1]) continue; compat[C.COMBO_CLASS[k]] += 1; }
-    var ctx = { K: K, S: S, me: me, cls: cls, ante: ante, dead: Math.max(0, potAll / bb - onTree), post: [], real: real, W: game.world(), bucket: [], tc: {}, dl: {}, nUsed: 0, moved: false, nodes: 0, oop: 0.12 };
+    var ctx = { K: K, S: S, oz: toks.oz, me: me, cls: cls, ante: ante, dead: Math.max(0, potAll / bb - onTree), post: [], real: real, W: game.world(), bucket: [], tc: {}, dl: {}, nUsed: 0, moved: false, nodes: 0, oop: 0.12 };
     for (q = 0; q < K; q++) { ctx.post.push(K === 2 ? 1 - q : q < K - 2 ? q + 2 : q - (K - 2)); ctx.bucket.push(real[q] >= 0 ? jamBucket(effStackStart(st, real[q]) / bb) : 's'); }
-    var here = pfxNode(ante, S, key(toks, toks.length), K);
+    var here = pfxNode(ante, S, key(toks, toks.length), K, toks.oz);
     if (!here) return null;
     ctx.oop = here.oop;
     // entering ranges: equilibrium and model (each past action of a live opponent, under its role model)
@@ -1623,6 +1673,7 @@
       for (q = 0; q < K && !anyD; q++) if (Ve[q]) ['fi', 'sf', 'bl', 'li', 'vo', 'bo', 'v3', 'v4', 'vj'].forEach(function (r) { if (!anyD && pfxRoleDelta(ctx.W, real[q], r, ctx.bucket[q])) anyD = true; });
       if (!anyD) return null;
     }
+    if (P.EliteDiag) P.EliteDiag.pfxV = { Ve: Ve, Vm: Vm, real: real, me: me }; // dev diagnostics only
     var out = { eq: {}, model: {}, acts: [], n: 0 };
     for (var a = 0; a < 4; a++) {
       if (!here.has[a]) continue;
@@ -1663,8 +1714,10 @@
     if (!Q || !Q.moved) return;
     var ks = keys.filter(function (t) { return Q.acts.indexOf(t) >= 0; });
     if (ks.length < 2) return;
-    var s0 = {}, tot = 0, bestM = -1e18;
-    ks.forEach(function (t) { tot += pr[t] || 0; if (Q.model[t] > bestM) bestM = Q.model[t]; });
+    var s0 = {}, tot = 0, bestM = -1e18, dj = +CONFIG.pfxDeepJamBB || 0, deep = dj > 0 && effBB > dj, deepJ = deep && ks.indexOf('a') >= 0;
+    // fix 1: deep, a raise or jam the chart (nearly) never makes gets no tau anchor (its value is read off responses fitted
+    // to the chart's own narrow range), and a jam's model value is not trusted at all, so it does not set the model-best
+    ks.forEach(function (t) { tot += pr[t] || 0; if (Q.model[t] > bestM && !(deepJ && t === 'a')) bestM = Q.model[t]; });
     if (!(tot > 0)) return;
     ks.forEach(function (t) { s0[t] = (pr[t] || 0) / tot; });
     var dl = {}, tau = {};
@@ -1672,8 +1725,9 @@
       var d = Q.model[t] - Q.eq[t];
       if (Q.model[t] + PFX.tol < bestM) d = Math.min(d, Q.model[t] - bestM + PFX.tol);
       dl[t] = d;
-      tau[t] = s0[t] + (s0[t] < PFX.tauFloor && d > PFX.tauGain && Q.model[t] + PFX.tol >= bestM ? PFX.tauFloor : 0);
+      tau[t] = s0[t] + (s0[t] < PFX.tauFloor && d > PFX.tauGain && Q.model[t] + PFX.tol >= bestM && !(deep && (t === 'r' || t === 'a')) ? PFX.tauFloor : 0);
     });
+    if (deepJ) { tau.a = s0.a; dl.a = Math.min(dl.a, 0); } // fix 1: no anchor and no tilt towards a deep jam
     var conf = Q.n / (Q.n + Math.max(3, (bot.p.adaptHands || 60) / 5)), inv0 = w * conf / PFX.lamK;
     function pol(inv) {
       var o = {}, t2 = 0, mx = -1e18;
@@ -1689,6 +1743,11 @@
       var lo = 0, hi = 1;
       for (var it = 0; it < 18; it++) { var mid = (lo + hi) / 2; if (expo(pol(inv0 * mid)) > avail) hi = mid; else lo = mid; }
       sc = lo; pi = pol(inv0 * sc); e = expo(pi);
+    }
+    if (deepJ && pi.a > s0.a) { // fix 1: never a deep jam above the chart's (the other actions keep their ratios)
+      var rest = 1 - pi.a, want = 1 - s0.a;
+      ks.forEach(function (t) { if (t !== 'a') pi[t] = rest > 1e-12 ? pi[t] * want / rest : s0[t]; });
+      pi.a = s0.a; e = expo(pi);
     }
     var g = gain(pi);
     B.k += PFX.rho * Math.max(0, g) - e; B.spent += e; B.credited += PFX.rho * Math.max(0, g); B.n++;
@@ -2077,5 +2136,5 @@
     }
   }
 
-  P.Elite = { CONFIG: CONFIG, decide: decide, thinkPlan: thinkPlan, preAct: preAct, postAct: postAct, afterHand: afterHand, chart: chart, pfHistory: pfHistory, extraSeats: extraSeats, pfRangeOf: pfRangeOf, harmonic: harmonic, prof: prof , pfx: { delta: pfxDelta, Q: pfxQ, stat: pfxStat, record: pfxRecord, tilt: pfxTilt }};
+  P.Elite = { CONFIG: CONFIG, decide: decide, thinkPlan: thinkPlan, preAct: preAct, postAct: postAct, afterHand: afterHand, chart: chart, pfHistory: pfHistory, extraSeats: extraSeats, pfRangeOf: pfRangeOf, pfStrategyAt: pfStrategyAt, deepTree: deepTree, harmonic: harmonic, prof: prof , pfx: { delta: pfxDelta, Q: pfxQ, stat: pfxStat, record: pfxRecord, tilt: pfxTilt }};
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));
