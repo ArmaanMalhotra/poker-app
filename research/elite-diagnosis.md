@@ -2058,3 +2058,125 @@ Branch `m1-blueprint` (with main @5111225 merged in), merged into main and deplo
 - The browser runs fewer iterations per second with bp (×1.4 cost) than the bench's equal-iteration comparison assumed.
 - LBR has only 1,000 deals.
 - The table is specific to `on20`; a retrained blueprint needs its own paired test before it replaces `bp20.js`.
+
+# Over-folding: gadget, leaves and beliefs (2026-11-27)
+
+Branch `leak-fold` (from main @4ef8833), not merged or deployed. Question: Elite folds more than the minimum-defence frequency after checking (and after betting, to raises). Is the cause the safe gadget, the leaves, the iteration caps, the raise-size abstraction, or the beliefs, and can a solver-based change fix it?
+
+**Answer, in short:**
+- The gadget, the leaves and the caps are **not** the main cause. At every spot type measured, Elite's in-game fold frequency equals, within 1–3 pp, the **equilibrium answer of its own observation solve** (same believed ranges, more iterations, no gadget), and a deeper reference solve (the next street solved explicitly) agrees or folds even more. Folding above α = bet/(pot+bet) is what Elite's abstract game says is balanced for the ranges Elite believes.
+- The lever that moves the fold rate is the **opponent range Elite believes**. Making the bettor's range uniform (a 100% limper / opener) lowers the fold by 4 pp (20bb flop) to 10 pp (200bb flop). Measured against GTO Wizard's real cards, Elite's beliefs are badly over-confident (below).
+- Shipped here: one belief change, the pfx role model in Elite's postflop beliefs (below). It fixes the worst calibration hole (an opener who raises 81% where the chart raises 52%), but it moves the fold rate only 1–2 pp, and in 25-hand bench sessions it almost never fires. **The over-fold leak is not fixed by this branch**; what remains is listed at the end.
+
+## 1. Baseline fold frequencies (range-level = Elite's whole range at the spot, from its public solve)
+
+| spot | depth, opponent | spots | Elite folds | α | source |
+|---|---|---|---|---|---|
+| limped pot, BB checks, flop pot bet (`Oc Ek \| Ek Ob`) | 20bb HU, LBR fcpa+j | 51 | 0.647 | 0.500 | `limp.js dump=1`, seed 31 |
+| same, turn | 20bb HU, LBR | 8 | 0.529 | 0.500 | |
+| limped pot, Elite bets flop, LBR raises (`Eb Or`) | 20bb HU, LBR | 7 | 0.655 | 0.500 | |
+| limped pot, flop pot bet | 100bb HU, LBR | 21 | 0.606 | 0.500 | seed 11 |
+| iso pot, flop pot bet / `Eb Or` | 100bb HU, LBR | 8 / 6 | 0.524 / 0.557 | 0.500 | |
+| BB single-raised pot, flop bet after check | 200bb HU, GTO Wizard | 150 | 0.394 | 0.303 | `gtowspots.js` replay, 300 spots |
+| same, turn | 200bb HU, GTO Wizard | 64 | 0.544 | 0.405 | |
+| same, river | 200bb HU, GTO Wizard | 50 | 0.573 | 0.441 | |
+| same, river, facing a raise | 200bb HU, GTO Wizard | 22 | 0.569 | 0.456 | |
+
+Decision-level counts agree. From the GTO Wizard log (7.1k hands, Elite = `positions[0]`, BB single-raised pots, actual folds): flop vs 1/3 pot 33% (α 25%), turn vs pot 58% (α 50%), turn vs overbets (1.67 pot) 82% (α 63%), river vs 2/3 pot 54% (α 40%), river vs pot 62% (α 50%). In the LBR 20bb gate below, Elite folds 66% (250/376) to flop bets after checking a limped pot and 70% (37/53) to raises of its flop bets. GTO Wizard bets without seeing Elite's cards, so these counts are an unbiased sample of Elite's range.
+
+6-max was not measured: LBR and the spot tools are heads-up only.
+
+## 2. Decomposition (`sim/bench/diag/foldgad.js`, spots dumped by `limp.js` / `gtowspots.js`)
+
+For each spot the dumped decision spec is re-solved, and the bettor's node (the observation solve) is rebuilt and solved at more iterations, with other leaves, with a deeper tree and with other ranges. Mean range-level fold frequency:
+
+| variant | 20bb `Ek Ob` flop (12) | 20bb `Ek Ob` turn (8) | 20bb `Eb Or` flop (9) | 200bb flop (8) | 200bb turn (8) | 200bb river (12) |
+|---|---|---|---|---|---|---|
+| in game | 0.648 | 0.527 | 0.635 | 0.311 | 0.555 | 0.557 |
+| re-solved, same caps (`cap`) | 0.647 | 0.526 | 0.636 | 0.293 | 0.554 | 0.557 |
+| no gadget, Bayesian posterior (`post`) | 0.614 | 0.540 | 0.614 | 0.293 | 0.531 | 0.568 |
+| no gadget, every prior hand enters (`enter`) | 0.576 | 0.187 | 0.180 | 0.235 | 0.403 | 0.369 |
+| observation-solve equilibrium, game caps (`eqObs`) | 0.649 | 0.518 | 0.633 | 0.320 | 0.559 | 0.559 |
+| the same at 300–600 iterations, full ranges (`eqHi`) | 0.635 | 0.521 | 0.631 | 0.321 | 0.562 | 0.564 |
+| gadget with alt from `eqHi` (`gHi`) | 0.652 | 0.525 | 0.640 | 0.310 | 0.560 | 0.562 |
+| gadget, alt = check value only (`gChk`) | 0.650 | 0.535 | 0.645 | 0.308 | 0.560 | 0.561 |
+| `eqHi` with the old check-down leaf (`eqEq`) | 0.601 | 0.550 | 0.565 | 0.279 | 0.524 | – |
+| next street solved explicitly (`eqDeep`, 10 cards, k4 leaves behind) | 0.646 | 0.522 | 0.587 | 0.403 | 0.526 | – |
+| `eqHi` with the bettor's range uniform (`eqUni`) | 0.597 | 0.510 | 0.636 | 0.215 | 0.475 | 0.501 |
+| mean α | 0.500 | 0.500 | 0.500 | 0.249 | 0.44 | 0.42 |
+
+What this says, one candidate at a time:
+- **Iteration caps:** `cap` ≈ `eqObs` ≈ `eqHi` within 1.5 pp everywhere. Ruled out.
+- **Gadget (safe re-solve):** compared with the fair no-gadget reference (`post`), the gadget adds +3.3 pp (20bb flop), +2.1 (20bb `Eb Or`), +2.4 (200bb turn) and −1.1 (200bb river). The gadget's answer equals the observation solve's own equilibrium (`eqObs`), as a correct Resolve gadget should. The "8–9 pp" of the M0 notes compared the gadget with `enter`, which assumes every prior hand bets. That is an exploitative assumption, not a balanced one. Recomputing alt from a converged solve (`gHi`), or removing the other bet sizes from alt (`gChk`), changes nothing. The exception is big off-tree overbets. In one 200bb turn spot (2.8× pot) the gadget folds 0.81 and `post` 0.57; the gadget still equals `eqObs`/`eqHi` (0.81), against α = 0.74.
+- **Leaves:** at 20bb after a check, the blueprint leaf agrees with the deeper reference (0.635 vs 0.646); the old check-down leaf was the optimistic one (0.601). Facing a raise of Elite's flop bet (`Eb Or`), the blueprint leaf folds +4.4 pp more than the deeper reference (0.631 vs 0.587): there it is somewhat pessimistic. At 200bb, k4 on the turn is +3.6 pp over the deeper reference, but on the flop it is −8 pp under it. Leaf pessimism exists in places (≤ 4–5 pp) but is not one-directional.
+- **Why above α is "balanced" here:** the gadget pins the fold rate where the bettor's weakest betting hands get exactly their best alternative (alt). After a check, that alternative (checking back in position, with later streets) is worth 25–45% of the pot for the bottom third of the believed range (`altT` in the per-spot output). With alt = c·pot, a pot-sized bluff is indifferent at f = (1 + c)/2, i.e. 0.6–0.7 for c = 0.2–0.4. MDF assumes c = 0.
+- **Raise-size abstraction:** off-tree bets enter the root exactly (extraTo) and get the same gadget. Turn overbets (off Elite's 0.5/1.0 tree) show the largest excess vs GTO Wizard (+19 pp, n = 264), and the one large gadget-vs-posterior gap above is an off-tree overbet. This is the place to look next, but on this sample it is not separable from the beliefs.
+- **Beliefs:** the only variant that moves the fold rate a lot is the bettor's range (`eqUni`: −4 pp at 20bb, −10 pp on 200bb flops, −6 to −8 pp on 200bb turns and rivers).
+
+## 3. Belief calibration against GTO Wizard's real cards
+
+The GTO Wizard log has the bot's hole cards for every hand (`api_bot_cards`, after the hand; never visible to Elite). `foldgad.js calib=<log>` scores Elite's belief at each of the 300 replayed spots:
+
+| | baseline | + pfx belief (shipped) | + pfx belief + likelihood tremble 0.2 (not shipped) |
+|---|---|---|---|
+| combos weighted < 3% of the max: belief mass / how often the real hand is one | 2.2% / **25.4%** ± 4.9 | 0.7% / 1.7% ± 1.5 | 0.5% / 1.7% |
+| combos < 10% of max: mass / real | 4.1% / 31.4% | 5.0% / 18.1% | 4.5% / 16.1% |
+| combos < 30% of max: mass / real | 13.4% / 48.5% | 14.8% / 38.8% | 14.0% / 36.8% |
+| flop only, < 3%: mass / real | 1.2% / **25.5%** | 0.0% / 0.0% | 0.0% / 0.0% |
+| real hand's probability of the observed bet in the observation solve < 0.02 | 30% of spots | 30% | 30% |
+| PIT of the real hand's strength under the posterior (0.5 = calibrated) | 0.455 ± 0.034 | 0.463 ± 0.033 | 0.460 ± 0.034 |
+
+- **Preflop belief: a quarter of GTO Wizard's real flop hands sat in Elite's 1.5% floor.** Elite believed the SB's 2.25–2.75bb open to be the HU chart's raise range (52% raise, 34% limp). GTO Wizard opens 81.5% and limps 4%, so most of the chart's limp hands are in its raise range. The geometric HUD blend (alpha ≤ 0.45) did not recover them.
+- **Postflop observation likelihoods are over-confident.** The log score of the real hand under the posterior improves monotonically with a hand-independent tremble ε: −8.03 (ε 0) → −7.39 (0.1) → −7.26 (0.2) → −7.11 (0.5), on every street.
+- Strength calibration of the posterior is only mildly off (PIT 0.455 ± 0.034, flop 0.436: real hands a little weaker than believed).
+- **But better-calibrated beliefs barely move the fold rate.** Paired on the same 300 spots, the pfx belief changes Elite's fold by −1.6 ± 0.6 pp (flop), +0.2 ± 0.9 (turn) and −2.0 ± 1.5 (river). The tremble adds nothing measurable (0.0 / −0.3 / −0.4 pp). The gadget and the equilibrium are driven by the bulk of the believed range, not by its tail; only a much wider bulk (`eqUni`) moves them. So the tremble is left at 0 (`CONFIG.likTremble`, a bench knob).
+
+## 4. The change (js/ai/elite.js)
+
+`pfBeliefRange`, used by `handBeliefs` for opponents only. An opponent's preflop range for postflop beliefs is the chart range, with each of its chart actions taken under its **pfx role model**. That is the chart tilted by iterative proportional fitting to the gated, observed action frequencies of that role, the model pfx already uses for the ranges entering its own preflop decisions (`pfxModel`). With no gated evidence (an equilibrium opponent, or too few hands) the range is the chart's, bit for bit; the pfx gate is a 1.96-sd interval around the expected count. Limps by non-blind seats and jams keep the old path. Elite's own range is unchanged. `CONFIG.pfx.belief` (default true) turns it off.
+
+It is a solver-input change (what the opponent holds), not a "call more" rule: every decision is still the same gadget re-solve.
+
+## 5. Gates (paired vs the shipped build, `jsroot=` a `git archive 4ef8833 js` copy, same seeds and caps, det=1, caps 0.35, AIVAT, 95% CI)
+
+Elite bb/100. "new − shipped" is the per-deal paired difference; "identical" counts deals where both builds played exactly the same.
+
+| gate | run | deals | new | shipped | **new − shipped** | identical |
+|---|---|---|---|---|---|---|
+| (a) LBR 20bb HU | `opp=lbr:fcpa+j depth=20 hands=25 blocks=40 seed=31 tags=1` | 1,000 | −5.2 ± 13.8 | −2.3 ± 14.1 | **−2.9 ± 5.7** | 914 |
+| (a) LBR 100bb HU | `opp=lbr:fcpa+j depth=100 hands=25 blocks=20 seed=11 tags=1` | 500 | +32.2 ± 75.0 | −1.8 ± 75.6 | **+34.0 ± 53.6** | 353 |
+| (b) vs elite-ref 20bb HU | `ref=elite-ref depth=20 hands=50 blocks=20 seed=11` | 1,000 | +4.6 ± 8.7 | +4.9 ± 8.7 | **−0.3 ± 1.2** | 992 |
+| (b) vs elite-ref 100bb HU | `ref=elite-ref depth=100 hands=25 blocks=20 seed=12` | 500 | +13.6 ± 52.0 | +8.8 ± 52.0 | **+4.8 ± 5.5** | 492 |
+| (c) station 20bb HU | `opp=s:station depth=20 hands=50 blocks=20 seed=11` | 1,000 | +61.3 ± 19.6 | +61.6 ± 19.3 | **−0.3 ± 7.9** | 860 |
+| (c) station 100bb HU | `opp=s:station depth=100 hands=50 blocks=8 seed=11` | 400 | +92.2 ± 137.3 | +62.4 ± 136.3 | **+29.8 ± 51.5** | 370 |
+| (c) maniac 20bb HU | `opp=s:maniac depth=20 hands=50 blocks=20 seed=11` | 1,000 | +39.2 ± 16.9 | +30.8 ± 16.9 | **+8.4 ± 6.8** (significant gain) | 949 |
+
+The shipped arm reproduces the M1 LBR check exactly (−2.29 ± 14.13 on the same seed), so the frozen copy is the shipped build.
+
+- No gate shows a significant loss. The only significant result is a gain vs the maniac (+8.4 ± 6.8): it opens 2.2× wider than the chart, so the gate fires within the session.
+- **The targeted fold frequencies did not move.** LBR fold counts by spot, shipped → new, on the same deals:
+  - 20bb, flop bet after a limped-pot check: 250/376 = 0.66 → 245/377 = 0.65.
+  - 20bb, raise of Elite's limped-pot flop bet: 0.70 → 0.73 (37/53, 35/48).
+  - 20bb, turn bet after a check: 0.58 → 0.58.
+  - 100bb, flop bet after a limped-pot check: 0.71 → 0.71 (118/167, 120/169).
+  - 100bb, turn bet after a limped-pot check: 0.71 → 0.84 (39/55, 41/49), and iso-pot turn 0.57 → 0.68 (8/14, 13/19). Both are small counts on deals that diverged and not significant, but they point the wrong way.
+- Gate (a) asks for the fold frequencies to move toward balanced. **It is not met.** The 100bb exploitability point estimate is better, not worse, but its CI is wide.
+- 6-max was not gated: the change applies wherever pfx has a chart, but none of these tools run 6-max.
+
+- **Tier hash** `actions 9164 hash 99d31d41` (unchanged). **All 16 `sim/test_*.js` pass.**
+- **Autotests** (headless Chrome, this worktree): `autotest=elite`, `autotest=elite&players=9`, `autotest=mixed&tourney=1` and `autotest=elite&compute=slice` each ran 1 day, uncaught 0, JSERROR 0, compute worker / worker / worker / slice. The autotest human busted early in all four (net −1000); the shipped main does the same on `compute=slice` (checked).
+
+## 6. What is left (not fixed here)
+
+1. **The over-fold vs α is mostly the abstraction's equilibrium for the believed ranges**, through the alt value of checking back. The fixes with leverage:
+   - (a) Beliefs that start wide for population-typical opponents, with no evidence needed. For example, the postflop prior of an opener's range taken from a population model, not from Elite's own chart: the chart's 34% limp is what Elite would do, not what opponents do. This needs a population model and its own gates.
+   - (b) A calibrated observation model (the tremble above improves the log score by about 0.9 nats per spot), which on its own does not move folds.
+2. **Leaf pessimism in `Eb Or`** (blueprint leaf +4.4 pp vs a deeper reference at 20bb) and **turn k4 at 200bb** (+3.6 pp): candidates for the depth-limited search to go one street deeper at those nodes (`deepen`), at a compute cost.
+3. **Off-tree overbets** (turn 1.67–2.8× pot vs GTO Wizard: +19 pp over α). Adding an overbet to Elite's own turn tree would let the observation solve price them as a strategy, not only as an extraTo.
+4. In 25–50-hand bench sessions the pfx gate almost never fires (vs LBR: decayed n ≈ 8.5 SB opportunities, limp excess 2.67 vs the 2.74 needed), so the bench cannot show the change's effect against long-session opponents. Against GTO Wizard (7k hands) it fires on every hand.
+
+## Files
+- `js/ai/elite.js`: `pfBeliefRange`, `CONFIG.pfx.belief`, `CONFIG.likTremble` (0, bench knob), `lik.agg`.
+- `sim/bench/diag/foldgad.js`: the decomposition and `calib=` mode.
+- `sim/bench/diag/gtowspots.js`: replays Elite's facing-bet spots from an external-benchmark log through the bridge, in-process, with the bridge's opponent-model snapshot (read-only on the log).
+- `sim/bench/diag/limp.js`: `opp=`, `pl=*`, `face=1`.
