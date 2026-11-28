@@ -2058,3 +2058,180 @@ Branch `m1-blueprint` (with main @5111225 merged in), merged into main and deplo
 - The browser runs fewer iterations per second with bp (×1.4 cost) than the bench's equal-iteration comparison assumed.
 - LBR has only 1,000 deals.
 - The table is specific to `on20`; a retrained blueprint needs its own paired test before it replaces `bp20.js`.
+
+# Bench fixes: findings from GTO Wizard and Slumbot at 200bb (2026-11-27)
+
+Branch `bench-fixes` (from main @4ef8833), not merged or deployed. Three fixes and one diagnosis, all from the 200bb heads-up logs of Elite against GTO Wizard AI (`measure` worktree, `sim/bench/ext/out/gtow/main.jsonl`, 7,437 hands at the time) and Slumbot (`m200.jsonl`, 9,525 hands; `baseline.jsonl` in the main checkout). Every fix has a CONFIG switch, so one tree can play the old and the new behaviour side by side (`dup.js tgtconf=`); with all switches off the branch is main deal for deal (det hashes below).
+
+How the spots were reproduced: `bridge.js` in library mode, restored from the live run's own snapshot of Elite's opponent model (`main.snap.json`, 7,400 hands; `m200.snap.json` for Slumbot), replays a logged action string up to an Elite decision and asks Elite to decide with `P.EliteDiag` on. Scripts are in the session scratchpad `bf/` (`spot.js`, `leadx.js`, `jamtab.py`, `bbf.py`, `leadsum.py`, `treesum.py`, `bplead.js`, `gate.sh`, `pair.py`); they are not in the repo.
+
+## Fix 1: preflop exploitation (pfx) inventing deep jams
+
+**Symptom (logs).** vs GTO Wizard, Elite as the BB facing a 4-bet jammed 60.5% of the time (26/43; GTO Wizard 2.6%), always with a "preflop read" note, e.g. `f 29->0%, c 71->0%, a 0->100%` (AQo), `f 100->4%, a 0->96%` (Q5o over a 3-bet to 17.5bb). Those jams scored -5.24 ± 1.56 bb/hand AIVAT against -0.25 for the chart's folds.
+
+**Mechanism (reproduced with `P.EliteDiag` on the logged spots, GTO Wizard snapshot).**
+1. *The read is real but irrelevant to the jam.* GTO Wizard's role stats show it opening 78% of the time where the chart opens 52% (`sf`: 52.3 raises of 66.7 decayed opportunities vs 34.8 expected) and folding less as the BB (`bo`). That gates the model on (n = 67). Its facing-a-jam stat `vj` has 29.7 opportunities of its own, so the PFX_FAM back-off is not used, and its call/fold counts are inside the z-interval: no shift at the jam node itself.
+2. *The jam's value is read off a node fitted to the nuts.* Elite never jams these hands in the chart, so the responder's chart strategy at the facing-jam node (`rra`, `rrra`) is the equilibrium answer to a nut-only jam range: fold all but AA/KK. Valued against that strategy, a 200bb jam with any hand wins the pot most of the time. Even Q_eq (no read at all) rates it above the chart's own action: Q5o vs the 3-bet, jam -1.66bb vs fold -2.50bb; AJo vs the 4-bet, jam -4.69 vs fold -10.2 vs call -11.96.
+3. *The 3% anchor turns 0% into 100%.* `tau = s0 + tauFloor` for an action the chart never takes whose model gain exceeds `tauGain`, and with exploitWeight x confidence / lamK about 5 per bb the exponential tilt sends it to 96-100%.
+4. *The budget does not catch it.* Exposure is priced with Q_eq, which (point 2) already says the jam beats the chart's action, so e = 0 and nothing is spent.
+5. Two smaller modelling faults feed the same numbers (not changed here): the read's 2% uniform floor in `pfxTilt` puts trash (T4o, 95o, J2o, ~1% each) into the modelled 4-bet range, and the jam over an open (`ra`) is pruned from the 200bb chart, so `pfxWalk` treats the responder as folding (K3o: Q_eq(jam over a 2.25bb open) = +2.25bb, the whole pot).
+
+Point 2 is the root cause and is structural: an action the equilibrium never takes cannot be valued against the equilibrium's responses to it. At 20bb the jam nodes are on the equilibrium path with wide ranges, which is where pfx was validated; at 100-200bb they are reached only by the nuts.
+
+**Change (`elite.js` pfxExploit, `CONFIG.pfxDeepJamBB = 40`, 0 = old).** Above 40bb effective: (a) a raise or jam gets no tau anchor; (b) a jam's model value does not set the model-best (so the `tol` rule does not push calls and folds towards it) and its tilt is clipped at 0; (c) the final all-in probability is capped at the chart's, the other actions keeping their ratios. Folds, calls and re-weighting of raises the chart already makes are unchanged. At or below 40bb nothing changes (20bb det hashes identical, below).
+
+**Frequency check (replay of every logged Elite preflop decision through the snapshot, 7,853 GTO Wizard and 10,467 Slumbot decisions; "old" = the same replay with the fixes off).**
+
+| spot | logged | old replay | new replay |
+|---|---|---|---|
+| GTOW, BB facing a 4-bet (43) | 60.5% jams | 58.1% | **4.7%** (the chart's own AA/KK jams) |
+| GTOW, SB facing a 3-bet (351) | 2.8% | 8.5% | **0.0%** |
+| Slumbot, BB facing a 4-bet (73) | 43.8% | 41.1% | **12.3%** |
+| Slumbot, SB facing a 3-bet (586) | 6.7% | 8.7% | **0.0%** |
+| all preflop jams (GTOW / Slumbot) | 39 / 72 | 58 / 81 | **2 / 9** |
+
+`sim/test_benchfix.js` part 1 rebuilds two logged spots from GTO Wizard's role stats (embedded in the test): with `pfxDeepJamBB = 0` Q5o and AJo jam (the bug), with the fix they fold / call; KK keeps the chart's jam; 20bb decisions are the same with and without the cap.
+
+## Fix 3: BB over-folding vs opens (open-size blindness)
+
+**Symptom.** Elite's BB folded 35-37% whatever the open size (Slumbot 2.0bb: 35.1% of 4,305; GTO Wizard 2.25bb / 2.75bb: 35.8% / 37.0%). Folded hands had 38-39% raw equity against the opener's actual hand (`bbdef.py`: 93% of Slumbot folds and 74% of GTOW folds had more than the pot odds in raw equity).
+
+**Cause.** The HU charts (`pf2n{100,150,200}.js`, M0) were solved with one SB open size, 2.5bb. `pfStrategyAt` maps any open below the tree's 2.5bb onto the 2.5bb node (the pseudo-harmonic weight is 1 below the smaller size), so a 2.0bb open was answered with the 2.5bb defence. 20bb heads-up does not use these charts: it plays the 5-max chart (three folds in front), whose SB open is 3.0bb, so a 2.0bb open at 20bb is answered with the 3.0bb defence. Not changed here (the 20bb gates require identical play); listed under "Next".
+
+**Re-solve.** `sim/solve_preflop.js n=2 stack={100,150,200} sbopen={2.0,2.25,3.0} iters=400M seed=1 br=4M` (9 solves, 3-4 min each with 2 processes; `sim/pf_out/n2o/run.sh`). NashConv (4M-deal sampled best response) in-sample 0.0038-0.0062 bb/hand, held-out <= 0.0005, the same as the 2.5bb solves (0.0043-0.0051). 12-13 nodes kept per solve. `sim/build_elite_preflop.py` packs them as `js/ai/pf/pf2n<depth>o<100 x open>.js` (3.5 KB each, 9 files) and lists the sizes in `ElitePreflopIndex[2].on`; rebuilding from the M0 and main `pf_out` reproduces every other shipped chart file byte for byte.
+
+| 200bb, model equilibrium | SB fold / limp / open | BB vs the open: fold / call / 3-bet |
+|---|---|---|
+| open 2.0bb | 13.2 / 31.1 / 55.7 | **21.1** / 59.0 / 19.9 |
+| open 2.25bb | | **29.2** |
+| open 2.5bb (shipped) | 13.3 / 34.4 / 52.2 | 35.6 / 46.0 / 18.4 |
+| open 3.0bb | | **43.6** |
+
+(100bb: 2.0bb -> 21.1% fold, 2.5bb -> 35.4%.) The SB's first-in strategy barely moves with the open size, so the model's SB still limps about a third of its hands at every size; only the BB's answer changes.
+
+**Change (`elite.js` chart / pfHistory, `CONFIG.pfOpenFam`, default on).** Heads-up with the HU charts in use, once the SB has open-raised (not jammed) to x bb, every chart lookup of that hand (the BB's decision, both players' later nodes, the ranges `pfRangeOf` builds for postflop beliefs, pfx's model and its role records) interpolates in log open size between the two nearest solved sizes of {2.0, 2.25, 2.5, 3.0} (clamped outside). An open of exactly 2.5bb, a limp, a jam, Elite's own first-in decision, any non-HU table and anything below 90bb use the old chart exactly. The files load lazily like the other HU charts; while one is missing the old chart is used. Bench-only `CONFIG.benchSbOpen` makes an Elite open (and play the first-in node of) another family, as a test opponent; the game never sets it.
+
+**Frequency check (same replays as fix 1).**
+
+| BB facing an open | logged fold | old replay | new replay |
+|---|---|---|---|
+| Slumbot 2.0bb (4,305) | 35.1% | 35.2% | **20.2%** |
+| GTO Wizard 2.25bb (1,966) | 35.8% | 35.7% | **29.5%** |
+| GTO Wizard 2.75bb (1,064) | 37.0% | 36.9% | **40.1%** |
+
+The BB now folds more to the bigger 2.75bb open, as pot odds say it should. Its 3-bet share is unchanged (19-20%).
+
+## Fix 2: deep postflop jams
+
+**Symptom.** `JAM_MAX = 12` (M0) offers an all-in whenever it adds at most 12x the pot after the call, so at 200bb Elite shoved 4.4-12x the pot: single-raised and 3-bet-pot flops (11.5x and 9.3x are the most common ratios) and re-jams over check-raises. In the GTO Wizard log (definition: Elite's postflop all-in adding more than 4x the pot after the call) there are 43 such hands: 20 flop (-6.52 ± 2.36 bb/hand AIVAT), 3 turn, 20 river (-4.09 ± 2.24); all 43: -5.51 ± 1.58 (the brief's 24 hands at -6.96 ± 2.09 is a subset). Per the brief, GTO Wizard folded AA/JJ/AK to them 13 of 15 times.
+
+**Change (`elite.js deepTree`, called from `setLeaf`, so decision and observation solves of a hand use the same tree).** When the hand's effective starting stack between the two players is above `CONFIG.deepBB = 25`bb: `spec.jamMax = CONFIG.deepJamMax = 4` on every street (flop, turn, river; the 3-way solver is unchanged). At or below 25bb the spec is untouched, so every 20bb tree is the old one. `CONFIG.deepOver` (default 0, off) adds a bet of that many pots on the flop and turn for deep stacks; it was tried and not shipped (below). An opponent's real off-tree shove still enters via `extraTo`/the gadget, and calling an all-in is always possible.
+
+**Candidates** (60 logged GTO Wizard flop/turn decisions at 200bb, half in 3-bet+ pots; snapshot replay at caps 1, the other fixes off; root strategy of the decision solve, range-weighted):
+
+| tree | ms / iteration (jsc) | nodes | range bets | range jams | overbet (> 1.1 pot) | largest root all-in (x pot after call) |
+|---|---|---|---|---|---|---|
+| shipped (JAM_MAX 12) | 7.9 | 43 | 27.0% | 1.25% | 0.5% | 11.5 |
+| **jm4** | 8.1 | 35 | 27.2% | 0.73% | 0.6% | 3.6 |
+| jm3 | 7.7 | 33 | 27.4% | 0.85% | 0.6% | 2.4 |
+| jm4 + 1.25-pot overbet | 10.8 (x1.34) | 49 | 28.4% | 0.66% | 10.2% | 3.6 |
+| jm3 + 1.5-pot overbet | 10.2 (x1.29) | 46 | 30.4% | 0.82% | 9.2% | 2.4 |
+
+- The jam cap costs nothing in solve time (fewer nodes). The overbet is used (9-10% of the range) but costs about 30% more time per iteration, i.e. about 25% fewer iterations inside the browser's fixed think window; det-mode bench runs (fixed iterations) would not see that cost. With no evidence that it gains, it stays off.
+- jm4 rather than jm3: the M0 abstraction test (`allin_spr.js`) found jm2/jm3 losing 1-1.7% of the pot at SPR 6-12 on the flop and river against the full tree, jm4 less; and the brief's evidence is about jams above 4x.
+
+**Frequency check.** `test_benchfix.js` part 2: at 200bb the largest all-in option in a single-raised-pot flop tree is 2.26x the pot after the call (old tree 6.77x); at 20bb the spec is untouched. In the 60-spot replay the largest root all-in is 3.6x (was 11.5x). By construction no all-in option above 4x the pot exists anywhere in a deep tree, so "no jams over 4x at 200bb" holds for every solver decision. (A jam can still happen by calling an all-in, or by a bet/raise that rounds up to the stack: a listed size of >= 67% of the stack becomes all-in, as before.)
+
+## Experiment 4: BB flop donk-leads (diagnosis, no fix)
+
+**Symptom.** Elite as the BB leads the flop of single-raised pots 18.3 ± 2.1% (GTO Wizard 1.6%, Slumbot 10.2%), mostly at 0.33 pot; limped pots 24.7% (GTO Wizard 1.7%). EV not significant (leads -0.59 ± 0.31 vs checks -0.28 ± 0.10 bb/hand AIVAT).
+
+**Design.** 100 logged spots where Elite is the BB first to act on the flop vs GTO Wizard (80 single-raised, 20 limped; random, hands 2,001+), rebuilt through the snapshot and re-solved with Elite's own decision code; the measure is the **range-level** lead frequency of the decision solve's root (each hand's bet probability weighted by Elite's belief weight), which removes the sampling noise of one action per spot, plus the actual hand's bet probability. All runs on the same spots, the three fixes off, paired per spot. 50 single-raised spots unless noted.
+
+| variant | range-level lead | paired vs caps 1 |
+|---|---|---|
+| caps 1 (180 iterations, as played; the logged sample leads 11/50) | 16.5% (80 spots: 16.0 ± 2.0%) | |
+| **caps 10 (1,800 iterations)** | **14.4%** | **-2.1 ± 0.6 pp** |
+| forced re-solve vs the public solve, the 25 forced spots, caps 1 | 22.8% vs 18.5% | **+4.3 ± 1.0 pp** |
+| the same at caps 10 | 16.4% vs 16.3% | +0.1 ± 0.4 pp |
+| maxHands 700 (no forced re-solves, no residual buckets) | 18.4% | +1.9 ± 0.9 pp |
+| no uniform floor in the beliefs | 16.2% | -0.3 ± 0.8 pp |
+| check-down leaf instead of k4 at the flop's end | 21.2% | +4.7 ± 1.6 pp |
+| flop + turn solve (k4 leaf after the turn, 6 sampled turns), 8 spots | 10.3% (vs 17.9%) | -7.6 ± 6.2 pp |
+| SB range = the chart's open range, without HUD/tracker adjustment | 17.9% | +1.4 ± 1.2 pp |
+| SB range = the chart's open + limp range (an 87% opener) | 29.6% | +13.1 ± 2.6 pp |
+| all three fixes on (BB range from the 2.25bb family) | 18.0% | +1.5 ± 1.7 pp |
+| limped pots, caps 1 (20 spots) | 21.1% | |
+
+Reference: the 20bb heads-up blueprint (`on20`, full-game MCCFR, average strategy, 20,000 sampled deals, reach-weighted) leads 0.47% after a 2bb open is called and 1.6% in limped pots.
+
+**Reading.**
+- **Not convergence.** Ten times the iterations removes 2 of the 16 points. The lead is what Elite's subgame model actually prefers.
+- **The forced path adds a little.** A forced re-solve (54% of these decisions: the hand fell outside the 300 solved hands) runs 108 iterations and leads 4.3 points more than the public solve of the same spot; at 10x iterations the difference is gone. That is about 2 points of the 16 overall at caps 1. Small, a convergence artefact of the 108-iteration budget.
+- **It is the depth-limited model.** The full-game blueprint (20bb) essentially never leads; Elite's one-street solve does. Replacing the k4 continuation leaf by check-down *raises* leads (+4.7), and adding the turn to the tree lowers them (-7.6 ± 6.2 on 8 spots, 3 minutes per spot so not run further). Leading looks better the less of the in-position player's future betting and position the solve sees. The SB-range variants show it is not a too-narrow belief about the opener: a wider SB range makes the BB lead *more* (a weaker opener range is easier to bet into).
+- **Interaction with `leak-fold`.** Its `pfBeliefRange` widens the believed range of an opener that opens far more than the chart (GTO Wizard's 78%). By the last two rows above that can only raise the lead frequency; worth checking on a merge.
+
+**No fix.** The evidence on the cause is clear (model horizon/leaf, not convergence), but the remedy is the M1 work at depth (blueprint continuation leaves or a deeper search at 100-200bb), not a rule. Forbidding leads is a crude cut whose EV vs GTO Wizard is not significant; the paired test of that cut vs elite-ref is in the gate table (`nolead`).
+
+## Gates
+
+**Paired runs.** `dup.js target=elite:machine opp=ref:machine ref=elite-ref n=2 caps=0.35 det=1 rs=1 hands=25 perdeal=1`, HU, live Elite with `tgtconf=` switches vs the frozen elite-ref. Every arm of a depth uses the same seed (200bb: 301, 100bb: 302), so the deals are identical; "B - A" is the per-deal paired difference against the **base** arm (all three switches off = main, checked by hash below). Wall-clock bounded (`maxsecs` 7200 for base/all and 5400 for single fixes; one arm lost about 50 minutes to pauses for the experiment-4 runs), so deal counts differ; pairing uses the common deals. bb/100, dup + AIVAT-lite, 95% CI.
+
+| depth | arm (switches on) | deals paired | identical deals | arm | base | **arm - base (paired)** |
+|---|---|---|---|---|---|---|
+| 200bb | fix 1 (pfx deep-jam cap) | 1,975 | 1,974 | +20.8 ± 33.2 | +21.1 ± 33.2 | **-0.3 ± 0.6** |
+| 200bb | fix 2 (jamMax 4) | 1,600 | 1,129 | +22.1 ± 41.0 | +10.3 ± 35.4 | **+11.8 ± 45.1** |
+| 200bb | fix 3 (open-size charts; elite-ref opens 3.0bb) | 1,975 | 1,741 | +8.5 ± 32.6 | +21.1 ± 33.2 | **-12.6 ± 25.2** |
+| 200bb | all three | 1,450 | 1,008 | +24.6 ± 41.8 | +11.1 ± 37.9 | **+13.5 ± 46.7** |
+| 100bb | fix 1 | 2,575 | 2,575 | +13.6 ± 24.0 | +13.6 ± 24.0 | **0.0 ± 0.0** |
+| 100bb | fix 2 | 2,150 | 1,586 | +22.0 ± 25.9 | +12.6 ± 25.5 | **+9.4 ± 23.8** |
+| 100bb | fix 3 | 2,125 | 1,869 | +13.1 ± 25.3 | +13.1 ± 25.7 | **0.0 ± 16.6** |
+| 100bb | all three | 2,675 | 1,874 | +23.5 ± 24.4 | +13.5 ± 23.4 | **+10.0 ± 22.9** |
+| 200bb | exp. 4: no BB leads into the raiser (fixes off) | 1,975 | 1,812 | +20.3 ± 34.1 | +21.1 ± 33.2 | **-0.8 ± 12.5** |
+
+Fix 3 against the situation it targets: the opponent is a live Elite that opens 2.0bb as the SB and plays the 2.0bb family's first-in node (`opp=elite:machine oppconf=benchSbOpen:2`, seed 303, maxsecs 5400), target base vs base + fix 3:
+
+| build | deals | identical | **fix 3 - base (paired)** |
+|---|---|---|---|
+| bench-fixes | 2,025 | 1,471 | **-7.7 ± 26.0** |
+| scratch merge bench-fixes + leak-fold (6dad26c) | 2,050 | 1,489 | **-8.1 ± 26.1** |
+| (merge base vs bench-fixes base, same deals) | 2,150 | 2,119 | +3.9 ± 6.9 |
+
+**Reading.**
+- **No gate shows a significant regression; none shows a significant gain either.** Against elite-ref the CIs are ±20-47 bb/100, which can only exclude losses larger than about 25-35 bb/100 at 200bb and about 13-25 at 100bb. Claims beyond "no large regression" are not supported.
+- Fix 1 is essentially inert against elite-ref (1 differing deal of 1,975 at 200bb, none at 100bb): elite-ref does not trigger deep pfx jams. Its evidence is the replay frequency check and the GTO Wizard jam AIVAT (-5.24 ± 1.56 vs -0.25), not this gate.
+- Fix 2 has the largest point estimates (+11.8 at 200bb, +9.4 at 100bb), not significant.
+- **Fix 3 has negative point estimates at 200bb (-12.6 ± 25.2 vs elite-ref's 3.0bb opens, -7.7 ± 26.0 vs a 2.0bb opener) and 0.0 at 100bb.** Not significant, but it is the fix with the weakest support from these runs. Its case rests on the chart arithmetic (a 2.0bb open should be defended about 21%, not 36%) and the bots' wide opens. The live GTO Wizard / Slumbot runs are the real test (command below). If they do not confirm it, `pfOpenFam: false` reverts it alone.
+- **leak-fold interaction.** On the scratch merge the fix-3 effect vs the 2.0bb opener is the same (-8.1 vs -7.7, CIs ±26), and merging leak-fold changes the base by +3.9 ± 6.9 on these deals (only 31 of 2,150 differ: the opener here is an equilibrium Elite, so leak-fold's pfx-based beliefs rarely move). This opponent cannot show the interaction that matters (wider BB defence leading to more BB single-raised pots against a wide, aggressive opener); that needs GTO Wizard. No conflict in code: the merge is clean, and `test_benchfix.js` passes on it.
+- Experiment 4: forbidding the lead is -0.8 ± 12.5 (91.7% of deals identical): no evidence either way.
+
+**Det hashes** (session `elite_hash_cfg.js` per table plus two deep HU tables, `bf/ehash.js`):
+
+| table | main | branch, switches off | **branch, default** |
+|---|---|---|---|
+| HU 20bb | da3b46b2 | da3b46b2 | **da3b46b2** |
+| 5-max 20bb | 72e03b88 | 72e03b88 | **72e03b88** |
+| 6-max 20bb | becd3183 | becd3183 | **becd3183** |
+| 3-way 100bb | 5840196e | 5840196e | 13e18101 (fix 2 applies to its heads-up pots, as intended) |
+| HU 200bb / HU 100bb | 4d5cc32f / 3a4105f9 | same | e6e7f1c4 / 5e1a3883 (changed, as intended) |
+
+The 20bb HU, 5-max and 6-max tables are identical, so 20bb play is unchanged and no 20bb no-loss test is needed. Tier hash: `actions 9164 hash 99d31d41`.
+
+**Tests.** All 18 `sim/test_*.js` pass (new: `test_benchfix.js`), and so do `sim/bench/test_aivat.js`, `test_pairing.js` and `ext/test_proto.js` (131 passed). Headless Chrome autotests of the branch: `autotest=elite`, `autotest=elite&players=9`, `autotest=mixed&tourney=1` (worker) and `autotest=elite&compute=slice` (slice) each finished a day with uncaught 0 and JSERROR 0.
+
+## GTO Wizard confirmation (not run: the live clients hold the locks)
+
+From the `bench-fixes` worktree, a fresh run with the same client settings as `main`. The lock file and the hand caps are counted **per worktree** (`sim/bench/ext/out/gtow/` of the worktree it runs in), so make sure the `measure` client is stopped and lower `--cap-day` / `--cap-week` by what `measure` already played:
+
+```
+cd /Users/armaanmalhotra/astro205_claude/poker/.claude/worktrees/bench-fixes
+python3 sim/bench/ext/gtow.py --run benchfix --hands 5000 --caps 1 --arch machine --cap-day <9000 - today's measure hands> --cap-week <24000 - this week's>
+python3 sim/bench/ext/gtow.py --summary --run benchfix
+```
+
+Compare with the first 5,000 hands of `measure/.../gtow/main.jsonl` (also a fresh opponent model). Expected if the fixes work: BB jams facing a 4-bet near the chart's ~5%, no postflop all-in above 4x the pot, BB fold vs 2.25bb opens near 29%. Server AIVAT SD is about 1.2-1.5 bb/hand, so 5,000 hands give about ±4 bb/100. The fix-1 jams alone were worth about -2.6 bb/100, so that is enough to see fix 1 but not the others separately.
+
+## Next
+- The 20bb heads-up chart is the 5-max chart with a 3.0bb SB open, so 2.0-2.5bb opens at 20bb get a 3.0bb defence. A HU 20bb ladder with open families would fix it, but it must pass the 20bb gates.
+- Experiment 4's cause (one-street solves with k4 leaves favour OOP leads) and the deep BB over-fold after checks (leak-fold) both point to blueprint continuation leaves at 100-200bb (M1 at depth).
+- pfx at depth: the 2% floor puts trash into modelled raise ranges, and pruned nodes are valued as folds. Both are inert now for jams; worth fixing before pfx is trusted deep for calls and raises.
