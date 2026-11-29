@@ -71,7 +71,16 @@
     // benchSbOpen (bench only, never set by the game): this Elite's SB plays the root of that open-size family and opens it.
     pfOpenFam: true, benchSbOpen: 0,
     // experiment 4 (bench only, never set by the game): the out-of-position player never leads the flop into the preflop raiser
-    benchNoLead: false
+    benchNoLead: false,
+    // bb-belief: Elite as the big blind of a heads-up hand (exactly 2 dealt in) deeper than deepBB, observing the in-position
+    // opponent's bet or raise. Measured vs GTO Wizard's real cards, the observation solve's likelihood makes the bettor's
+    // range too value-heavy (strength PIT 0.38, 28% of real hands in the lightest 10% of the belief). bbLikTemper = tau:
+    // the update uses lik^tau (1 = off; the tremble bbLikTremble is mixed in first, as likTremble). bbGadPg: weight of
+    // that tempered likelihood as the safe gadget's entering decision when facing that bet (the solver's pg/e mixing;
+    // 0 = the plain Resolve gadget). Elite's SB play, other tables and depths are untouched.
+    // bbLikPassive: the same tempering for that opponent's checks and calls; bbPfTemper: its preflop belief range ^tau
+    // when postflop beliefs start (1 = off).
+    bbLikTemper: 1, bbLikTremble: 0, bbGadPg: 0, bbLikPassive: 1, bbPfTemper: 1
   };
 
   /* ------------------------------------------------------------------ preflop chart lookup */
@@ -423,6 +432,7 @@
           var alpha = s === game.seat ? 0 : exploitAlpha(game.world(), s, 0.45);
           w = blendGeo(w, tw, alpha);
         } else w = tw || (function () { var u = new Float32Array(NC); u.fill(1); return u; })();
+        if (CONFIG.bbPfTemper !== 1 && bbDeep(game, s)) { var tp = +CONFIG.bbPfTemper; for (var k0 = 0; k0 < NC; k0++) w[k0] = Math.pow(w[k0], tp); } // (bb-belief)
         b.push(floorU(w, CONFIG.uniformFloor));
       }
       S.hand.b = b;
@@ -872,6 +882,14 @@
     return !!(P.BPLeaf && P.BPLeaf.has(d) && P.BPLeaf.ready());
   }
   function hu(h) { var L = liveIn(h); return L.length === 2 ? L : null; }
+  /* bb-belief gate: this view's seat is the big blind of a hand dealt to exactly 2 players, the actor is the other
+     player, and the effective starting stack is above CONFIG.deepBB */
+  function bbDeep(game, actor) {
+    var st = game && game.state, h = st && st.hand, n = 0, e = Infinity, i;
+    if (!h || !h.startStacks || game.seat !== h.bbSeat || actor === game.seat) return false;
+    for (i = 0; i < h.p.length; i++) if (h.p[i].inHand) { n++; e = Math.min(e, h.startStacks[i] / st.bb); }
+    return n === 2 && e > CONFIG.deepBB;
+  }
   function oopIp(h, two) {
     var N = h.p.length, a = two[0], b = two[1], da = (a - h.btn + N - 1) % N, db = (b - h.btn + N - 1) % N; // seat after button acts first
     return da < db ? [a, b] : [b, a];
@@ -942,6 +960,7 @@
       spec.gadget = { p: 1 - me, alt: alt };
       if (xp && xp.pg > 0 && xp.e) { spec.gadget.pg = xp.pg; spec.gadget.e = xp.e; } // Phase 2 confidence-weighted gadget
       else if (x3 && x3.pg > 0 && x3.e) { spec.gadget.pg = x3.pg; spec.gadget.e = x3.e; } // (Phase 3: the same gadget)
+      else if (CONFIG.bbGadPg > 0 && sf.lt && bbDeep(game, opp)) { spec.gadget.pg = +CONFIG.bbGadPg; spec.gadget.e = sf.lt; } // (bb-belief)
     }
     var sol;
     if (SEARCH.deepen && h.street === 1 && spec.leaf === 'eq' && L.toCall >= 0) {
@@ -980,7 +999,7 @@
     var hb = handBeliefs(game);
     if (!hb.b) return null;
     streetSnap(hb, h);
-    var pend = { actor: actor, two: !!two };
+    var pend = { actor: actor, two: !!two, agg: action.type === 'raise' || action.type === 'bet' };
     if (two) {
       var L = En.legal(st), extra = action.type === 'raise' ? [Math.min(action.to, L.maxTo)] : null, sol = null;
       // our own action: the unforced decision solve we just ran is already a public-information solve of this node
@@ -1097,10 +1116,16 @@
       // never takes the action is down-weighted, not removed (research/elite-diagnosis.md "Over-folding": vs a real
       // GTO opponent the solve gave its actual hand < 2% of the action in a third of the spots)
       var eps = s === game.seat ? 0 : CONFIG.likTremble || 0, ag = pend.lik.agg || 0;
+      var tau = 1, lv = null; // bb-belief (CONFIG.bbLikTemper): tempered likelihood of the in-position bettor's bet/raise
+      if (pend.agg && (CONFIG.bbLikTemper !== 1 || CONFIG.bbLikTremble > 0 || CONFIG.bbGadPg > 0) && bbDeep(game, s)) { tau = +CONFIG.bbLikTemper; eps = CONFIG.bbLikTremble > 0 ? +CONFIG.bbLikTremble : eps; lv = new Float32Array(NC); }
+      else if (!pend.agg && CONFIG.bbLikPassive !== 1 && bbDeep(game, s)) { tau = +CONFIG.bbLikPassive; lv = new Float32Array(NC); }
       for (k = 0; k < NC; k++) {
-        var le = eps > 0 ? (1 - eps) * pend.lik[k] + eps * ag : pend.lik[k], lt = trLik ? trLik[k] : le;
+        var le = eps > 0 ? (1 - eps) * pend.lik[k] + eps * ag : pend.lik[k], lt;
+        if (lv) { le = tau === 1 ? le : Math.pow(Math.max(le, 0), tau); lv[k] = le; }
+        lt = trLik ? trLik[k] : le;
         w[k] *= (1 - alpha) * le + alpha * lt;
       }
+      if (lv && hb.safe && hb.safe === pend.safe) hb.safe.lt = normMax(lv); // the gadget's entering model (bbGadPg)
     } else if (trLik) for (k = 0; k < NC; k++) w[k] *= trLik[k];
     normMax(w); floorU(w, CONFIG.uniformFloor * 0.5);
   }

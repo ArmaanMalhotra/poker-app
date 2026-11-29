@@ -127,7 +127,7 @@ load('sim/bench/lbr.js');
     return withConf(tierPolicy(OPP, b, k), OPPCONF);
   }
   var K = BLOCKS * H;
-  var dRaw = new Float64Array(K), dAll = new Float64Array(K), dAiv = new Float64Array(K), naive = [], naiveAiv = [];
+  var dRaw = new Float64Array(K), dAll = new Float64Array(K), dAiv = new Float64Array(K), dBB = new Float64Array(K), dSB = new Float64Array(K), naive = [], naiveAiv = [];
   var blockRaw = [], blockAiv = [];
   var implDec = 0, refDec = 0, paths = {}, tagRows = [], pfCall = {};
   var t0 = Date.now(), hands = 0, eliteDec = 0, eliteMs = 0, solved = 0, budgetHit = 0, maxMs = 0, oppDiag = {};
@@ -245,6 +245,7 @@ load('sim/bench/lbr.js');
         var net = h.result.net[r] / bb, cAiv = c.all[r] / bb, cAll = c.allin[r] / bb;
         var idx = b * H + k;
         dRaw[idx] += net / N; dAll[idx] += (net + cAll) / N; dAiv[idx] += (net + cAiv) / N;
+        if (N === 2) { if (h.bbSeat === r) dBB[idx] = net + cAiv; else dSB[idx] = net + cAiv; } // heads-up: the target's AIVAT by its seat role (perdeal)
         naive.push(net); naiveAiv.push(net + cAiv);
         if (tilters.length) tiltHand(tiltNow, net + cAiv);
         if (A.tags === '1') { // investigation: where the target's (AIVAT) money goes - street the hand ended, showdown, last aggressor
@@ -266,7 +267,7 @@ load('sim/bench/lbr.js');
     blockRaw.push(bR / (H * N)); blockAiv.push(bA / (H * N));
   }
   var secs = (Date.now() - t0) / 1000;
-  K = done * H; dRaw = dRaw.subarray(0, K); dAll = dAll.subarray(0, K); dAiv = dAiv.subarray(0, K);
+  K = done * H; dBB = dBB.subarray(0, K); dSB = dSB.subarray(0, K); dRaw = dRaw.subarray(0, K); dAll = dAll.subarray(0, K); dAiv = dAiv.subarray(0, K);
   function f(o) { return { mean: +(100 * o.mean).toFixed(2), lo: +(100 * o.lo).toFixed(2), hi: +(100 * o.hi).toFixed(2), half: +(196 * o.se).toFixed(2), n: o.n }; }
   var res = {
     opp: OPP, target: TGT, n: N, depth: DEPTH, blocks: done, handsPerBlock: H, seed: SEED, scale: SCALE, det: DET, caps: CAPS, rs: RS,
@@ -297,7 +298,8 @@ load('sim/bench/lbr.js');
     for (var fk in ediagAgg) { var a = ediagAgg[fk], o = { n: a.n }; if (a.sum !== undefined) { o.mean = +(a.sum / a.n).toFixed(4); o.min = a.min; o.max = a.max; } if (a.vals) o.vals = a.vals; if (a.other) o.other = a.other; ed.fields[fk] = o; }
     res.eliteDiag = ed;
   }
-  if (A.perdeal === '1') res.perDealAivat = Array.prototype.map.call(dAiv, function (x) { return +x.toFixed(4); }); // bb per deal (pair runs on the same seed)
+  if (A.perdeal === '1') res.perDealAivat = Array.prototype.map.call(dAiv, function (x) { return +x.toFixed(4); });
+  if (A.perdeal === '1' && N === 2) { res.perDealBB = Array.prototype.map.call(dBB, function (x) { return +x.toFixed(4); }); res.perDealSB = Array.prototype.map.call(dSB, function (x) { return +x.toFixed(4); }); } // bb, the target's BB / SB seat-hand of each deal // bb per deal (pair runs on the same seed)
   var line = JSON.stringify(res);
   print(line);
 })();
