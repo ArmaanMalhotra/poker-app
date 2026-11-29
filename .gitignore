@@ -22,3 +22,4 @@ sim/blueprint/data/
 sim/blueprint/tmp/
 sim/blueprint/runs/
 .claude/worktrees/
+sim/play/out/
