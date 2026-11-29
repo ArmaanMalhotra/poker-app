@@ -16,7 +16,9 @@ load('sim/bench/lbr.js');
   var EB = { iterCap: true, capScale: CAPS }, ELITE = P.Archetypes.BY_TIER.elite;
   // M0 fixes: pl=<preflop lines, ';'-separated> (default the two limped lines; e.g. pl=Oc Ek;Ec Ok;Oc Er Oc;Er Oc)
   var PLS = (A.pl || 'Ec Ok;Oc Ek').split(';');
-  function want(pl) { return PLS.indexOf(pl) >= 0; }
+  function want(pl) { return PLS[0] === '*' || PLS.indexOf(pl) >= 0; }
+  // leak-fold: opp=<lbr set (default) | s:<scripted kind> | elite[:arch] | advanced | ...>; pl=* takes every preflop line
+  var OPP = A.opp || ('lbr:' + SET);
   globalThis.LBR_DEBUG = [];
   function pfLine(h, r) {
     var line = [];
@@ -38,7 +40,7 @@ load('sim/bench/lbr.js');
         for (var i = 0; i < Hh.n; i++) tw += Hh.w[i];
         rr.acts.forEach(function (a, j) { var s = 0; for (var i2 = 0; i2 < Hh.n; i2++) s += Hh.w[i2] * rr.st[i2 * rr.A + j]; fr[a.kind + (a.to ? ' ' + a.to : '')] = +(s / tw).toFixed(3); });
         rec.freq = fr; rec.safe = !!sol.safe; rec.nH = [sol.H[0].n, sol.H[1].n]; rec.it = sol.t; rec.leaf = sol.spec && sol.spec.leaf;
-        if (A.dump === '1') {
+        if (A.dump === '1' && (A.face !== '1' || L.toCall > 0)) {
           var sp = sol.spec, o = {}; for (var q in sp) if (q !== 'rng' && q !== 'ranges' && q !== 'gadget' && q !== 'lock' && q !== 'cancel') o[q] = sp[q];
           o.ranges = sp.ranges.map(function (w) { var a = []; for (var c = 0; c < w.length; c++) if (w[c] > 1e-6) a.push([c, +w[c].toPrecision(4)]); return a; });
           if (sp.gadget) { o.gadget = { p: sp.gadget.p, alt: Array.prototype.map.call(sp.gadget.alt, function (x) { return +x.toFixed(2); }) }; }
@@ -58,7 +60,10 @@ load('sim/bench/lbr.js');
   };
   for (var b = 0; b < BLOCKS; b++) {
     var gseed = BENCH.mix(SEED, b + 1);
-    var pols = [{ tier: 'elite', arch: ELITE[b % ELITE.length], label: 'elite' }, { factory: function (P2, seat, g) { return LBR.make(SET, P2, seat, g, BENCH.mix(SEED, b * 37 + 1)); }, name: 'lbr:' + SET, label: 'lbr' }];
+    var op = OPP.indexOf('lbr:') === 0 ? { factory: function (P2, seat, g) { return LBR.make(OPP.slice(4), P2, seat, g, BENCH.mix(SEED, b * 37 + 1)); }, name: OPP, label: 'lbr' }
+      : OPP.indexOf('s:') === 0 ? { factory: function (P2, seat, g) { return SCRIPTED.make(OPP.slice(2), P2, seat, g, BENCH.mix(SEED, b * 31 + 1), {}); }, name: OPP, label: OPP }
+      : { tier: OPP.split(':')[0], arch: OPP.split(':')[1] || (OPP === 'elite' ? ELITE[(b + 1) % ELITE.length] : undefined), label: 'opp' };
+    var pols = [{ tier: 'elite', arch: ELITE[b % ELITE.length], label: 'elite' }, op];
     for (var r = 0; r < 2; r++) {
       var seats = []; for (var s = 0; s < 2; s++) seats.push(pols[((s - r) % 2 + 2) % 2]);
       var g = BENCH.makeGame({ seats: seats, seed: gseed, depth: DEPTH, scale: 0.35, eliteBench: EB });

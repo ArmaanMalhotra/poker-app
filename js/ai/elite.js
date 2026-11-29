@@ -46,6 +46,7 @@
     maxHands: 300, obsHandsFrac: 0.85, flopRunouts: 49,
     resid: 30,
     uniformFloor: 0.015,              // "mix 1-3% uniform into opponent ranges" (safety against range collapse)
+    likTremble: 0,                    // leak-fold: postflop opponent updates, share of the action explained hand-independently
     pfN: true,                        // Stage 2.1: 6/9/10-max preflop charts (false = 5-max chart + seat mapping only)
     // Preflop jam hole (research/elite-diagnosis.md): facing an all-in on the chart, call with the chart's own vs-jam
     // node; deviate only when the jammer's per-node jam frequency is outside a 95% interval around the equilibrium one.
@@ -323,6 +324,41 @@
     return w;
   }
 
+  /* Postflop belief about an opponent's preflop range (leak-fold, research/elite-diagnosis.md "Over-folding"): the chart
+     range of pfRangeOf, but with each of the opponent's chart actions taken under its pfx role model (pfxModel: the chart
+     tilted to the gated, observed action frequencies of that role) - the same model pfx already uses for the ranges
+     entering its preflop decisions. An opponent with no gated evidence (an equilibrium player, or too few hands) keeps
+     exactly the chart range. Example: an opener who raises 81% where the chart raises 52% (and limps 34%) has the chart's
+     limp hands in its raise range too, instead of being believed to hold only the chart's raise range. */
+  function pfBeliefRange(game, seat, effBB, ante) {
+    var st = game.state, w0 = pfRangeOf(st, seat, effBB, ante);
+    if (!w0 || !pfxOn() || !PFX.belief) return w0;
+    var toks = pfHistory(st);
+    if (!toks || toks.spare > 0 || toks.mapped) return w0;
+    var rp = pfxReplay(st, toks, toks.length, effBB);
+    if (!rp) return w0;
+    var K = toks.K, ctx = { K: K, S: effBB, real: rp.real, W: game.world(), bucket: [], tc: {}, dl: {}, nUsed: 0, moved: false }, q, c;
+    for (q = 0; q < K; q++) ctx.bucket.push(rp.real[q] >= 0 ? jamBucket(effStackStart(st, rp.real[q]) / st.bb) : 's');
+    var w = new Float64Array(169), sPast = tState(K), bb = st.bb;
+    for (c = 0; c < 169; c++) w[c] = 1;
+    for (var i = 0; i < toks.length; i++) {
+      var tk = toks[i], p = rp.seatAt[i];
+      if (tk.ghost || p < 0) continue;
+      var sBefore = sPast; sPast = tApply(sPast, p, tk.t, tk.t === 'r' ? (tk.to || 0) / bb : 0, 0, effBB);
+      if (tk.seat !== seat) continue;
+      if (tk.limp || tk.t === 'a') return w0; // dead-money limps and jams: the chart path (pfRangeOf's jam fallback)
+      var nv = pfxVec(st, toks, i, effBB, ante);
+      if (!nv) return w0;
+      var sm = pfxModel(ctx, sBefore, p, nv, w, '#' + i), ai = TI[tk.t];
+      for (c = 0; c < 169; c++) w[c] *= sm[c * 4 + ai];
+    }
+    if (!ctx.moved) return w0;
+    var mx = 0; for (c = 0; c < 169; c++) mx = Math.max(mx, w[c]);
+    if (!(mx > 0)) return w0;
+    var out = new Float32Array(169); for (c = 0; c < 169; c++) out[c] = w[c] / mx;
+    return out;
+  }
+
   /* ------------------------------------------------------------------ per-bot store
      Every function below receives `G`, the deciding / observing bot's own view (Game.eliteView): G.state is the seat
      view (no deck, no RNG, no other hole cards), G.world() its private stats / tracker / store, G.tracker its own
@@ -379,7 +415,7 @@
       for (var s = 0; s < h.p.length; s++) {
         if (!h.p[s].inHand || h.p[s].folded) { b.push(null); continue; }
         var effBB = effStackStart(st, s) / st.bb;
-        var w169 = pfRangeOf(st, s, effBB, ante), w;
+        var w169 = s === game.seat ? pfRangeOf(st, s, effBB, ante) : pfBeliefRange(game, s, effBB, ante), w;
         var tw = tracker ? normMax(Float32Array.from(tracker.w[s])) : null;
         if (w169) {
           w = normMax(comboFromClass(w169));
@@ -986,6 +1022,7 @@
       if (lo > 0 && Math.abs(str[Hh.combo[byStr[lo - 1]]] - v) < Math.abs(str[Hh.combo[byStr[lo]]] - v)) lo--;
       lik[x] = byStr.length ? st[byStr[lo] * A + a] : agg;
     }
+    lik.agg = agg; // the action's frequency over the solved range (leak-fold: the tremble of opponent updates)
     return lik;
   }
   /* safe re-solving data for an observed bet/raise (action index a of the observation solve): the actor's prior range,
@@ -1055,8 +1092,13 @@
       for (k = 0; k < NC; k++) w[k] *= (1 - a3) * M3[k] + a3 * (trLik ? trLik[k] : M3[k]);
     } else if (pend.lik && pend.p2 && pend.p2.mix) { var MX = pend.p2.mix; for (k = 0; k < NC; k++) w[k] *= (1 - alpha) * MX[k] + alpha * (trLik ? trLik[k] : MX[k]); }
     else if (pend.lik) {
+      // leak-fold: an opponent's observed action is explained by the observation solve's strategy with probability
+      // 1 - likTremble and by its hand-independent frequency (lik.agg) otherwise, so a hand the solve says almost
+      // never takes the action is down-weighted, not removed (research/elite-diagnosis.md "Over-folding": vs a real
+      // GTO opponent the solve gave its actual hand < 2% of the action in a third of the spots)
+      var eps = s === game.seat ? 0 : CONFIG.likTremble || 0, ag = pend.lik.agg || 0;
       for (k = 0; k < NC; k++) {
-        var le = pend.lik[k], lt = trLik ? trLik[k] : le;
+        var le = eps > 0 ? (1 - eps) * pend.lik[k] + eps * ag : pend.lik[k], lt = trLik ? trLik[k] : le;
         w[k] *= (1 - alpha) * le + alpha * lt;
       }
     } else if (trLik) for (k = 0; k < NC; k++) w[k] *= trLik[k];
@@ -1394,9 +1436,12 @@
      6. Budget: exposure e = sum (sigma - pi) Q_eq (what the deviation loses if the opponent is in fact playing the
         equilibrium). A decision may spend at most capFrac of B = loan + max(0, k); the deviation is shrunk (bisection
         on 1/lambda) until it fits. k += rho x (model-expected gain) - e. So the total exposure is bounded by the loan
-        plus rho times what the model expected to win. */
+        plus rho times what the model expected to win.
+     7. belief (leak-fold): the postflop beliefs about an opponent's preflop range use the same role model
+        (pfBeliefRange), so an opener who raises far more often than the chart is not believed to hold only the chart's
+        raise range. No gated evidence = the chart range, exactly as before. */
   var PFX = CONFIG.pfx = {
-    on: true, decay: 0.985, z: 1.96, minN: 4, floor: 0.02, tauFloor: 0.03, tauGain: 0.1, tol: 0.15, lamK: 0.1,
+    on: true, belief: true, decay: 0.985, z: 1.96, minN: 4, floor: 0.02, tauFloor: 0.03, tauGain: 0.1, tol: 0.15, lamK: 0.1,
     capFrac: 0.25, loanK: 0.35, loanDecay: 0.99, rho: 0.5
   };
   function pfxOn() { return !!CONFIG.pfx && CONFIG.pfx.on !== false; } // econf=pfx:{"on":false} (bench) = the Stage 2 preflop layer
