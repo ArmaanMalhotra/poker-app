@@ -71,7 +71,15 @@
     // benchSbOpen (bench only, never set by the game): this Elite's SB plays the root of that open-size family and opens it.
     pfOpenFam: true, benchSbOpen: 0,
     // experiment 4 (bench only, never set by the game): the out-of-position player never leads the flop into the preflop raiser
-    benchNoLead: false
+    benchNoLead: false,
+    // bb-aggr (research/elite-diagnosis.md "BB out-of-position aggression"): Elite's OWN root options when it is the big blind
+    // of a heads-up table (exactly 2 dealt in) and the hand's effective starting stack is above deepBB (bbDeep). Root only, so
+    // the modelled opponent tree is unchanged; observation solves of Elite's own action use the same root.
+    //   bbNoLead     flop, first to act, the opponent made the last preflop raise: no bet (check only)
+    //   bb3bpSizes   flop, first to act, Elite made the last of 2 preflop raises (Elite 3-bet, called): root bet sizes (null = tree)
+    //   bbTurnSizes  turn, single-raised pot, flop checked through, first to act: root bet sizes (null = tree [0.5, 1.0]);
+    //                bbTurnAll: after any flop line (also after a called flop check-raise or lead)
+    bbNoLead: false, bb3bpSizes: null, bbTurnSizes: null, bbTurnAll: false
   };
 
   /* ------------------------------------------------------------------ preflop chart lookup */
@@ -831,6 +839,30 @@
       spec.sizesBy = { 1: { bet: Z[1].bet.concat([o]), raise: Z[1].raise }, 2: { bet: Z[2].bet.concat([o]), raise: Z[2].raise }, 3: Z[3] };
     }
   }
+  /* bb-aggr gate: this Elite is the big blind of a heads-up table (exactly 2 players dealt in) and the hand's effective
+     starting stack is above CONFIG.deepBB (like deepTree, antes are not excluded) */
+  function bbDeep(game) {
+    var st = game && game.state, h = st && st.hand, n = 0, e = Infinity, i;
+    if (!h || !h.startStacks || h.bbSeat !== game.seat) return false;
+    for (i = 0; i < h.p.length; i++) if (h.p[i].inHand) { n++; e = Math.min(e, h.startStacks[i] / st.bb); }
+    return n === 2 && e > CONFIG.deepBB;
+  }
+  /* bb-aggr root options (see CONFIG.bbNoLead / bb3bpSizes / bbTurnSizes) for a solve rooted at Elite's own node */
+  function bbAggr(spec, game, actor, me, L) {
+    if (!(CONFIG.bbNoLead || CONFIG.bb3bpSizes || CONFIG.bbTurnSizes)) return;
+    var h = game.state.hand;
+    if (actor !== game.seat || me !== 0 || L.toCall !== 0 || spec.checked || !bbDeep(game)) return;
+    var pr = [], fl = [], i, a;
+    for (i = 0; i < h.actions.length; i++) {
+      a = h.actions[i];
+      if (a.street === 0 && (a.type === 'raise' || a.type === 'bet')) pr.push(a.seat);
+      if (a.street === 1 && a.seat >= 0 && a.type !== 'deal' && a.type !== 'return') fl.push(a.type);
+    }
+    var Z = P.Solver.SIZES, last = pr.length ? pr[pr.length - 1] : -1;
+    if (h.street === 1 && CONFIG.bbNoLead && pr.length >= 1 && last !== actor) spec.noRaise = true;
+    else if (h.street === 1 && CONFIG.bb3bpSizes && pr.length === 2 && last === actor) spec.rootSizes = { bet: [].concat(CONFIG.bb3bpSizes), raise: Z[1].raise };
+    else if (h.street === 2 && CONFIG.bbTurnSizes && pr.length === 1 && last !== actor && (CONFIG.bbTurnAll || (fl.length === 2 && fl[0] === 'check' && fl[1] === 'check'))) spec.rootSizes = { bet: [].concat(CONFIG.bbTurnSizes), raise: Z[2].raise };
+  }
   function setLeaf(mode, spec, game) {
     deepTree(spec, game);
     spec.leaf = leafFor(mode, spec); if (spec.leaf === 'eq' && mode === 'k4' && spec.msBudget) spec.msBudget /= SEARCH.msMul;
@@ -933,6 +965,7 @@
     setLeaf(SEARCH.leaf, spec, game);
     var own = SEARCH.ownSizes && SEARCH.ownSizes[h.street];
     if (own) spec.rootSizes = own;
+    bbAggr(spec, game, actor, me, L);
     // safe re-solving: the opponent's last action was a bet/raise we observed; its whole prior range may "enter" (take that
     // action) or opt out at the value of its best in-tree alternative from the observation solve (Resolve gadget)
     var sf = hb.safe;
@@ -1053,6 +1086,7 @@
       rng: new P.RNG((game.botSeed ^ (h.id * 2246822519) ^ (h.actions.length * 31)) >>> 0)
     };
     setLeaf(SEARCH.obsLeaf, spec, game);
+    bbAggr(spec, game, actor, me, L);
     return P.Solver.solve(spec);
   }
   function scale(game) { return Math.max(0.15, Math.min(1, game.trialScale || 1)); }

@@ -355,11 +355,11 @@ var BENCH = (function () {
     ['preAct', 'postAct', 'afterHand'].forEach(function (nm) { wrap(nm, function (a) { return a[0] && a[0].bot; }); });
     E.__seatConf = true;
   }
-  /* parse "k:v,k:v" (values JSON when possible) */
+  /* parse "k:v,k:v" (values JSON when possible; "k:a;b;c" = the number list [a, b, c]) */
   function parseKV(str) {
     var o = {};
     if (!str) return o;
-    String(str).split(',').forEach(function (kv) { if (!kv) return; var p = kv.split(':'), v = p.slice(1).join(':'); try { v = JSON.parse(v); } catch (e) { /* plain string */ } o[p[0]] = v; });
+    String(str).split(',').forEach(function (kv) { if (!kv) return; var p = kv.split(':'), v = p.slice(1).join(':'); if (/^[-0-9.]+(;[-0-9.]+)+$/.test(v)) v = v.split(';').map(Number); else try { v = JSON.parse(v); } catch (e) { /* plain string */ } o[p[0]] = v; });
     return o;
   }
   /* Evaluator-side read of what Elite (seat eSeat) believes about opponent oSeat: its own HUD sample and profile.
