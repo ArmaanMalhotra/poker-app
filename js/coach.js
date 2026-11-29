@@ -308,7 +308,8 @@
   function texWord(board) {
     if (board.length < 3) return '';
     var t = Eq.texture(board);
-    return t.monotone ? 'monotone' : t.paired ? 'paired' : t.dry ? 'dry' : t.wetness > 0.55 ? 'very wet' : 'wet';
+    var oneSuit = board.every(function (c) { return (c & 3) === (board[0] & 3); });
+    return t.monotone ? (oneSuit ? 'monotone' : 'flush-possible') : t.paired ? 'paired' : t.dry ? 'dry' : t.wetness > 0.55 ? 'very wet' : 'wet';
   }
   /* what the public HUD says about a player (shrunk to the population until there is a sample) */
   function tendency(stats, seat, name) {
@@ -401,7 +402,7 @@
   function explain(F, k, L, D) {
     var eqs = F.eq !== null ? 'about ' + pct(F.eq) : 'a share I could not estimate', vs = F.n === 1 ? F.name + '\'s likely hands' : 'their likely hands';
     var price = L.toCall > 0 ? 'calling ' + bbs(L.toCall, F.bb) + ' needs ' + pct(F.need) + ' equity' : '', tend = F.tend ? '; ' + F.tend : '';
-    var tex = F.tex ? 'this ' + F.tex + ' board' : 'this board', wet = F.tex === 'wet' || F.tex === 'very wet' || F.tex === 'monotone', draw = /draw|gutshot/.test(F.hand);
+    var tex = F.tex ? 'this ' + F.tex + ' board' : 'this board', wet = F.tex === 'wet' || F.tex === 'very wet' || F.tex === 'monotone' || F.tex === 'flush-possible', draw = /draw|gutshot/.test(F.hand);
     var eq = F.eq === null ? 0.45 : F.eq;
     var later = F.street < 3 ? (F.ip ? 'in position, with cards to come' : 'with cards to come') : '';
     if (k === 'fold') return F.eq !== null && F.eq >= F.need ? cap(price) + ' and ' + yours(F.hand) + ' has ' + eqs + ' against ' + vs + ' right now, but ' + (F.ip === false ? 'out of position ' : '') + 'it rarely gets to see the showdown with that share: bets on later streets push it out' + tend + '.'
