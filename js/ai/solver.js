@@ -1261,6 +1261,33 @@
     for (var a = 0; a < N.acts.length; a++) out.push(st[h * N.acts.length + a]);
     return out;
   };
+  /* value of each action at the current node for the player to act there, per hand (chips relative to the street root,
+     per unit of compatible opponent mass), both opponents playing their average strategies along the replayed path and
+     below it: [action][hand]. Learn-mode review only (js/coach.js); the bots never call it. */
+  Solver3.prototype.curActionEVs = function () {
+    var N = this.tree.cur; if (!N) return null;
+    var me = N.p, H = this.H, R = [H[0].w, H[1].w, H[2].w], trail = [];
+    (function find(node) {
+      if (node === N) return true;
+      if (node.t !== 'a') return false;
+      for (var a = 0; a < node.kids.length; a++) { trail.push([node, a]); if (find(node.kids[a])) return true; trail.pop(); }
+      return false;
+    })(this.tree.root);
+    for (var k = 0; k < trail.length; k++) {
+      var nd = trail[k][0], ac = trail[k][1], p = nd.p;
+      if (p === me) continue; // our own earlier actions: counterfactual values do not depend on our reach
+      var n = H[p].n, A = nd.acts.length, st = regMatch(nd.sum, n, A), rp = new Float64Array(n);
+      for (var h = 0; h < n; h++) rp[h] = R[p][h] * st[h * A + ac];
+      R = R.slice(); R[p] = rp;
+    }
+    var pm = this.prodCm(me, R), out = [];
+    for (var a2 = 0; a2 < N.acts.length; a2++) {
+      var v = this.walk(N.kids[a2], me, null, R, 2), u = new Float64Array(v.length);
+      for (var h2 = 0; h2 < v.length; h2++) u[h2] = pm[h2] > 0 ? v[h2] / pm[h2] : 0;
+      out.push(u);
+    }
+    return out;
+  };
   function solve3(spec) {
     var X = provided(spec, true); if (X) return X;
     var D = P.EliteDiag, s = new Solver3(spec);

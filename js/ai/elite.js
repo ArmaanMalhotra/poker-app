@@ -840,6 +840,7 @@
     if (xp && xp.sh) spec.lock = { player: 1 - me, shift: 0, sh: xp.sh }; // Phase 2 budgeted spot locks (exploit solve only)
     if (x2 && x2.br) spec.wantBR = 1 - me;   // one BR pass of the opponent (budget); the worker returns it with the result
     if (xp) spec.wantEV = true;
+    if (x2 && x2.coach) { spec.wantEV = true; if (x2.coach.extraTo) spec.extraTo = x2.coach.extraTo; } // Learn-mode review only (coachSpot)
     setLeaf(SEARCH.leaf, spec, game);
     var own = SEARCH.ownSizes && SEARCH.ownSizes[h.street];
     if (own) spec.rootSizes = own;
@@ -1983,6 +1984,134 @@
   function thinkPlan(bot, game) { var ms = thinkDraw(bot, game, game.aiRng); return { ms: ms, min: ms }; }
   function thinkFinal(plan) { return plan.ms !== undefined ? plan.ms : Math.round(Math.max(900, Math.min(plan.raw || 2000, 9000))); }
 
+  /* ------------------------------------------------------------------ Learn-mode hand review (js/coach.js)
+     The engine's view of one decision of game.seat, the player being reviewed. `game` is a coach view built like
+     Game.eliteView for that seat (its seat view: public information plus its own two cards; a copy of the public HUD
+     stats; its own tracker and store, kept up to date by preAct / postAct exactly as an Elite bot's), `bot` a persona
+     with a typical Elite bot's exploitation settings, `action` what the player did. Returns the action mix the engine
+     plays with that hand at that node and, where it can price them, each action's EV in chips (only differences mean
+     anything): { acts: [{kind, to}], probs, ev | null, user: index of the player's action, ... }, or null (no engine
+     answer: multiway 4+, off the chart). Never called by a bot; the only state it writes is the coach view's own. */
+  function coachSpot(game, bot, action) {
+    var st = game.state, h = st.hand, L = En.legal(st);
+    if (!h || h.done || !L || L.seat !== game.seat) return null;
+    return h.street === 0 ? coachPre(game, bot, action, L) : coachPost(game, bot, action, L);
+  }
+  function coachPre(game, bot, action, L) {
+    var st = game.state, h = st.hand, seat = game.seat, bb = st.bb, hole = h.holes[seat];
+    var cls = C.classOf(hole[0], hole[1]), ante = st.ante > 0, effBB = effStack(st, seat) / bb;
+    var toks = pfHistory(st);
+    if (!toks) return null;
+    if (toks.spare > 0 && !toks.entered && seat !== h.sbSeat && seat !== h.bbSeat) return null; // early seat outside the chart
+    var facingAllIn = L.toCall > 0 && (L.toCall >= L.stack || !L.canRaise && othersAllIn(h, seat));
+    var pr = pfStrategyAt(st, toks, toks.length, cls, effBB, ante);
+    var limpers = toks.filter(function (t) { return t.limp; }).length;
+    if (!pr && seat === h.bbSeat && L.toCall === 0 && limpers) pr = (chart(ante, effBB, bbVsLimpKey(toks.K), toks.K) || { probs: function () { return null; } }).probs(cls);
+    if (!pr) return null;
+    pr = { f: pr.f || 0, c: pr.c || 0, r: pr.r || 0, a: pr.a || 0 };
+    if (limpers && L.toCall > 0 && h.raises === 0) { pr.f += pr.c; pr.c = 0; } // never over-limp
+    if (!L.canRaise) { pr.c += pr.r + pr.a; pr.r = pr.a = 0; }
+    if (L.toCall === 0) { pr.c += pr.f; pr.f = 0; }
+    var myTo = L.canRaise ? legalTo(L, raiseSize(st, h, seat, toks, effBB, ante, game, bot)) : 0;
+    if (myTo >= L.maxTo) { pr.a += pr.r; pr.r = 0; }
+    var Q = null, Qu = null, userTo = action && action.type === 'raise' ? Math.min(action.to, L.maxTo) : 0;
+    try { Q = pfxQ(game, seat, toks, cls, effBB, ante, { myTo: (myTo || L.minTo) / bb, force: true }); } catch (e) { Q = null; }
+    var extra = userTo && userTo < L.maxTo && myTo && Math.abs(userTo - myTo) > Math.max(st.bb * 0.15, 0.08 * myTo);
+    if (Q && extra) { try { Qu = pfxQ(game, seat, toks, cls, effBB, ante, { myTo: userTo / bb, force: true }); } catch (e) { Qu = null; } }
+    var callAmt = Math.min(L.toCall, L.stack), bf = 1;
+    if (st.tour && P.Tourney && facingAllIn) bf = P.Tourney.bubbleFactor(st, seat, h.lastAggressor >= 0 ? h.lastAggressor : -1);
+    var evc = null; // chip EVs (Q is in bb), relative values only
+    if (Q) evc = { f: Q.eq.f, c: Q.eq.c, r: Q.eq.r, a: Q.eq.a };
+    else if (facingAllIn) { // the chart's jam range and the exact all-in equity (as chartCallOff)
+      var J = jamNode(st, toks, effBB, ante);
+      if (J) {
+        var myFinal = h.p[seat].total + callAmt, winPot = 0;
+        for (var j = 0; j < h.p.length; j++) if (h.p[j].inHand) winPot += j === seat ? myFinal : Math.min(h.p[j].total, myFinal);
+        evc = { f: 0, c: (R.eqVsClassWeights(cls, J.w0) * winPot - callAmt) / bb };
+      }
+    }
+    if (evc && bf > 1 && evc.c !== undefined) evc.c -= (bf - 1) * callAmt / bb; // tournament: a lost all-in hurts more than a won one helps
+    var acts = [], probs = [], ev = [], jam = userTo && userTo >= L.maxTo;
+    if (Q && jam && evc.a === undefined) { try { var Qj = pfxQ(game, seat, toks, cls, effBB, ante, { myTo: L.maxTo / bb, force: true }); if (Qj && Qj.eq.r !== undefined) evc.a = Qj.eq.r; } catch (e) { /* no price */ } }
+    function add(kind, to, p, q) { acts.push({ kind: kind, to: to }); probs.push(p); ev.push(q === undefined || q === null || !evc ? null : q * bb); }
+    if (L.toCall > 0) add('fold', 0, pr.f, evc && evc.f);
+    add(L.toCall > 0 ? 'call' : 'check', L.toCall > 0 ? h.currentBet : 0, pr.c, evc && evc.c);
+    if (L.canRaise && myTo < L.maxTo && (pr.r > 0 || (evc && evc.r !== undefined) || (userTo && !jam))) add('raise', myTo, pr.r, evc && evc.r);
+    if (L.canRaise && (pr.a > 0 || (evc && evc.a !== undefined) || jam)) add('allin', L.maxTo, pr.a, evc && evc.a);
+    var tot = 0; probs.forEach(function (p) { tot += p; });
+    if (!(tot > 0)) return null;
+    probs = probs.map(function (p) { return p / tot; });
+    var user = -1;
+    if (action) acts.forEach(function (A, i) {
+      if (action.type === 'fold' && A.kind === 'fold') user = i;
+      else if ((action.type === 'call' || action.type === 'check') && (A.kind === 'call' || A.kind === 'check')) user = i;
+    });
+    if (userTo) {
+      if (jam) acts.forEach(function (A, i) { if (A.kind === 'allin') user = i; });
+      else if (extra) { add('raise', userTo, 0, Qu ? Qu.eq.r : null); acts[acts.length - 1].extra = true; user = acts.length - 1; }
+      else acts.forEach(function (A, i) { if (A.kind === 'raise') user = i; });
+    }
+    var evOk = ev.some(function (x) { return x !== null; });
+    var mdl = Q && Q.moved ? Q.model : null;
+    return { street: 0, acts: acts, probs: probs, ev: evOk ? ev : null, user: user, chart: chartLabel(toks, effBB, ante), myTo: myTo, bf: bf, facingAllIn: facingAllIn,
+      limpers: limpers, model: mdl, cls: cls, K: toks.K };
+  }
+  function coachPost(game, bot, action, L) {
+    var st = game.state, h = st.hand, seat = game.seat, hole = h.holes[seat], combo = C.comboIndex(hole[0], hole[1]), two = hu(h);
+    var extra = action && action.type === 'raise' ? [Math.min(action.to, L.maxTo)] : null;
+    if (two) {
+      var bd = budget(game, 'decide', h.street);
+      var sol = solveFor(game, seat, bd.iters, bd.ms, bot, true, { coach: { extraTo: extra } });
+      if (!sol || sol.empty) return null;
+      var probs = sol.rootProbs(combo);
+      if (!probs) return null;
+      var R0 = sol.tree.root, hi = sol.H[R0.p].pos[combo], E = sol.rootActionEVs();
+      var ev = E && E.length === R0.acts.length ? E.map(function (v) { return v[hi]; }) : null;
+      var hb = handBeliefs(game), oi = sol.seats;
+      return { street: h.street, acts: R0.acts.map(function (A) { return { kind: A.kind, to: A.to }; }), probs: probs, ev: ev, user: action ? matchAction(sol, action, L) : -1,
+        it: sol.t, safe: !!sol.safe, ranges: oi.map(function (s) { return { seat: s, w: hb.b[s] }; }) };
+    }
+    var live = liveIn(h), N = h.p.length, i, k;
+    if (live.length !== 3 || !SEARCH.three) return null;
+    for (i = 0; i < live.length; i++) if (h.p[live[i]].allIn || st.seats[live[i]].stack === 0) return null;
+    var hb3 = handBeliefs(game);
+    if (!hb3.b) return null;
+    streetSnap(hb3, h);
+    var order = live.slice().sort(function (a, b) { return ((a - h.btn + N - 1) % N) - ((b - h.btn + N - 1) % N); });
+    var ranges = order.map(function (s) { return hb3.snap && hb3.snap[s] ? hb3.snap[s] : hb3.b[s]; });
+    if (ranges.some(function (r) { return !r; })) return null;
+    for (k = h.actions.length - 1; k >= 0 && h.actions[k].type !== 'deal'; k--);
+    var path = [];
+    for (i = k + 1; i < h.actions.length; i++) {
+      var a = h.actions[i];
+      if (a.seat < 0 || a.type === 'return') continue;
+      if (order.indexOf(a.seat) < 0) { if (a.type === 'bet' || a.type === 'raise') return null; continue; }
+      path.push({ kind: a.type === 'bet' || a.type === 'raise' ? 'raise' : a.type, to: a.to });
+    }
+    var eff = Math.min.apply(null, order.map(function (s) { return st.seats[s].stack + h.p[s].bet; }));
+    var pot0 = L.pot; order.forEach(function (s) { pot0 -= h.p[s].bet; });
+    var me = order.indexOf(seat), must = [-1, -1, -1];
+    must[me] = combo;
+    var bd3 = budget(game, 'decide3', h.street);
+    var spec = { board: h.board.slice(), pot: pot0, bets: [0, 0, 0], stacks: [eff, eff, eff], toAct: 0, ranges: ranges, must: must, path: path,
+      maxHands: SEARCH.threeHands, resid: SEARCH.threeResid, leaf: SEARCH.threeLeaf === 'k4' && (h.street !== 1 || eff >= SEARCH.k4FlopMinBB * st.bb) ? 'k4' : 'eq', flopRunouts: SEARCH.threeRunouts, rivers: SEARCH.threeRivers, bb: st.bb,
+      iters: bd3.iters, msBudget: bd3.ms, extraTo: extra, rng: new P.RNG((game.botSeed ^ (h.id * 2654435761) ^ (h.actions.length * 193)) >>> 0) };
+    var sol3 = P.Solver.solve3(spec), cur = sol3.tree.cur;
+    if (!cur || cur.p !== me) return null;
+    var p3 = sol3.curProbs(combo);
+    if (!p3) return null;
+    var acts = cur.acts.map(function (A) { return { kind: A.kind, to: A.to }; }), user = -1, bd = 1e18;
+    var E3 = sol3.curActionEVs ? sol3.curActionEVs() : null, h3 = sol3.H[me].pos[combo];
+    var ev3 = E3 && E3.length === acts.length && h3 >= 0 ? E3.map(function (v) { return v[h3]; }) : null;
+    if (action) acts.forEach(function (A, j) {
+      if (action.type === 'fold') { if (A.kind === 'fold') user = j; return; }
+      if (action.type === 'check' || action.type === 'call') { if (A.kind === 'check' || A.kind === 'call') user = j; return; }
+      if (A.kind === 'fold' || A.kind === 'check' || A.kind === 'call') return;
+      var d = Math.abs(A.to - action.to); if (d < bd) { bd = d; user = j; }
+    });
+    return { street: h.street, acts: acts, probs: p3, ev: ev3, user: user, it: sol3.t, three: true, ranges: order.filter(function (s) { return s !== seat; }).map(function (s) { return { seat: s, w: hb3.b[s] }; }) };
+  }
+
   /* ------------------------------------------------------------------ end of hand: opponent profiling (tilt, image) */
   function afterHand(game) {
     var st = game.state, h = st.hand, res = h.result, W = game.world(), S = store(W);
@@ -2077,5 +2206,5 @@
     }
   }
 
-  P.Elite = { CONFIG: CONFIG, decide: decide, thinkPlan: thinkPlan, preAct: preAct, postAct: postAct, afterHand: afterHand, chart: chart, pfHistory: pfHistory, extraSeats: extraSeats, pfRangeOf: pfRangeOf, harmonic: harmonic, prof: prof , pfx: { delta: pfxDelta, Q: pfxQ, stat: pfxStat, record: pfxRecord, tilt: pfxTilt }};
+  P.Elite = { CONFIG: CONFIG, decide: decide, coachSpot: coachSpot, thinkPlan: thinkPlan, preAct: preAct, postAct: postAct, afterHand: afterHand, chart: chart, pfHistory: pfHistory, extraSeats: extraSeats, pfRangeOf: pfRangeOf, harmonic: harmonic, prof: prof , pfx: { delta: pfxDelta, Q: pfxQ, stat: pfxStat, record: pfxRecord, tilt: pfxTilt }};
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));

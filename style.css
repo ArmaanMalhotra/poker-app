@@ -298,6 +298,16 @@ body.learning .layout { grid-template-columns: 340px 1fr 300px; }
 .rv .rv-ok { color: #6fd48f; font-weight: 700; } .rv .rv-bad { color: var(--gold); font-weight: 700; }
 .rvpanel .lc { font-weight: 700; margin-left: 3px; } .rvpanel .lc.red { color: #ff7a72; }
 .rvempty { color: var(--muted); font-size: 12px; }
+.rv.wait .rvic { background: rgba(160, 180, 170, .16); color: var(--muted); }
+.rv.wait > summary { color: var(--muted); }
+.rv .rv-close { color: #9fc3d6; font-weight: 700; }
+.rv .rvtag { font-size: 11px; margin-left: 4px; padding: 0 5px; border-radius: 8px; background: rgba(255, 255, 255, .06); color: var(--muted); }
+.rv .rvtag.bad { color: var(--gold); background: rgba(240, 193, 75, .12); }
+.rv .rvtag.ok { color: #6fd48f; }
+.rv .rvmix, .rv .rvsize { margin-top: 2px; color: #c9d6cf; }
+.rv .rvmix b, .rv .rvsize b { color: var(--text); font-weight: 600; }
+.rv .rvev, .rv .rvsrc { color: var(--muted); }
+.rv .rvhad { color: var(--muted); }
 .learn .lrev-narrow { display: none; }
 @media (max-width: 1250px) { .learn .lrev-narrow { display: block; padding: 6px 0; border-bottom: 1px solid var(--line); } }
 .learn .rv > summary::before { display: none; }

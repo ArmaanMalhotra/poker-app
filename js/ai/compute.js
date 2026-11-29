@@ -77,6 +77,7 @@
       if (m.cmd === 'pdrop') { dropPonder(m); return; }
       if (m.cmd === 'hold') { held = !!m.on; if (!held) pump(); return; } // a real solve runs in the other worker
       if (m.cmd === 'cancel') { if (jobs[m.id]) jobs[m.id].stop = true; return; }
+      if (m.cmd === 'csolve') { var cj = jobs[m.id] = { stop: false }; try { runCoach(m, cj); } catch (err) { delete jobs[m.id]; self.postMessage({ id: m.id, error: String((err && err.stack) || err) }); } return; }
       if (m.cmd !== 'solve') return;
       var job = jobs[m.id] = { stop: false };
       try { run(m, job); } catch (err) { delete jobs[m.id]; real = 0; self.postMessage({ id: m.id, error: String((err && err.stack) || err) }); }
@@ -87,6 +88,7 @@
       if (m.three) {
         var N = s.tree.cur;
         o.cur = N ? { p: N.p, acts: N.acts, st: P.Solver.regMatch(N.sum, s.H[N.p].n, N.acts.length) } : null;
+        if (m.cev && N && s.t > 0) o.cev = s.curActionEVs(); // (Learn-mode review solves only)
       } else {
         var R = s.tree.root;
         o.root = { p: R.p, acts: R.acts }; o.st = s.strategy(R, true);
@@ -141,6 +143,27 @@
       } catch (err) { delete pc[bk]; if (e.kind === 'obs') self.postMessage({ pondered: bk, gone: true }); }
       later(tick);
     }
+    /* Learn-mode review solves (coach worker only, js/coach.js): budgeted by iterations and by active time; while held (a
+       bot is solving in another worker) the job pauses without counting time */
+    function runCoach(m, job) {
+      var spec = m.spec, t0 = Date.now();
+      if (m.rng !== null) spec.rng = new P.RNG(m.rng);
+      var s = m.three ? new P.Solver.Solver3(spec) : new P.Solver.Solver(spec), build = Date.now() - t0, active = 0;
+      var runnable = !m.three || !!s.tree.cur;
+      function step() {
+        if (held && !job.stop) { setTimeout(step, 40); return; }
+        var tc = Date.now();
+        while (runnable && !job.stop && s.t < m.iters && !(s.t >= m.minIt && active + (Date.now() - tc) >= m.ms)) {
+          if (Date.now() - tc >= m.chunk) { active += Date.now() - tc; later(step); return; }
+          s.run(1, 0);
+        }
+        active += Date.now() - tc;
+        delete jobs[m.id];
+        var snap = snapshot(s, m, build); snap.active = active;
+        self.postMessage({ id: m.id, r: snap });
+      }
+      step();
+    }
     function run(m, job) {
       var spec = m.spec, pe = m.pkey ? pc[m.pkey] : null, s, build, pt = 0, t0 = Date.now();
       if (pe && pe.owner === m.owner && !m.three) { // a pondered solve of this exact spec, by this bot
@@ -177,7 +200,7 @@
     }
   }
 
-  var worker = null, wReady = null, jobs = {}, nextId = 1;
+  var worker = null, wReady = null, jobs = {}, nextId = 1, cw = null, cwDead = false;
   var PON = CFG.ponder && !/[?&]ponder=0\b/.test(Q), pw = null, preg = {}, pwait = {}, pobs = {}, ptok = 0;
   var PST = { branches: 0, obsPondered: 0, decPondered: 0, hitObs: 0, hitDec: 0, decMiss: 0, ponderIt: 0 };
   function workerSource() {
@@ -206,6 +229,7 @@
   function holdPonder(d) {
     var was = holds > 0; holds = Math.max(0, holds + d);
     if (pw && was !== (holds > 0)) pw.postMessage({ cmd: 'hold', on: holds > 0 });
+    if (cw && was !== (holds > 0)) cw.postMessage({ cmd: 'hold', on: holds > 0 }); // Learn-mode review solves wait too
   }
   function ponderOff(why) {
     if (!PON) return;
@@ -251,7 +275,7 @@
   function Remote(r, spec) {
     this.t = r.t; this.ms = r.ms; this.buildMs = r.build; this.H = r.H; this.spec = spec; this.remote = true;
     this.tree = r.three ? { root: null, cur: r.cur } : { root: r.root };
-    this._st = r.st || null; this._ev = r.ev || null; this._br = r.br !== undefined ? r.br : null;
+    this._st = r.st || null; this._ev = r.ev || null; this._br = r.br !== undefined ? r.br : null; this._cev = r.cev || null;
     this.pt = r.pt || 0; this.pondered = r.pondered || null; // M2: iterations done while pondering / 'warm' | 'frozen'
   }
   Remote.prototype.brValue = function () { return this._br !== null ? this._br : 0; };
@@ -269,6 +293,7 @@
     var R = this.tree.root, n = this.H[R.p].n;
     return R.acts.map(function () { return new Float64Array(n); });
   };
+  Remote.prototype.curActionEVs = function () { return this._cev; };
   Remote.prototype.curProbs = function (combo) {
     var N = this.tree.cur; if (!N) return null;
     var h = this.H[N.p].pos[combo]; if (h < 0) return null;
@@ -377,6 +402,12 @@
   P.Solver.provider = function (spec, three) {
     var c = cur;
     if (!c) return null;
+    if (c.byFp) { // a Learn-mode review step (coachTry): solves keyed by fingerprint, any order
+      var cf = fp(spec, three), got = c.byFp[cf];
+      if (got) return got;
+      c.miss = { spec: spec, three: three, fp: cf };
+      throw NEED;
+    }
     var k = c.k++, f = fp(spec, three), hit = c.cache[k];
     if (hit && hit.fp === f) return hit.sol;
     if (hit) c.cache.length = k; // the call diverged from the dry run (should not happen): recompute from here
@@ -403,6 +434,44 @@
   function liveSeats(h) { var o = []; for (var i = 0; i < h.p.length; i++) if (h.p[i].inHand && !h.p[i].folded) o.push(i); return o; }
   function isElite(game, s) { var b = game.bots[s]; return !!(b && b.tier === 'elite' && !b.impl && !b.bench); }
   function active() { return mode !== 'off'; }
+
+  /* ------------------------------------------------------------------ Learn-mode hand review (js/coach.js)
+     A third worker, made on the first review solve (none while the review is off), runs the review's solves at low
+     priority: a job pauses while any bot solve is in flight (holdPonder), and its budget counts active time only. The
+     review's replay steps are dry runs like the bots' (coachTry: a solve not computed yet throws NEED). */
+  function coachWorker() {
+    if (cw || cwDead || mode !== 'worker') return cw;
+    try {
+      cw = new Worker(URL.createObjectURL(new Blob([workerSource()], { type: 'text/javascript' })));
+      cw.onmessage = onWorkerMsg;
+      cw.onerror = function (e) { console.warn('COMPUTE coach worker error: ' + (e && e.message)); cwDead = true; try { cw.terminate(); } catch (x) { /* gone */ } cw = null;
+        Object.keys(jobs).forEach(function (id) { var j = jobs[id]; if (j.coach) { delete jobs[id]; j.resolve(null); } }); };
+      if (holds > 0) cw.postMessage({ cmd: 'hold', on: true });
+      if (P.BPLeaf && P.BPLeaf.listen) P.BPLeaf.listen(function (w) { if (cw) try { cw.postMessage({ cmd: 'bp', data: w }); } catch (e) { /* table not sent: that solve keeps the old leaves */ } });
+    } catch (e) { cwDead = true; cw = null; console.warn('COMPUTE no coach worker: ' + e.message); }
+    return cw;
+  }
+  function coachTry(ctx, fn) {
+    ctx.miss = null; cur = ctx;
+    try { return { ok: true, out: fn() }; } catch (e) { if (e === NEED) return { ok: false, need: ctx.miss }; throw e; } finally { cur = null; }
+  }
+  /* b: {iters, ms (active time)} -> a Remote, or null when it failed */
+  function coachSolve(spec, three, b) {
+    var W = coachWorker();
+    if (!W) { // no worker: the main-thread slices (yielding), wall-clock budget
+      var t = now();
+      return sliceSolve(spec, three, { iters: b.iters, deadline: t + b.ms, hard: t + b.ms * 3, minIt: three ? 12 : 9, own: -1 });
+    }
+    return new Promise(function (resolve) {
+      var id = nextId++;
+      jobs[id] = { coach: true, resolve: function (m) {
+        if (!m || m.error) { if (m && m.error) console.warn('COMPUTE coach solve failed: ' + m.error); resolve(null); return; }
+        resolve(new Remote(m.r, spec));
+      } };
+      W.postMessage({ cmd: 'csolve', id: id, spec: wire(spec), rng: spec.rng ? spec.rng.s : null, three: three, iters: b.iters, ms: b.ms, minIt: three ? 12 : 9,
+        wantEV: true, cev: three, chunk: CFG.workerChunkMs });
+    });
+  }
 
   /* ------------------------------------------------------------------ public API (ui.js) */
   var pend = null, thinkIv = [], thinkOpen = null;
@@ -609,5 +678,6 @@
   if (mode === 'worker') startWorker(); else console.log('COMPUTE mode=' + mode + ' (' + modeWhy + ')');
   P.Compute = { CFG: CFG, decideBot: decideBot, prefetchApply: prefetchApply, apply: apply, thinking: thinking,
     ponder: ponder, ponderStop: ponderStop, ponderStats: function () { return PST; }, pondering: function () { return PON; },
-    mode: function () { return mode; }, active: active, _solve: solveAsync }; // _solve: tests only
+    mode: function () { return mode; }, active: active, _solve: solveAsync, // _solve: tests only
+    coachTry: coachTry, coachSolve: coachSolve, emptySolve: empty, busy: function () { return holds > 0; } };
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));

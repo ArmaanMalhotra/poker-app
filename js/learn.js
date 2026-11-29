@@ -413,7 +413,7 @@
      Preflop uses the panel's charts; postflop compares your equity against their likely hands with the price. */
   var reviews = {}, reviewOrder = [], lastReviewId = -1, revHtml = '', revKey = '';
   var STREET = ['preflop', 'the flop', 'the turn', 'the river'], STREET_T = ['Preflop', 'Flop', 'Turn', 'River'];
-  var PAST = { fold: 'folded', call: 'called', raise: 'raised', bet: 'bet', check: 'checked', jam: 'gone all-in' };
+  var PAST = { fold: 'folded', call: 'called', raise: 'raised', bet: 'bet', check: 'checked', jam: 'gone all-in', allin: 'gone all-in' };
   function reviewOn() { var set = api && api.settings(); return !!(set && set.learn && (set.learnSecs || {}).review !== false); }
   function pfChart(st, h, me, hole, opps) {
     var bb = st.bb, cls = C.classOf(hole[0], hole[1]), q = R.classPercentile[cls], label = C.CLASS_LABEL[cls];
@@ -487,35 +487,110 @@
     }
     return verdict(did, true, 0, betT + ' Not strong enough to bet for value, not weak enough that betting is a pure bluff. Checking and betting are both reasonable.');
   }
+  /* Engine review (js/coach.js): while the review is on, every action is recorded with your seat view just before it;
+     after the hand the record is replayed through the Elite engine in a low-priority worker. Until that answer arrives
+     (or if it cannot be had: multiway 4+, no time) each decision keeps the quick estimate above. */
+  var coachStore = {}, coachRec = null, coachBusy = false, revVer = 0, coachJobs = [];
+  function noteAction(g, act) {
+    if (!reviewOn() || !g || !g.state.hand) return;
+    var h = g.state.hand, me = api.HUMAN;
+    if (h.toAct === me) noteDecision(g, act);
+    if (!P.Coach || !h.p[me] || !h.p[me].inHand || h.p[me].folded) return;
+    try { coachRec = P.Coach.note(g, me, act, coachRec); } catch (e) { console.warn('review record', e); coachRec = null; }
+  }
   function noteDecision(g, act) {
     if (!reviewOn() || !g || !g.state.hand) return;
     var h = g.state.hand;
     try {
       var D = grade(g, act);
-      if (!reviews[h.id]) { reviews[h.id] = []; reviewOrder.push(h.id); while (reviewOrder.length > 6) delete reviews[reviewOrder.shift()]; }
-      reviews[h.id].push(D);
+      if (!reviews[h.id]) { reviews[h.id] = { quick: [], engine: null, pending: false }; reviewOrder.push(h.id); while (reviewOrder.length > 6) delete reviews[reviewOrder.shift()]; }
+      reviews[h.id].quick.push(D);
     } catch (e) { console.warn('review', e); }
   }
+  /* the hand is over: queue the engine review. One hand is analysed at a time; when hands finish faster than they can be
+     analysed only the newest waiting one is analysed (the others keep the quick estimate), but every hand's end-of-hand
+     profile update still runs, in order */
+  function handOver(g) {
+    var h = g.state.hand, R = reviews[h.id];
+    if (!R || R.started) return;
+    R.started = true;
+    R.shown = shownHands(g, h);
+    var rec = coachRec && coachRec.id === h.id ? coachRec : null;
+    coachRec = null;
+    if (!rec || !P.Coach) return;
+    P.Coach.end(g, rec);
+    var run = rec.complete && rec.steps.some(function (x) { return x.me; });
+    coachJobs.forEach(function (j) { if (j.run) { j.run = false; var Rj = reviews[j.id]; if (Rj) { Rj.pending = false; Rj.skipped = true; } } });
+    coachJobs.push({ id: h.id, rec: rec, run: run, t0: Date.now() });
+    if (run) R.pending = true;
+    revVer++;
+    if (!coachBusy) pumpCoach();
+  }
+  async function pumpCoach() {
+    coachBusy = true;
+    while (coachJobs.length) {
+      var job = coachJobs.shift(), R = reviews[job.id], out = null;
+      if (job.run && R && reviewOn()) {
+        try { out = await P.Coach.analyseAsync(job.rec, coachStore, { alive: function () { return reviewOn() && !!reviews[job.id]; } }); } catch (e) { console.warn('review engine', e); }
+      }
+      try { P.Coach.afterHand(job.rec, coachStore); } catch (e2) { console.warn('review afterHand', e2); }
+      if (R && job.run) {
+        R.pending = false;
+        if (out) { R.engine = out.res; R.stats = out.stats; R.ms = Date.now() - job.t0; }
+        revVer++;
+        if (/autotest|perf=1/.test(location.search)) console.log('REVIEWENGINE #' + job.id + ' ms=' + R.ms + ' ' + JSON.stringify(out ? out.stats : null) + ' :: ' + (out ? out.res.map(function (d) { return d ? STREET_T[d.street] + ':' + d.did + '->' + d.verdict + (d.cost ? ' ' + d.cost.toFixed(2) : '') : 'quick'; }).join(' ; ') : 'none'));
+        if (/shot=review/.test(location.search) && out && out.res.some(function (d) { return d && d.street > 0; }) && !window.__shotHold) { lastReviewId = job.id; openSet['rev-' + job.id] = true; window.__shotHold = true; }
+        if (api) { cacheKey = ''; renderReview(); render(); }
+      }
+    }
+    coachBusy = false;
+  }
+  function shownHands(g, h) {
+    var res = h.result, out = [];
+    if (!res || res.uncontested) return out;
+    res.shown.forEach(function (s) { if (s !== api.HUMAN && h.holes[s]) out.push({ name: g.bots[s] ? g.bots[s].name : 'Seat ' + s, cards: h.holes[s].slice(), what: h.board.length === 5 ? E.describe(E.evaluate(h.holes[s].concat(h.board), 7)) : '' }); });
+    return out;
+  }
+  /* the quick estimate in the engine's shape */
+  function quickD(d) {
+    var best = d.best === 'jam' ? 'allin' : d.best;
+    return { src: 'quick', street: d.street, board: d.board, did: d.did === 'raise' && d.allIn ? 'allin' : d.did, what: d.what, verdict: d.ok ? 'good' : 'mistake', cost: d.ok ? 0 : (d.evShown ? d.sev : null),
+      bestKind: best, best: best === 'allin' ? 'all-in' : best, whyHtml: d.why, eq: d.eq };
+  }
+  function decisionsOf(R) {
+    return R.quick.map(function (q, i) { var e = R.engine && R.engine[i]; return e || quickD(q); });
+  }
+  var VERDICT = { good: 'Good', close: 'Close: either is fine', mistake: 'Mistake', size: 'Size' };
   function reviewSummary(id) {
-    var ds = reviews[id] || [], bad = ds.filter(function (d) { return !d.ok; }).sort(function (a, b) { return b.sev - a.sev; });
-    if (!ds.length) return null;
-    var head;
-    if (bad.length) head = 'Should have ' + PAST[bad[0].best] + ' ' + STREET[bad[0].street] + (bad.length > 1 ? ' (+' + (bad.length - 1) + ' more)' : '');
-    else if (ds.length === 1) head = 'You did the right thing ' + STREET[ds[0].street];
-    else head = 'You did the right thing on every street';
+    var R = reviews[id];
+    if (!R || !R.quick.length) return null;
+    var ds = decisionsOf(R), H = P.Coach ? P.Coach.headline(ds) : null;
+    if (!H) { var bad = ds.filter(function (d) { return d.verdict === 'mistake'; }); H = { ok: !bad.length, text: bad.length ? 'Should have ' + PAST[bad[0].bestKind] + ' ' + STREET[bad[0].street] : 'You played this hand well' }; }
+    var head = R.pending ? 'Reviewing your decisions…' : H.text;
     var body = ds.map(function (d) {
-      var mark = d.ok ? '<span class="rv-ok">✓</span>' : '<span class="rv-bad">✗</span>';
-      return '<div class="rvitem">' + mark + ' <b>' + STREET_T[d.street] + '</b>' + (d.street > 0 ? ' ' + d.board.map(card).join('') : '') + '<div>' + esc(d.what) +
-        (d.ok ? '' : ' Better: <b>' + (d.best === 'jam' ? 'all-in' : d.best) + '</b>' + (d.evShown && d.sev >= 0.05 ? ' (about ' + d.sev.toFixed(1) + 'bb on average)' : '') + '.') + '</div><div class="rvwhy">' + d.why + '</div></div>';
+      var bad = d.verdict === 'mistake' || d.verdict === 'size', close = d.verdict === 'close';
+      var mark = bad ? '<span class="rv-bad">✗</span>' : close ? '<span class="rv-close">≈</span>' : '<span class="rv-ok">✓</span>';
+      var tag = d.verdict === 'size' ? 'Size ' + (d.size ? d.size.tag : 'off') : VERDICT[d.verdict] || '';
+      if (bad && d.cost !== null && d.cost !== undefined && d.cost >= 0.05) tag += ': about ' + (d.cost >= 2.95 ? Math.round(d.cost) : d.cost.toFixed(1)) + 'bb';
+      var out = '<div class="rvitem">' + mark + ' <b>' + STREET_T[d.street] + '</b>' + (d.street > 0 ? ' ' + d.board.map(card).join('') : '') + ' <span class="rvtag ' + (bad ? 'bad' : close ? 'close' : 'ok') + '">' + esc(tag) + '</span>' +
+        '<div>' + esc(d.what) + (bad && d.src === 'quick' ? ' Better: <b>' + esc(d.best) + '</b>.' : '') + '</div>';
+      if (d.src === 'engine') {
+        out += '<div class="rvmix">Engine: ' + d.mix.map(function (x) { return esc(x.label) + ' <b>' + pct(x.p) + '</b>'; }).join(' · ') +
+          (d.ev && d.verdict !== 'good' && d.loss !== undefined && d.loss >= 0.1 ? ' <span class="rvev">(yours: −' + d.loss.toFixed(1) + 'bb vs its best line)</span>' : '') + '</div>';
+        if (d.size && d.size.show) out += '<div class="rvsize">Your size: <b>' + esc(d.size.tag) + '</b>' + (d.size.tag !== 'about right' ? '; the engine liked ' + esc(d.size.best) : '') + (d.size.dist.length > 1 ? '. Its sizes: ' + esc(d.size.dist.join(' · ')) : '') + '.</div>';
+        out += '<div class="rvwhy">' + esc(d.reason) + '</div>';
+      } else out += '<div class="rvwhy">' + d.whyHtml + (R.pending ? '' : ' <span class="rvsrc">(quick estimate' + (d.street > 0 ? ': the engine does not solve pots with 4+ players' : '') + ')</span>') + '</div>';
+      return out + '</div>';
     }).join('');
-    body += '<div class="lsub">Judged on what you could see when you acted, not on how the cards ran out. Ranges are the panel’s estimates, so treat close spots as close.</div>';
-    return { ok: !bad.length, head: head, body: body };
+    if (R.shown && R.shown.length) body += '<div class="rvitem rvhad"><b>What they had</b> ' + R.shown.map(function (x) { return esc(x.name) + ' ' + x.cards.map(card).join('') + (x.what ? ' (' + esc(x.what.toLowerCase()) + ')' : ''); }).join(', ') + '. <span class="rvsrc">Shown after the hand; never used for the grades.</span></div>';
+    body += '<div class="lsub">' + (R.engine ? 'Graded by the Elite engine' : 'Graded') + ' on what you could see when you acted: your cards, the board and the betting, with the engine’s estimate of each player’s range. How the cards ran out plays no part. Differences under about ' + (0.25).toFixed(2) + 'bb plus 3% of the pot count as close.</div>';
+    return { ok: R.pending ? true : H.ok, pending: R.pending, head: head, body: body };
   }
   function reviewHtml() {
     if (lastReviewId < 0) return '<div class="rvempty">After each hand, see what you should have done.</div>';
     var s = reviewSummary(lastReviewId);
     if (!s) return '<div class="rvempty">You were not dealt in last hand.</div>';
-    return '<details class="rv ' + (s.ok ? 'good' : 'bad') + '" data-id="rev-' + lastReviewId + '"' + (openSet['rev-' + lastReviewId] ? ' open' : '') + '><summary><span class="rvic">' + (s.ok ? '✓' : '!') + '</span>' + esc(s.head) + '</summary><div class="rvbody">' + s.body + '</div></details>';
+    return '<details class="rv ' + (s.pending ? 'wait' : s.ok ? 'good' : 'bad') + '" data-id="rev-' + lastReviewId + '"' + (openSet['rev-' + lastReviewId] ? ' open' : '') + '><summary><span class="rvic">' + (s.pending ? '…' : s.ok ? '✓' : '!') + '</span>' + esc(s.head) + '</summary><div class="rvbody">' + s.body + '</div></details>';
   }
   function renderReview() {
     var panel = document.getElementById('reviewPanel'), on = reviewOn();
@@ -523,9 +598,10 @@
     panel.classList.toggle('hidden', !on);
     if (!on) return;
     var g = api.getGame(), h = g && g.state.hand, ui = api.getUi();
-    if (h && h.done && !(ui && ui.hideResult) && reviews[h.id] && lastReviewId !== h.id) {
+    if (h && h.done && reviews[h.id] && !reviews[h.id].started) handOver(g);
+    if (h && h.done && !(ui && ui.hideResult) && reviews[h.id] && lastReviewId !== h.id && !window.__shotHold) {
       lastReviewId = h.id;
-      if (/autotest/.test(location.search)) { var sm = reviewSummary(h.id); console.log('REVIEW #' + h.id + ' ' + sm.head + ' || ' + reviews[h.id].map(function (d) { return STREET_T[d.street] + ':' + d.did + '->' + d.best + (d.ok ? ' ok' : ' X ' + d.sev.toFixed(1)) + ' eq' + pct(d.eq); }).join(' ; ')); }
+      if (/autotest/.test(location.search)) { var sm = reviewSummary(h.id); console.log('REVIEW #' + h.id + ' ' + sm.head + ' || ' + reviews[h.id].quick.map(function (d) { return STREET_T[d.street] + ':' + d.did + '->' + d.best + (d.ok ? ' ok' : ' X ' + d.sev.toFixed(1)) + ' eq' + pct(d.eq); }).join(' ; ')); }
     }
     var html = reviewHtml();
     if (html === revHtml) return;
@@ -546,7 +622,7 @@
     var secs = set.learnSecs || {};
     if (!h || !h.p[me].inHand || !h.holes[me]) { setBody(root, '<div class="lsub">Learner info appears when you are dealt in.</div>', 'none'); return; }
     var board = h.board.slice(0, ui.boardShown);
-    var key = [h.id, h.actions.length, board.length, h.done, JSON.stringify(secs), set.xray ? 1 : 0, ui.revealSeats ? 1 : 0, lastReviewId, openSet['rev-' + lastReviewId] ? 1 : 0].join('|');
+    var key = [h.id, h.actions.length, board.length, h.done, JSON.stringify(secs), set.xray ? 1 : 0, ui.revealSeats ? 1 : 0, lastReviewId, openSet['rev-' + lastReviewId] ? 1 : 0, revVer].join('|');
     if (key === cacheKey) return;
     cacheKey = key;
     var opps = [];
@@ -619,7 +695,8 @@
   }
   function invalidate() { cacheKey = ''; }
 
-  P.Learn = { init: init, render: render, invalidate: invalidate, noteDecision: noteDecision, _grade: grade, _reviewSummary: reviewSummary, handOdds: handOdds, streetSummary: streetSummary,
+  P.Learn = { init: init, render: render, invalidate: invalidate, noteDecision: noteDecision, noteAction: noteAction, _grade: grade, _reviewSummary: reviewSummary,
+    _setApi: function (a) { api = a; }, handOdds: handOdds, streetSummary: streetSummary,
     positionNames: positionNames, handPositions: handPositions, recordPositions: recordPositions, posName: posName,
     _summ: function () { if (!api) api = { HUMAN: 0, getGame: function () { return arguments[0]; } }; return streetSummary.apply(null, arguments); } };
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));
