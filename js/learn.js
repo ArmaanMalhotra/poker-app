@@ -538,7 +538,7 @@
         R.pending = false;
         if (out) { R.engine = out.res; R.stats = out.stats; R.ms = Date.now() - job.t0; }
         revVer++;
-        if (/autotest|perf=1/.test(location.search)) console.log('REVIEWENGINE #' + job.id + ' ms=' + R.ms + ' ' + JSON.stringify(out ? out.stats : null) + ' :: ' + (out ? out.res.map(function (d) { return d ? STREET_T[d.street] + ':' + d.did + '->' + d.verdict + (d.cost ? ' ' + d.cost.toFixed(2) : '') : 'quick'; }).join(' ; ') : 'none'));
+        if (/autotest|humantest|perf=1/.test(location.search)) console.log('REVIEWENGINE #' + job.id + ' ms=' + R.ms + ' ' + JSON.stringify(out ? out.stats : null) + ' :: ' + (out ? out.res.map(function (d) { return d ? STREET_T[d.street] + ':' + d.did + '->' + d.verdict + (d.cost ? ' ' + d.cost.toFixed(2) : '') : 'quick'; }).join(' ; ') : 'none'));
         if (/shot=review/.test(location.search) && out && out.res.some(function (d) { return d && d.street > 0; }) && !window.__shotHold) { lastReviewId = job.id; openSet['rev-' + job.id] = true; window.__shotHold = true; }
         if (api) { cacheKey = ''; renderReview(); render(); }
       }

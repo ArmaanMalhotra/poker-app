@@ -1058,6 +1058,7 @@
       }, 300);
     }
     if (/learn=1/.test(location.search)) db.settings.learn = true;
+    if (/review=0/.test(location.search)) { db.settings.learnSecs = db.settings.learnSecs || {}; db.settings.learnSecs.review = false; } // test: Learn mode with the hand review off
     if (/stop=1/.test(location.search)) window.__days = 99; // screenshot helper: stay on the first summary
     if (human) {
       db.settings.showChips = true;

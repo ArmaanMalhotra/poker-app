@@ -446,6 +446,7 @@
       cw.onmessage = onWorkerMsg;
       cw.onerror = function (e) { console.warn('COMPUTE coach worker error: ' + (e && e.message)); cwDead = true; try { cw.terminate(); } catch (x) { /* gone */ } cw = null;
         Object.keys(jobs).forEach(function (id) { var j = jobs[id]; if (j.coach) { delete jobs[id]; j.resolve(null); } }); };
+      console.log('COMPUTE coach worker started');
       if (holds > 0) cw.postMessage({ cmd: 'hold', on: true });
       if (P.BPLeaf && P.BPLeaf.listen) P.BPLeaf.listen(function (w) { if (cw) try { cw.postMessage({ cmd: 'bp', data: w }); } catch (e) { /* table not sent: that solve keeps the old leaves */ } });
     } catch (e) { cwDead = true; cw = null; console.warn('COMPUTE no coach worker: ' + e.message); }

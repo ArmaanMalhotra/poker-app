@@ -292,7 +292,7 @@
     if (cat === 5) return 'a flush';
     if (cat === 4) return 'a straight';
     if (cat === 3) return pr ? 'a set' : 'three of a kind';
-    if (cat === 2) { var hp = (hole[0] >> 2 === bs[0] || hole[1] >> 2 === bs[0] || hole[0] >> 2 === bs[1] || hole[1] >> 2 === bs[1]); return pr && !hp ? 'a pocket pair on a paired board' : 'two pair'; }
+    if (cat === 2) { var hp = (hole[0] >> 2 === bs[0] || hole[1] >> 2 === bs[0] || hole[0] >> 2 === bs[1] || hole[1] >> 2 === bs[1]); return pr && !hp ? ((hole[0] >> 2) > bs[0] ? 'an overpair' : 'a pocket pair on a paired board') : 'two pair'; }
     if (cat === 1) {
       var r = pr ? hole[0] >> 2 : (bs.indexOf(hole[0] >> 2) >= 0 ? hole[0] >> 2 : bs.indexOf(hole[1] >> 2) >= 0 ? hole[1] >> 2 : -1);
       var txt;
@@ -411,20 +411,21 @@
       : 'The price is right: ' + price + ', and ' + yours(F.hand) + ' has ' + eqs + ' against ' + vs) + tend + '.' +
       (eq >= 0.6 && L.canRaise ? ' Calling keeps ' + (F.n === 1 ? F.name + '\'s' : 'their') + ' bluffs and weaker hands in.' : '');
     if (k === 'check') {
-      if (eq >= 0.62) return 'Strong hand (' + F.hand + ', ' + eqs + '), but on ' + tex + ' few of ' + vs + ' can call a bet; checking lets them bluff or catch up (slow-playing)' + tend + '.';
+      if (eq >= 0.62) return wet ? 'Strong hand (' + F.hand + ', ' + eqs + '), but a bet here mostly folds out the hands you beat and gets called by the few that beat you or draw well; checking keeps ' + (F.n === 1 ? F.name + '\'s' : 'their') + ' bluffs and weaker hands in' + tend + '.'
+        : 'Strong hand (' + F.hand + ', ' + eqs + '), but on ' + tex + ' few of ' + vs + ' can call a bet; checking lets them bluff or catch up (slow-playing)' + tend + '.';
       if (eq >= 0.33) return 'Medium strength (' + F.hand + ', ' + eqs + '): a bet mostly gets called by better hands and folds out worse ones, so checking keeps the pot small and your showdown value.';
       return 'Not much to bet with (' + F.hand + ', ' + eqs + ')' + (F.n > 1 ? ' and ' + F.n + ' opponents: someone usually has something' : F.tend && /rarely folds/.test(F.tend) ? ', and ' + F.tend : ': ' + vs + ' hold enough to call') + '. Check and give up unless you improve.';
     }
-    var verb = k === 'allin' ? 'go all-in' : k;
+    var verb = k === 'allin' ? 'go all-in' : L.toCall > 0 ? 'raise' : 'bet';
     if (eq >= 0.55) return cap(yours(F.hand)) + ' is ahead of most of ' + vs + ' (' + eqs + '): ' + verb + ' so worse hands pay you' + (wet && F.street < 3 ? ' and draws pay to see the next card' : '') + (F.spr !== null && F.spr < 1.5 ? '; with so little behind, get the chips in now' : '') + '.';
     if (eq < 0.38) return cap(yours(F.hand)) + ' rarely wins at showdown (' + eqs + '), so it does best as a ' + (draw && F.street < 3 ? 'semi-bluff: the bet can win the pot now and you can still improve' : 'bluff: it wins when ' + (F.n === 1 ? F.name + ' folds' : 'they fold')) + (F.tend && /folds to bets/.test(F.tend) ? ', and ' + F.tend : '') + '.';
-    return 'With ' + F.hand + ' (' + eqs + ') a ' + (k === 'raise' ? 'raise' : 'bet') + ' protects your hand: on ' + tex + ' many of ' + vs + ' can still outdraw you, and some worse hands call.';
+    return 'With ' + F.hand + ' (' + eqs + ') a ' + (L.toCall > 0 ? 'raise' : 'bet') + (k === 'allin' ? ' all-in' : '') + ' protects your hand: on ' + tex + ' many of ' + vs + ' can still outdraw you, and some worse hands call.';
   }
   function reasonPost(F, s, spot, D, L, acts, pr, evb, best, fb) {
     F.street = s.v.hand.street;
     var uk = kindWord(acts[spot.user], L, F.street), out;
     if (D.verdict === 'size') {
-      out = 'Betting was right, but ' + (D.size.bigger ? 'bigger is better here: the hands that call a small bet mostly call a bigger one too' + ((F.tex === 'wet' || F.tex === 'very wet') && F.street < 3 ? ', and it charges the draws' : '') + (F.spr !== null && F.spr < 4 && !/^all-in/.test(D.size.best) ? '; with ' + bbn(F.spr) + 'x the pot behind it also sets up an all-in' : '')
+      out = (L.toCall > 0 ? 'Raising' : 'Betting') + ' was right, but ' + (D.size.bigger ? 'bigger is better here: the hands that call a small bet mostly call a bigger one too' + ((F.tex === 'wet' || F.tex === 'very wet') && F.street < 3 ? ', and it charges the draws' : '') + (F.spr !== null && F.spr < 4 && !/^all-in/.test(D.size.best) ? '; with ' + bbn(F.spr) + 'x the pot behind it also sets up an all-in' : '')
         : 'a smaller bet does the same job for less: what folds to the big bet folds to a small one too, and you lose less when a better hand calls') + '. The engine liked ' + D.size.best + '.';
     } else if (D.verdict === 'good') out = explain(F, uk === 'check' || uk === 'call' || uk === 'fold' ? uk : uk, L, D);
     else if (D.verdict === 'close') out = 'Close spot: the engine ' + (D.userP >= 0.05 ? 'mixes ' + D.best + ' and ' + (uk === 'allin' ? 'all-in' : uk) : 'prefers ' + D.best) + (D.loss !== undefined && D.loss > 0.05 ? ', but your play gives up only about ' + D.loss.toFixed(1) + 'bb' : ', and your play does about as well') + ', so either is fine. ' + explain(F, D.bestKind, L, D);

@@ -7,7 +7,7 @@ var FILES = ['js/core/rng.js', 'js/core/cards.js', 'js/core/evaluator.js', 'js/c
   'js/ai/chat.js', 'js/ai/brain.js', 'js/ai/solver.js', 'js/ai/bpabs.js', 'js/ai/bpleaf.js', 'js/ai/elite_preflop.js', 'js/ai/elite.js', 'js/game.js', 'js/learn.js', 'js/coach.js'];
 FILES.forEach(function (f) { load(f); });
 var P = globalThis.Poker, C = P.Cards, En = P.Engine;
-var args = {}; arguments.forEach(function (a) { var kv = a.split('='); args[kv[0]] = kv.slice(1).join('='); });
+var args = {}; (typeof arguments !== "undefined" ? arguments : []).forEach(function (a) { var kv = a.split('='); args[kv[0]] = kv.slice(1).join('='); });
 function cs(s) { return s.split(' ').map(C.parseCard); }
 
 /* play a scripted hand. o: {stackBB, hero, vill, board, line: ['h:x', 'v:b 0.75p', ...], heroBtn, n, seed}
