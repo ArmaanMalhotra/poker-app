@@ -51,7 +51,8 @@ its reads across hands as it would in real play.
 - Every request sent to the engine is logged in `SECRET/reqs.jsonl`. If the daemon is gone, the next command starts a
   new one and replays the whole session. It checks that every replayed Elite decision is identical to the logged
   one, and it stops with an error if `--root`'s code changed since the session started.
-- The replay takes about as long as Elite took to think the first time, roughly 1 s per postflop decision.
+- The replay takes about as long as Elite took to think the first time, roughly 1 s per postflop decision. In the
+  test, a restart at hand 23 of 50 took about 90 s. Keep the daemon alive during a session (do not `stop` mid-session).
 - `PLAY_NO_DAEMON=1` replays the session in a fresh process on every command. It is slow, and only a fallback.
 - Speed: preflop chart decisions are instant. Postflop solves at caps=1 take about 0.3–5 s each, depending on machine
   load, and are longest when Elite's hand is outside the solved list (a forced re-solve). An `act` usually returns in
