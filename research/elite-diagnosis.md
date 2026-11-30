@@ -2407,7 +2407,7 @@ Bench only: `dup.js perseat=1` (the target's per-deal AIVAT in its BB and SB han
 | turn after called check-raise, base | 39.9 | 0 | 37.2 | – | 22.9 | – | |
 | … add 0.33 (`bbTurnAll`) | 32.7 | 24.9 | 18.5 | – | 23.9 | – | 1.18 |
 
-Paired differences (95% CI over spots): `bbNoLead` check +15.6 ± 2.4 pp (80 spots) by construction; `[0.33]` 3-bet pot 0.33 +22.9 ± 2.7, 0.75 −20.8 ± 2.7, total bet +2.2 ± 0.6; `[0.33, 1.25]` overbet +25.6 ± 4.3 (31 spots of the 80; same direction on all 80); turn `[0.33, 1.0]` probe +8.4 ± 1.1, 0.33 +24.6 ± 2.3; turn after a called check-raise (`bbTurnAll`) barrel +7.2 ± 1.9.
+Paired differences (95% CI over spots): `bbNoLead` check +15.6 ± 2.0 pp (80 spots), by construction; `[0.33]` 3-bet pot 0.33 +22.9 ± 2.7, 0.75 −20.8 ± 2.7, total bet +2.2 ± 0.6; `[0.33, 1.25]` overbet +24.9 ± 2.7 (80 spots); turn `[0.33, 1.0]` probe +8.4 ± 1.1, 0.33 +24.6 ± 2.3; turn after a called check-raise (`bbTurnAll`) barrel +7.2 ± 1.9.
 
 **Reading.**
 - `bbNoLead` meets its target by construction, and the decision solve is a third cheaper.
