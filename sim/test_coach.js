@@ -68,7 +68,9 @@ var SPOTS = [
   { name: 'river-nuts-check-back', stackBB: 100, heroBtn: true, hero: 'Js Ts', vill: 'Ah 9d', board: 'As Ks Qs 7d 2c',
     line: ['h:r 2.5', 'v:c', 'v:x', 'h:b 0.33p', 'v:c', 'v:x', 'h:x', 'v:x', 'h:x'], expect: { d: 3, verdict: ['mistake'], best: ['bet', 'allin'], minCost: 1 } },
   { name: 'river-nuts-bet-big', stackBB: 100, heroBtn: true, hero: 'Js Ts', vill: 'Ah 9d', board: 'As Ks Qs 7d 2c',
-    line: ['h:r 2.5', 'v:c', 'v:x', 'h:b 0.33p', 'v:c', 'v:x', 'h:x', 'v:x', 'h:b 1.5p'], expect: { d: 3, verdict: ['good', 'close', 'size'], notSize: 'too big' } },
+    line: ['h:r 2.5', 'v:c', 'v:x', 'h:b 0.33p', 'v:c', 'v:x', 'h:x', 'v:x', 'h:b 1.5p'], expect: { d: 3, verdict: ['good', 'close', 'size'], maxCost: 1.5 } },
+  // (2026-11-29: with the deep jam cap (bench-fixes fix 2) the engine prefers a 33% bet into this capped check-check range;
+  //  a 1.5-pot bet with the nuts must still never be graded a real mistake, i.e. cost <= 1.5bb)
   // --- sizing: quads in position on the river against a range of strong second-best hands (villain check-called the flop
   // and the turn, then checks): a 10% pot "value" bet is far too small
   { name: 'river-quads-bet-tiny', stackBB: 100, heroBtn: true, hero: '7d 7s', vill: 'Ah Kh', board: 'Ks Qd 7h 7c 2s',
@@ -106,6 +108,7 @@ SPOTS.forEach(function (S) {
     if (X.best && D.verdict === 'mistake' && X.best.indexOf(D.bestKind) < 0) bad.push('best ' + D.bestKind + ' not in ' + X.best.join('/'));
     if (X.minCost && !(D.cost >= X.minCost)) bad.push('cost ' + D.cost + ' < ' + X.minCost);
     if (X.notSize && D.size && D.size.tag === X.notSize) bad.push('size ' + D.size.tag);
+    if (X.maxCost !== undefined && !(D.cost <= X.maxCost)) bad.push('cost ' + D.cost + ' > ' + X.maxCost);
     if (X.sizeTag && (!D.size || X.sizeTag.indexOf(D.size.tag) < 0)) bad.push('size ' + (D.size ? D.size.tag : '-') + ' not ' + X.sizeTag.join('/'));
   }
   if (bad.length) fails++;
