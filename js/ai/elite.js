@@ -53,6 +53,17 @@
     // pfJamChart false = the pre-fix call-off everywhere (allInCall, no push/fold cap); pfJamDecay = per-opportunity decay of
     // the per-node counts (memory ~1/(1-d) opportunities).
     pfJamChart: true, pfJamDecay: 0.97,
+    // Tiny all-ins: facing a preflop all-in whose size D (the chips Elite can put
+    // in this street, min(current bet, own stack), bb) is at most maxBB, or at most relMaxBB and at most rel x the depth the
+    // chart would be read at, the chart cannot price the call: it is read at the effective stack vs the largest live stack
+    // (often a deep player still to act) and clamped to its shallowest solved depth (6bb), so it answered a 1.35bb shove as
+    // a full 6-20bb one. Instead (tinyAllInCall) the call is priced exactly: the real amount to call vs the real pot (dead
+    // blinds, antes, callers), the all-in players' ranges from the push/fold chart at their own depth and position
+    // (R.jamPct, any two for a blind posted all-in; the pfx role stat's observed jam deviation, gated, shifts it), players
+    // still to act behind entering (raise: Elite folds, call: multiway, equity realised at `realize` while anyone can still
+    // bet), ICM through the bubble factor on chips lost only. pCall = logistic(EV / tau), tau = tau bb x clamp(call/4bb,
+    // 0.1, 1) so a +0.5bb call for 0.35bb is not a coin flip. on false = the old behaviour (chart / allInCall).
+    tinyAllIn: { on: true, maxBB: 5, rel: 0.4, relMaxBB: 12, behindRaise: 0.3, realize: 0.9, tau: 0.35 },
     // M0 fixes: heads-up charts (js/ai/pf/pf2n<depth>.js, sim/solve_preflop.js n=2: the SB is in position postflop) for
     // heads-up hands at least pfHUMin x the shallowest solved HU depth deep; shallower (or with antes, or while the file
     // loads) heads-up keeps the 5-max chart with three folds in front. false = never.
@@ -1190,6 +1201,8 @@
     if (toks.spare > 0 && !toks.entered && seat !== h.sbSeat && seat !== h.bbSeat) { notes.push('early seat outside the ' + toks.K + '-max chart'); tag('pre:fallback:early-seat'); return null; }
     var facingAllIn = L.toCall > 0 && (L.toCall >= L.stack || !L.canRaise && othersAllIn(h, seat));
     if (facingAllIn || lastAggAllIn(h)) {
+      var tny = tinyOn() ? tinyAllInCall(bot, game, toks, cls, effBB, notes) : null;
+      if (tny) { tag('pre:allin-tiny'); return tny; }
       var cco = CONFIG.pfJamChart !== false ? chartCallOff(bot, game, toks, cls, effBB, ante, notes) : null;
       if (cco) { tag('pre:allin-chart'); return cco; }
       var aic = allInCall(bot, game, cls, notes) || null; tag(aic ? 'pre:allin-call' : 'pre:fallback:allin-noranges'); return aic;
@@ -1334,6 +1347,86 @@
       if (pc > share) { var capP = clamp(1 - (pc - share) / 0.02, 0, 1); if (capP < pCall) { pCall = capP; notes.push('off-chart jam: push/fold cap ' + Math.round(share * 100) + '%'); } }
     }
     notes.push('call-off EV ' + evBB.toFixed(1) + 'bb (eq ' + Math.round(eq * 100) + '%)');
+    var call = game.aiRng.next() < pCall;
+    return { action: { type: call ? 'call' : 'fold' }, probs: { call: pCall, fold: 1 - pCall }, cls: call ? 'call' : 'fold' };
+  }
+
+  /* Facing a small preflop all-in (CONFIG.tinyAllIn): an explicit price of the call. Null when the spot is not small (the
+     chart / allInCall path then decides, as before). Public information only: stacks, bets, the action, Elite's own
+     opponent statistics. */
+  function tinyOn() { var T = CONFIG.tinyAllIn; return !!T && T.on !== false; }
+  function tinyAllInCall(bot, game, toks, cls, effBB, notes) {
+    var T = CONFIG.tinyAllIn, st = game.state, h = st.hand, L = En.legal(st), seat = bot.seat, bb = st.bb, N = h.p.length, i, s;
+    if (!(L.toCall > 0)) return null;
+    var myStack = st.seats[seat].stack + h.p[seat].bet, D = Math.min(h.currentBet, myStack) / bb;
+    if (!(D <= T.maxBB || (D <= T.relMaxBB && D <= T.rel * effBB))) return null;
+    var callAmt = Math.min(L.toCall, L.stack), myFinal = h.p[seat].total + callAmt, iAllIn = callAmt >= L.stack;
+    // the preflop action replayed: per seat its last voluntary action, the raises before it, the seats folded before it
+    var order = seatOrder(h), pos = {}, last = {}, raises = 0, folded = {};
+    order.forEach(function (x, k) { pos[x] = k; });
+    h.actions.forEach(function (a) {
+      if (a.street !== 0 || a.seat < 0 || a.type === 'sb' || a.type === 'bb' || a.type === 'ante' || a.type === 'return' || a.type === 'deal') return;
+      var f = {}; for (var q in folded) f[q] = 1;
+      if (a.type === 'fold') { folded[a.seat] = 1; return; }
+      last[a.seat] = { a: a, raisesBefore: raises, folded: f };
+      if (a.type === 'raise' || a.type === 'bet') raises++;
+    });
+    function rangeOf(s) { // the class range of a seat that has matched the bet (or is all-in)
+      var r = last[s];
+      if (!r) return R.uniform169(); // all-in from posting a blind (or ante): any two cards
+      var a = r.a, mx = 0, pb = 0, k;
+      for (k = 0; k < N; k++) if (k !== s && h.p[k].inHand && !r.folded[k]) mx = Math.max(mx, h.startStacks[k]);
+      var Dj = Math.max(1, Math.min(h.startStacks[s], mx) / bb), f;
+      for (k = 0; k < order.length; k++) { var o = order[k]; if (pos[o] > pos[s] && !r.folded[o] && h.startStacks[o] > 0) pb++; }
+      if (a.type === 'raise' || a.type === 'bet') {
+        f = (a.allIn ? R.jamPct(pb, Dj) : R.openPct(pb, Dj)) * Math.pow(a.allIn ? 0.6 : 0.4, r.raisesBefore);
+        if (a.allIn && h.lastAggressor === s) { // the pfx role stat's gated jam deviation (0 for an equilibrium player)
+          var lam = CONFIG.noExploit ? 0 : clamp(2 * (bot.p.exploitWeight || 0), 0, 1), d = 0;
+          if (lam > 0 && pfxOn()) { try { d = pfxJamShift(game, toks, s) || 0; } catch (e) { d = 0; } }
+          if (d) f = sigm(logit(clamp(f, 0.01, 0.99)) + lam * d);
+        }
+      } else { // a call (of the all-in, or a limp): wide, by the price it got
+        var need = (a.facing || 0) / Math.max(1, (a.pot || 0) + (a.facing || 0));
+        f = clamp(0.9 - 2.8 * need, 0.05, 0.9);
+      }
+      return R.topOf(R.uniform169(), clamp(f, 0.02, 1), true);
+    }
+    var live = [], behind = [], liveChips = false;
+    for (s = 0; s < N; s++) {
+      if (s === seat || !h.p[s].inHand || h.p[s].folded) continue;
+      if (h.p[s].allIn || h.p[s].bet >= h.currentBet) { live.push(rangeOf(s)); if (!h.p[s].allIn && st.seats[s].stack > 0) liveChips = true; continue; }
+      if (st.seats[s].stack <= 0) continue;
+      behind.push(s);
+    }
+    if (!live.length) return null;
+    var pot0 = 0;
+    for (s = 0; s < N; s++) if (h.p[s].inHand) pot0 += s === seat ? myFinal : Math.min(h.p[s].total, myFinal); // dead blinds, antes, callers
+    // players still to act once Elite has called: each enters with e (by its price); of those, a share raises (Elite, not
+    // all-in, then folds: the call is lost) and the rest call (multiway main pot, their range the top e)
+    var B = behind.map(function (s) {
+      var add = Math.max(0, Math.min(st.seats[s].stack + h.p[s].total, myFinal) - h.p[s].total), need = add / Math.max(1, pot0 + add);
+      var e = clamp(0.9 - 2.8 * need, 0.05, 0.9), rho = iAllIn || st.seats[s].stack <= add ? 0 : T.behindRaise;
+      return { add: add, e: e, pR: e * rho, pC: e * (1 - rho) / (1 - e * rho), w: R.topOf(R.uniform169(), e, true), chips: st.seats[s].stack > add };
+    });
+    var pNoRaise = 1; B.forEach(function (b) { pNoRaise *= 1 - b.pR; });
+    var bf = 1;
+    if (st.tour && P.Tourney) bf = P.Tourney.bubbleFactor(st, seat, h.lastAggressor >= 0 ? h.lastAggressor : -1);
+    var evNR = 0, nb = Math.min(B.length, 8), m, eq0 = null;
+    for (m = 0; m < (1 << nb); m++) {
+      var pr = 1, rs = live.slice(), pot = pot0, chips = liveChips;
+      for (i = 0; i < nb; i++) {
+        if (m & (1 << i)) { pr *= B[i].pC; rs.push(B[i].w); pot += B[i].add; if (B[i].chips) chips = true; } else pr *= 1 - B[i].pC;
+      }
+      if (pr < 1e-6) continue;
+      var eq = rs.length === 1 ? R.eqVsClassWeights(cls, rs[0]) : R.multiwayEq(cls, rs);
+      if (m === 0) eq0 = eq;
+      if (chips && !iAllIn) eq *= T.realize; // someone can still bet Elite off its share of the pot
+      evNR += pr * (eq * (pot - callAmt) - (1 - eq) * callAmt * bf); // ICM: chips lost weigh bf, chips won 1
+    }
+    var ev = pNoRaise * evNR - (1 - pNoRaise) * callAmt * bf, evBB = ev / bb;
+    var tau = T.tau * clamp(callAmt / bb / 4, 0.1, 1), pCall = 1 / (1 + Math.exp(-evBB / tau));
+    notes.push('small all-in (' + D.toFixed(1) + 'bb): call ' + (callAmt / bb).toFixed(2) + 'bb into ' + ((pot0 - callAmt) / bb).toFixed(1) + 'bb, eq ' + Math.round((eq0 === null ? 0 : eq0) * 100) + '%' +
+      (B.length ? ', ' + B.length + ' behind (raise ' + Math.round((1 - pNoRaise) * 100) + '%)' : '') + (bf > 1.005 ? ', bf ' + bf.toFixed(2) : '') + ', EV ' + evBB.toFixed(2) + 'bb');
     var call = game.aiRng.next() < pCall;
     return { action: { type: call ? 'call' : 'fold' }, probs: { call: pCall, fold: 1 - pCall }, cls: call ? 'call' : 'fold' };
   }
@@ -1806,6 +1899,17 @@
     var D = pfxDelta(pfxStat(game.world(), J.s, tRole(rp.s, p, effB) + '@' + jamBucket(effB)));
     if (!D || !D.d[3]) return null;
     return sigm(logit(J.f0) + D.d[3]);
+  }
+  /* tinyAllInCall: the gated logit shift of the jammer's jam frequency in its role (pooled role stat, as pfxJamRole), 0 = none */
+  function pfxJamShift(game, toks, s) {
+    var st = game.state, j = -1, q;
+    for (q = toks.length - 1; q >= 0; q--) if (toks[q].t === 'r' || toks[q].t === 'a') { j = q; break; }
+    if (j < 0 || toks[j].t !== 'a' || toks[j].seat !== s || toks.spare > 0 || toks.mapped) return 0;
+    var effB = effStackStart(st, s) / st.bb, rp = pfxReplay(st, toks, j, effB);
+    if (!rp) return 0;
+    var p = tNext(rp.s); if (p < 0) return 0;
+    var D = pfxDelta(pfxStat(game.world(), s, tRole(rp.s, p, effB) + '@' + jamBucket(effB)));
+    return D && D.d[3] ? D.d[3] : 0;
   }
   function pfxBudget(game, bot) {
     var st = game.state, S = store(game.world()), w = bot.p.exploitWeight || 0;
