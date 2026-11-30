@@ -2531,3 +2531,76 @@ LBR's action set never makes a preflop raise that the BB calls into a flop where
   - `deepcost.js` (deep-search cost probe);
   - `ehash2.js` (hashes);
   - `gate.sh`, `lbr.sh`, `pairs.py`, `g/` (paired runs).
+# BB beliefs: tempered opponent beliefs as the heads-up big blind (branch `bb-belief`, 2026-11-29)
+
+Branch `bb-belief` (from `bb-base`), not merged or deployed. Target: the engine study's fault 1. When GTO Wizard bets into Elite's BB, its real hand sits at strength PIT 0.38 of Elite's belief, and 28% of real hands are in the belief's lightest 10%. **Result: the beliefs can be calibrated and the facing-bet folds move to about α + 5 pp, but the paired gates against elite-ref and LBR come out negative. Every switch ships off.**
+
+## Switches (js/ai/elite.js CONFIG, all default off)
+All are gated by `bbDeep(game, actor)`: the viewing Elite is `h.bbSeat` of a hand dealt to exactly 2 players, the actor is the other player, and the effective starting stack is above `deepBB` (25bb). Antes are not excluded, as in `deepTree`.
+- `bbLikTemper` τ (1 = off): the opponent's bet or raise updates the belief with `lik^τ`. `bbLikTremble` is the same tremble as `likTremble`, mixed in before τ.
+- `bbLikPassive` τ (1 = off): the same for that opponent's checks and calls.
+- `bbPfTemper` τ (1 = off): the opponent's preflop belief range is raised to the power τ when postflop beliefs start.
+- `bbGadPg` (0 = off): facing that bet, the safe gadget's entering decision is the (tempered) likelihood with weight pg. This is the solver's existing Phase 2 pg/e mixing, and 1 − pg stays the free Resolve choice.
+- Bench: with `perdeal=1`, `dup.js` also writes `perDealBB` / `perDealSB`, the target's per-deal AIVAT by seat role in heads-up.
+
+## (a) Calibration and fold replay (`bbstudy/engine/erep.js`, same 150 BB postflop decisions of 45 hands as the engine study, `every=13 off=14`, main.snap.json, caps=1)
+The base run reproduces the engine study's numbers exactly. Calibrated values: PIT 0.5, tail 0.10, heavier-mass rank 0.5. PIT of the real hands under a *uniform* belief is 0.488, so GTO Wizard's betting ranges are close to uniform in strength.
+
+| variant | PIT | real hand in lightest 10% | log gain (bits) | air believed / real | range fold − α at facing-bet spots, flop / turn / river / all (n 21/10/12/43) |
+|---|---|---|---|---|---|
+| base | 0.384 | 0.28 | −0.04 | .36 / .55 | +6.0 / +11.9 / +11.0 / **+8.8** ± 2.1 pp |
+| bbLikTemper 0.5 (the proposed lever) | 0.388 | 0.28 | −0.02 | .36 / .55 | +6.0 / +11.9 / +10.0 / +8.5 |
+| bbLikTemper 0.3 | 0.394 | 0.27 | −0.01 | .37 / .55 | +6.0 / +11.9 / +9.5 / +8.3 |
+| bbPfTemper 0.5 | 0.402 | 0.24 | +0.22 | .38 / .55 | +5.0 / +11.3 / +10.0 / +7.9 |
+| all three 0.5 | 0.408 | 0.23 | +0.19 | .39 / .55 | +5.0 / +11.6 / +8.2 / +7.4 |
+| bbPfTemper 0.25 | 0.422 | 0.15 | +0.17 | .41 / .55 | +2.2 / +10.2 / +6.9 / +5.4 |
+| **all three 0.25 (arm T)** | **0.440** | **0.13** | **+0.27** | .43 / .55 | +2.2 / +10.1 / +5.7 / **+5.0** ± 1.9 |
+| all three 0 (uniform) | 0.476 | 0.02 | +0.02 | .49 / .55 | −4.0 / +9.0 / +4.9 / +1.5 |
+| T + bbGadPg 0.5 (arm TG) | 0.440 | 0.13 | +0.26 | .43 / .55 | +0.4 / +8.0 / +2.2 / **+2.7** ± 2.6 |
+| bbLikTemper 0.5 + bbGadPg 1 | 0.389 | 0.27 | −0.01 | .36 / .55 | +1.5 / −0.2 / −8.8 / −1.8 ± 5.0 |
+
+- **Tempering only the bet/raise likelihood does almost nothing.** At τ = 0.3, PIT moves 0.384 → 0.394, and the folds do not move. Most of the over-confidence is already in the range *before* the bet: the preflop belief, plus the opponent's checks and calls. A facing-bet decision is also a gadget re-solve over the pre-bet range (`hb.safe.prior`), so the bet's own likelihood never reaches that decision. It only reaches later streets.
+- Arm T (all three at τ 0.25) gives the best log score (+0.27 bits per spot vs −0.04). The tail goes 28% → 13% and the heavier-mass rank 0.62 → 0.50.
+  - PIT 0.44 is still under 0.5. GTO Wizard's bets are air-heavy and polarised (55–62% air vs 50% for a uniform hand), and flattening alone cannot produce that shape.
+  - Lines that were already calibrated stay so: turn after a checked flop goes PIT 0.43 → 0.48 (tail .12 → .06). Facing turn overbets of 1.1 pot or more (separate 25-spot replay, `st=2 face=1 minfr=1.1`) goes 0.44 → 0.51.
+  - Paired fold change vs base: flop −3.8 ± 1.6 pp, turn −1.8 ± 3.1, river −5.3 ± 4.4, all −3.8 ± 1.6 pp. TG: −6.1 ± 2.2 pp.
+- The gadget's alt is the remaining fold pin, as the engine report suspected. The turn stays about 10 pp over α under every belief variant (+9 even with a uniform belief). Only `bbGadPg` moves it. At pg 1 it overshoots on the river (−8.8 ± 14.7 pp) and gives up the gadget's worst-case guarantee.
+
+## (b) Paired dup vs elite-ref, 200bb
+Pre-registered: `dup.js target=elite:machine opp=ref:machine ref=elite-ref n=2 caps=0.35 det=1 rs=1 hands=25 perdeal=1 depth=200 seed=301 blocks=80 maxsecs=14400`, one process per arm, scored on the target's BB hands (`perDealBB`).
+- The machine was loaded by other agents, so the 4-hour wall-clock bound stopped every arm at 70–71 blocks (stopping does not depend on outcomes). Pairing uses the common deals.
+- Figures are bb/100 with 95% CIs.
+
+| arm | deals | BB hands: arm − base | SB hands: arm − base | all (dup + AIVAT): arm − base | identical deals |
+|---|---|---|---|---|---|
+| T (τ 0.25 ×3) | 1,775 | **−46.8 ± 48.0** | −6.7 ± 22.4 | **−26.8 ± 26.7** | 1,503 |
+| TG (T + bbGadPg 0.5) | 1,750 | −23.6 ± 62.0 | −10.6 ± 31.5 | −17.1 ± 35.9 | 1,487 |
+
+The base arm makes +15.1 ± 36.6 overall: BB −58.6 ± 55.7, SB +88.8 ± 65.0. SB hands differ only through session memory, such as HUD stats after diverged BB hands.
+
+## (c) LBR 100bb (`opp=lbr:fcpa+j n=2 depth=100 hands=25 blocks=20 seed=11 caps=0.35 perdeal=1`, 500 deals)
+| arm | all | BB hands | identical |
+|---|---|---|---|
+| base | +73.2 ± 85.1 | +55.2 ± 129.6 | |
+| T | +14.1 ± 71.5 | −66.9 ± 97.5 | |
+| **T − base (paired)** | **−59.1 ± 68.5** | **−122.1 ± 118.7** | 323 / 346 |
+
+A replication on seed 12 was started after seeing this and then stopped unfinished. It is not reported.
+
+## Reading
+- **Arm T fails gate (b).** The overall paired difference is −26.8 ± 26.7, at the edge of significance, and the BB-side point estimate is −47. Against LBR its BB hands lose −122 ± 119, also at the edge. That is the predicted risk of flatter beliefs: an opponent who bets value-heavy collects the extra calls. TG is not significant either way (−17 ± 36), and it has no LBR run.
+- This is not proof that the tempering is wrong against GTO Wizard. elite-ref bets exactly the way Elite's own observation solve predicts, so it is the one opponent for which untempered beliefs are correct. LBR bets value-heavy by construction. Neither looks like the population the calibration came from. Still, the gates are the gates. A fixed, opponent-independent flattening is not safe to ship.
+- **Recommendation: ship none of the switches (all default off; the code is inert).** The direction worth pursuing: make τ opponent-adaptive. Start at 1 and lower it only when showdown evidence shows the opponent's betting range is wider than the posterior, for example the PIT of shown hands against the belief at the time, which is public information. Gate it with the same runs. The turn pin needs work on the gadget's alt (IP check-back value from the k4 leaf), not on beliefs.
+
+## Invariance, tests, timings
+- Tier hash: `actions 9164 hash 99d31d41`.
+- `bf/ehash.js` (HU 20bb, 5-max 20bb, 3-way 100bb, 6-max 20bb), with every switch on (`bbPfTemper/bbLikTemper/bbLikPassive 0.25, bbLikTremble 0.1, bbGadPg 0.5`), matches switches off and matches `bb-base`: total `5bf3edd4`; ab7ca62e / 72e03b88 / d0dfa2c2 / becd3183.
+- SB-only deep hash (`bbb/sbhash.js role=sb`): 80 fresh HU hands with Elite as the SB, 40 at 200bb and 40 at 100bb, opponent Advanced, 328 actions and 66 solves. `b7dbab63` for on, off and `bb-base`.
+- The same hash with Elite as the BB changes, as intended: f65974d → 9b83d31f.
+- All 18 `sim/test_*.js` pass. New: `sim/test_bbbelief.js` (each switch changes and flattens the BB's belief at 200bb; the SB's belief and all 20bb beliefs and decisions are bit-identical; bbGadPg changes the facing-bet solve).
+- Time at caps=1, 6 HU 200bb spots, loaded machine, off → on:
+  - observation update: 5,067 → 5,002 ms;
+  - BB facing the flop bet: 1,080 → 990 ms;
+  - BB first on the turn: 5,194 → 5,419 ms (1.04×).
+  - The work added is one `pow` per combo per update; iterations are unchanged. dup `eliteMsAvg` is 492 (base) vs 491 (T).
+- Scripts and outputs are in the session scratchpad `bbb/`: `erep.js` (adds `pitU`), `sum.py`, `pair.py`, `pair_bb.py`, `sbhash.js`, `timing.js`, `cal_*.out`, `dup_*.json`, `lbr_*.json`.
