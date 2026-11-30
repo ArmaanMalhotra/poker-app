@@ -61,7 +61,7 @@ var HU = ['elite', 'elite'];
   var tko = spot(HU, 200, [R(2.5), C, K, K], 'bb', { bbTurnSizes: [0.33, 1.0], bbTurnAll: false, bbNoLead: false, bb3bpSizes: null });
   ok(tko.roots.every(function (r) { return r.rootSizes === '[0.33,1]'; }), '... also without bbTurnAll');
   var tx = spot(HU, 200, [R(2.5), C, K, R(1.65), R(5), C], 'bb', ON), txo = spot(HU, 200, [R(2.5), C, K, R(1.65), R(5), C], 'bb', { bbTurnSizes: [0.33, 1.0] });
-  ok(tx.street === 2 && tx.roots.every(function (r) { return r.rootSizes === '[0.33,1]'; }), '200bb SRP turn after a called flop check-raise (bbTurnAll): small size added');
+  ok(tx.street === 2 && tx.roots.every(function (r) { return r.rootSizes === '[0.33,1]'; }), '200bb SRP turn after a called flop check-raise (bbTurnAll): the same sizes');
   ok(txo.roots.every(function (r) { return r.rootSizes === null; }), '... not without bbTurnAll');
 })();
 print((fails ? fails + ' FAILED' : 'all passed') + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');

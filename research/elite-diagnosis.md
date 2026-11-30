@@ -2357,3 +2357,177 @@ The shipped arm reproduces the M1 LBR check exactly (−2.29 ± 14.13 on the sam
 - `sim/bench/diag/foldgad.js`: the decomposition and `calib=` mode.
 - `sim/bench/diag/gtowspots.js`: replays Elite's facing-bet spots from an external-benchmark log through the bridge, in-process, with the bridge's opponent-model snapshot (read-only on the log).
 - `sim/bench/diag/limp.js`: `opp=`, `pl=*`, `face=1`.
+
+# BB out-of-position aggression (bb-aggr, 2026-11-29)
+
+Branch `bb-aggr` (from `bb-base` @ce7a541). It is not merged or deployed. It acts on the single-raised-pot (SRP) findings of the BB study (session scratchpad `bbstudy/srp`, `river`, `pre`, `gtow`). Leads cost −3.5 bb/100 and check-raises −2.1. Three switches were added in `js/ai/elite.js` (`bbAggr`, gate `bbDeep`); a fourth candidate was verified and needed no code.
+
+**The gate (`bbDeep`).** All of these must hold:
+- the solving Elite is the hand's big blind (`h.bbSeat === game.seat`);
+- exactly 2 players were dealt in (heads-up pots of bigger tables are excluded, which is stricter than `deepTree`);
+- the hand's effective starting stack is above `CONFIG.deepBB` (25bb). Antes are not excluded, as in `deepTree`.
+
+The switches change only the **root** options of a solve rooted at Elite's own node, in decision and observation solves alike (`solveFor`, `solveForExtra`). The modelled opponent tree and everything below the root are unchanged.
+
+| switch | node | change | default |
+|---|---|---|---|
+| `bbNoLead` | flop, first to act, the opponent made the last preflop raise | root `noRaise`: check only | false |
+| `bb3bpSizes` | flop, first to act, Elite made the last of exactly 2 preflop raises (Elite 3-bet, called) | root bet sizes (e.g. `[0.33]`; `null` = tree 0.33/0.75) | null |
+| `bbTurnSizes` (+`bbTurnAll`) | turn, SRP, first to act, after flop check-check (`bbTurnAll`: after any flop line) | root bet sizes (e.g. `[0.33, 1.0]`; `null` = tree 0.5/1.0) | null |
+
+Bench only: `dup.js perseat=1` (the target's per-deal AIVAT in its BB and SB hands), and `parseKV` number lists (`k:a;b`).
+
+## Pre-registered frequency targets (GTO Wizard log, `main.jsonl`, 12,718 hands; scratch `bbaggr/refs.py`, `xr.py`)
+
+| node | Elite (log) | GTO Wizard as BB | target |
+|---|---|---|---|
+| SRP flop, BB first | lead 19.0% (0.33: 11.6, 0.75: 7.4) | 1.4% | ≤ 2% |
+| 3-bet pot, BB 3-bettor, flop | check 46.8 / 0.33 28.8 / 0.75 20.1 / over 4.3 | 41.3 / 44.4 / 4.8 / 9.0 | 0.75 ≤ 5%, 0.33 toward 44, overbet toward 9 |
+| SRP turn after flop check-check | probe 32.8 (0.5: 17.0, 1.0: 15.8) | 38.7 (0.33: 18.6, 0.75: 16.3, over 3.9) | probe toward 38.7 with a 0.33 size in use |
+| SRP turn after a called flop check-raise | barrel 63.4 (0.5: 43.9, 1.0: 19.5) | 60.0 (0.33: 25.5, 0.75: 18.2, over 16.4) | barrel stays 55–65% |
+
+## (a) Replays of logged GTO Wizard spots
+
+**Method.**
+- Scratch `bbaggr/spotfreq.js`: the bridge is restored from `main.snap.json` and replays to Elite's logged decision, at caps 1 (det).
+- The measure is the range-level root strategy of the decision solve (each hand's probabilities weighted by belief), paired per spot.
+- 80 random spots per node from hands 2,001+ (`mkspots.py`), and all 82 check-raise-called turn spots.
+
+| node / variant | check | 0.33 | 0.5 | 0.75 | 1.0 | 1.25 | ms/iteration vs base |
+|---|---|---|---|---|---|---|---|
+| SRP flop lead, base | 84.4 | 10.8 | – | 4.7 | – | – | |
+| … `bbNoLead` | **100** | 0 | – | 0 | – | – | 0.67 |
+| 3-bet pot flop, base | 46.3 | 32.9 | – | 20.8 | – | 0 | |
+| … `bb3bpSizes [0.33, 1.25]` (the brief's) | 45.8 | 29.3 | – | 0 | – | **24.9** | 0.96 |
+| … `[0.33, 0.75, 1.25]` | 45.7 | 28.7 | – | 2.2 | – | 23.5 | **1.47** |
+| … **`[0.33]`** | 44.2 | **55.8** | – | 0 | – | – | 0.99 |
+| SRP turn after check-check, base | 65.8 | 0 | 17.7 | – | 16.4 | – | |
+| … add 0.33 (`[0.33, 0.5, 1.0]`) | 57.6 | 20.3 | 6.3 | – | 15.8 | – | **1.64** (1.33x nodes) |
+| … **`bbTurnSizes [0.33, 1.0]`** | **57.5** | **24.6** | 0 | – | 17.9 | – | 0.81 |
+| turn after called check-raise, base | 39.9 | 0 | 37.2 | – | 22.9 | – | |
+| … add 0.33 (`bbTurnAll`) | 32.7 | 24.9 | 18.5 | – | 23.9 | – | 1.18 |
+
+Paired differences (95% CI over spots): `bbNoLead` check +15.6 ± 2.4 pp (80 spots) by construction; `[0.33]` 3-bet pot 0.33 +22.9 ± 2.7, 0.75 −20.8 ± 2.7, total bet +2.2 ± 0.6; `[0.33, 1.25]` overbet +25.6 ± 4.3 (31 spots of the 80; same direction on all 80); turn `[0.33, 1.0]` probe +8.4 ± 1.1, 0.33 +24.6 ± 2.3; turn after a called check-raise (`bbTurnAll`) barrel +7.2 ± 1.9.
+
+**Reading.**
+- `bbNoLead` meets its target by construction, and the decision solve is a third cheaper.
+- **The brief's `[0.33, 1.25]` misses its target.** Elite moves its whole 0.75-pot share into the 1.25 overbet (25% vs GTO Wizard's 9%), and the 0.33 share falls. Its total distance to GTO Wizard's mix (sum of |Δ| over check/0.33/0.75/overbet) is 40 pp, against 42 for the base. `[0.33]` alone moves 0.75 to 0 and 0.33 to 56% (GTO Wizard 44%), distance 28 pp, at the same cost. **`[0.33]` was the arm benched.** A 3-size menu costs 1.47x per iteration for no better mix.
+- Turn: adding 0.33 to [0.5, 1.0] does what GTO Wizard does (probe 42%, 0.33 share 20%), but costs 1.64x per iteration, above the 1.5x budget. **Replacing 0.5 by 0.33** (`[0.33, 1.0]`) gives the same frequencies (probe 42.5 vs GTO Wizard 38.7, 0.33 share 24.6 vs 18.6) and is 0.81x per iteration. That variant was benched.
+- `bbTurnAll` (the F2 follow-through) **fails its target**: after a called check-raise, a 0.33 option raises Elite's barrel from 60% to 67% (GTO Wizard 60%). The F2 loss is in the turn barrels, so `bbTurnAll` stays off and was not benched. **F2 is not addressed by a size change.** Elite's barrel frequency there already matches GTO Wizard's; what is left is composition, i.e. the leaf/horizon issue.
+
+## F1 cause: deeper search is not affordable
+
+**Probe.** Scratch `bbaggr/deepcost.js`, 6 logged lead spots, caps 1. It runs the cheapest deeper solve: a flop+turn solve at Elite's flop decision node, depth 1, k4 leaves after the turn, 3 sampled turn cards, 100 hands per side, turn sizes 0.5/1.0.
+
+**Result.**
+- It costs **271–301 ms per iteration**, against 24–28 for the shipped one-street solve: **about 11–12x**.
+- After 20 iterations it leads **more**, not less (range lead 0.33–0.52, against 0.04–0.31), because it is far from converged.
+- Inside a 1.5x time budget it would get about 5–10 iterations. bench-fixes found the converged depth-1 solve cuts leads by 7.6 ± 6.2 pp, but that took about 3 minutes per spot.
+
+**Conclusion.** A cheap deeper search is not viable in the browser. A k4 leaf correction for in-position realisation needs its own research. So the fallback was implemented: `bbNoLead`, BB-gated suppression of the lead. Leads gone also means no turn barrel after a called lead, the CONFIRMED −100 ± 79 per barrel.
+
+## Candidate 5: river jams over 2x pot (verified, no code)
+
+**Log.** In the GTO Wizard log (live build, `JAM_MAX` 12), Elite as the BB in SRP made 17 river all-ins adding more than 2x the pot after the call:
+- 12 of them were above 4x (4.5–10.9x). `bb-base`'s `deepJamMax: 4` removes these by construction: the solver offers no all-in above 4x, and listed sizes only round up to all-in below about 2.2x pot.
+- 5 were between 2.0x and 3.6x and remain possible (adv −999, −736, −429, −309, +63; mean −482).
+
+**Decision.** A tighter BB river cap (2.5x) would touch 3 of those 5. n = 5 cannot support a change, so none was made.
+
+## (b) Paired duplicate vs elite-ref, 200bb
+
+**Setup.**
+- `dup.js target=elite:machine opp=ref:machine ref=elite-ref n=2 caps=0.35 det=1 rs=1 hands=25 perdeal=1 perseat=1 depth=200`, live Elite with `tgtconf=` vs the frozen elite-ref. All arms of a seed play identical deals.
+- Pre-registered: 80 blocks (2,000 deals) per arm, wall-clock bound at `maxsecs` 10,800 (seed 401) or 9,000 (seed 402).
+- The machine was shared with another agent's runs, so arms reached 1,375–1,450 deals. Pairing uses the common deals.
+- bb/100, dup + AIVAT-lite, 95% CI over deals:
+  - "all" = per-deal mean over both seats;
+  - "BB hands" = the target's AIVAT in the replay where it was the BB (bb/100 of BB hands), likewise "SB hands".
+
+| arm (seed) | deals | identical deals | arm − base, all | BB hands | SB hands |
+|---|---|---|---|---|---|
+| `bbNoLead` (401) | 1,425 | 1,328 | +7.1 ± 28.0 | +24.6 ± 50.1 | −10.4 ± 24.9 |
+| `bbNoLead` (402) | 2,000 | 1,862 | −13.3 ± 20.0 | −11.4 ± 25.6 | −15.3 ± 30.7 |
+| **`bbNoLead`, pooled** | **3,425** | | **−4.8 ± 16.5** | **+3.6 ± 25.7** | −13.3 ± 20.7 |
+| `bb3bpSizes [0.33]` (401) | 1,425 | 1,413 | −1.3 ± 7.9 | −8.8 ± 10.4 | +6.3 ± 11.8 |
+| `bbTurnSizes [0.33, 1.0]` (401) | 1,375 | 1,359 | −0.7 ± 13.7 | −12.7 ± 14.7 | +11.3 ± 23.1 |
+
+Arm levels vs elite-ref are noisy: base −60.7 ± 50.5 (seed 401), +12.6 ± 38.0 (seed 402).
+
+**Reading.**
+- No arm is significantly different from the base, either way.
+- **elite-ref rarely reaches the nodes `bb3bpSizes` and `bbTurnSizes` act on:** 12 and 16 of about 1,400 deals differ. Those two gates can only say "no large regression"; they say nothing about EV.
+- `bbNoLead` changes about 7% of deals. Its point estimates are positive on BB hands, but the CIs are ±35–50 bb/100.
+- The SB-hand differences come only from the opponent model downstream of the BB hands. Elite's SB decisions are bit-identical (hash below).
+
+## (c) LBR 100bb
+
+`dup.js opp=lbr:fcpa+j n=2 depth=100 hands=25 blocks=20 seed=11 caps=0.35 perdeal=1 perseat=1`, `bbNoLead` vs base. 500 deals, **all 500 identical**: +73.2 ± 85.1 for both, difference 0.00.
+
+LBR's action set never makes a preflop raise that the BB calls into a flop where it is first to act, so no switch can act on it. The check is uninformative, not passed on evidence. `bb3bpSizes` and `bbTurnSizes` need single-raised or 3-bet pots and were not run for the same reason.
+
+## Timing (browser budget)
+
+- **Decision time at caps 1 is wall-clock bound in the browser** (msBudget × msMul), so a costlier tree means fewer iterations, not more time. ms per iteration on the affected nodes, from the replays:
+  - `bbNoLead` 0.67x (the root has one action);
+  - `bb3bpSizes [0.33]` 0.99x;
+  - `bbTurnSizes [0.33, 1.0]` 0.81x.
+
+  All are within the 1.5x limit. The rejected 3-size menus were 1.47x and 1.64x.
+- Det-mode decision solves at caps 1 (jsc, 4–8 other jobs running): flop lead node 3.9 s → 2.6 s; 3-bet-pot flop 3.5 → 3.3; turn after check-check 5.2 → 4.1. For comparison, adding 0.33 to the menu takes it to 7.0.
+- dup `eliteMsAvg` per decision: base 445, nolead 428, tbp 451, turn 460 ms.
+
+## Invariance and tests
+
+**Tier hash.** `jsc sim/bench/diag/tier_hash.js -- root=.` prints `actions 9164 hash 99d31d41`.
+
+**Elite det hash.** Scratch `bbaggr/ehash2.js`: det mode, capScale 0.3, 40 hands per table. The "SB-only" lines use a fresh Game per hand and hash only Elite's decisions when it is the small blind (60 hands each). All switches were on (`bbNoLead`, `bb3bpSizes [0.33]`, `bbTurnSizes [0.33, 1.0]`, `bbTurnAll`) and compared with all off:
+
+| table | off | on |
+|---|---|---|
+| HU 20bb elite/advanced | 59d5285b | 59d5285b |
+| HU 20bb elite/elite | f87f61b2 | f87f61b2 |
+| 5-max 20bb | ea11353d | ea11353d |
+| 3-way 100bb | 3fbfce63 | 3fbfce63 |
+| 6-max 20bb | c7c2b63e | c7c2b63e |
+| 6-max 200bb | 24a58969 | 24a58969 |
+| SB-only HU 200bb vs advanced | 2a808b1 | 2a808b1 |
+| SB-only HU 100bb vs advanced | 759fe0c4 | 759fe0c4 |
+| SB-only HU 200bb vs intermediate | 1318be82 | 1318be82 |
+| (control) HU 200bb elite/advanced, full session | ec2c526c | a278d6d3 (changes, as intended: BB play) |
+
+**Tests.**
+- All 19 `sim/test_*.js` pass, including the new `sim/test_bbaggr.js`. That test plays hands to Elite's decision and reads the decision solves' root spec. It covers each switch on and off; 20bb, Elite as the SB, and a 3-handed table (BB first to act) are identical with everything on.
+- `sim/bench/test_aivat.js`, `test_pairing.js` and `ext/test_proto.js` (131 passed) also pass.
+
+## Recommendation
+
+**All three switches ship off on this branch**, so the branch plays exactly like `bb-base`. That is a choice, not a measured result: none of the paired gates can resolve the effects that matter here (a few bb/100).
+
+- **`bbNoLead`: ship candidate.**
+  - **For:** the frequency target is met (lead 16% → 0, GTO Wizard 1.4%); the decision is cheaper; leads drop with depth (bench-fixes' depth-1 solve), so the lead looks like an artefact of the one-street horizon; and it removes the turn barrel after a called lead, which the SRP study CONFIRMED at −100 ± 79 per barrel. The 200bb elite-ref gate shows no regression it can detect: pooled −4.8 ± 16.5 overall, +3.6 ± 25.7 on BB hands, n.s.
+  - **Next step:** a live GTO Wizard run with `bbNoLead: true` (the bench-fixes `gtow.py` recipe). There the expected gain, up to the −3.5 bb/100 of BB hands the lead line costs, and the line itself can be measured.
+  - **Not evidence:** the LBR check. It cannot reach the node.
+- **`bb3bpSizes`: use `[0.33]`, not the brief's `[0.33, 1.25]`.**
+  - `[0.33, 1.25]` turns the 0.75 bets into 25% overbets (GTO Wizard 9%) and fails its pre-registered target.
+  - `[0.33]` meets the 0.75 target and moves the mix closest to GTO Wizard, at no cost in time.
+  - Against elite-ref it is inert (12 of 1,425 deals differ; −1.3 ± 7.9).
+  - The EV evidence for the fix is weak: 0.75-pot c-bets cost −2.0 ± 1.9 per hand, not significant.
+  - Recommendation: optional. Turn it on only together with a GTO Wizard confirmation run.
+- **`bbTurnSizes [0.33, 1.0]` (after flop check-check only; `bbTurnAll` off): don't ship yet.**
+  - It meets its frequency target (probe 34 → 42.5%, 0.33 share 25%, GTO Wizard 38.7% / 18.6%) and is 0.81x per iteration.
+  - The evidence for this fix is small: F3, about −1.0 ± 1.0.
+  - The elite-ref gate barely touches it (16 deals), and its BB-hand point estimate is −12.7 ± 14.7.
+  - The 3-size menu (`[0.33, 0.5, 1.0]`) exceeds the time budget (1.64x).
+- **F2 (check-raise follow-through): no change.** Elite's barrel frequency after a called check-raise already matches GTO Wizard's (63 vs 60%). The only cheap lever, a 0.33 option, raises it to 67%. What remains is composition, which needs the deeper or better-leafed search.
+- **Candidate 5 (river jams > 2x): no change.** `deepJamMax: 4` already removes 12 of the 17 logged cases; the remaining 5 are too few to act on.
+- **Candidate 6 (pocket pairs): not looked at.**
+
+## Files
+- **Code:** `js/ai/elite.js` (`bbDeep`, `bbAggr`, CONFIG `bbNoLead` / `bb3bpSizes` / `bbTurnSizes` / `bbTurnAll`), `sim/test_bbaggr.js`, `sim/bench/dup.js` (`perseat`), `sim/bench/lib.js` (`parseKV` number lists).
+- **Scratch `bbaggr/`** (not in the repo):
+  - `spotfreq.js`, `mkspots.py`, `spots_*.json`, `f_*.jsonl`, `fsum.py` (replays);
+  - `refs.py`, `xr.py`, `jams.py`, `logp.py` (log references);
+  - `deepcost.js` (deep-search cost probe);
+  - `ehash2.js` (hashes);
+  - `gate.sh`, `lbr.sh`, `pairs.py`, `g/` (paired runs).
