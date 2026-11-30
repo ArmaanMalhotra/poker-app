@@ -284,6 +284,7 @@ In the real format, "ahead" also counts busting later as finishing ahead.
 - `sim/test_engine.js`: chip conservation and side pots.
 - `sim/test_button.js`: dead button and heads-up.
 - `sim/test_misc.js`: save/restore round-trips.
+- `sim/test_coach.js`: the Learn-mode hand review (`js/coach.js`) on spots with a clear answer (pure folds, value bets, calls at the right price, sizing errors), and a check that the grade never depends on hidden cards. `sim/bench/diag/review_compare.js` compares it with the old quick estimate on simulated hands.
 - `index.html?autotest=mixed`: headless browser smoke test.
 
 ## Extending
@@ -293,7 +294,8 @@ The pieces are separated so new features slot in without touching the rest:
 - **New character types:** add an entry to `ARCH` in `js/ai/archetypes.js`. You need a tier, a label, a blurb, style numbers and leak probabilities. Table building and the day-end recap pick it up automatically.
 - **New mistakes:** add a check in `Leaks.apply` (`js/ai/leaks.js`) and give it a probability in the archetypes that should have it.
 - **New emotions or biases:** add the trigger in `Psyche.afterHand` and its effect in `Psyche.mods` (`js/ai/psyche.js`).
-- **Game analysis / hand review:** each finished hand is fully described by `game.state.hand`, which holds actions, holes, board and result. `Game.endHand()` returns a per-hand summary, and `Model.Stats` already tracks HUD stats for every seat, including you. A review panel or hand-history export can read these without changing the engine.
+- **Hand review (Learn mode):** `js/coach.js` grades your decisions with the Elite engine after each hand: it replays your own seat view through Elite's belief tracking and solves each decision (chart + chart-tree EVs preflop, a realtime solve with your exact bet size postflop) in a low-priority worker (`js/ai/compute.js`). Only your cards and public information are used.
+- **Game analysis:** each finished hand is fully described by `game.state.hand`, which holds actions, holes, board and result. `Game.endHand()` returns a per-hand summary, and `Model.Stats` already tracks HUD stats for every seat, including you. A review panel or hand-history export can read these without changing the engine.
 - **More players or other formats:** stack size and blinds are `Game` options; `format: 'tourney'` switches on the tournament structure from `js/tourney.js`. The engine assumes 5 seats through `Engine.N`, and the UI seat layout is `SEAT_POS` / `BET_POS` in `js/ui.js`.
 - **Table pacing:** all animation and pause lengths are in `PACE` in `js/ui.js`. Bot think times are in `js/ai/timing.js`.
 

@@ -8,6 +8,7 @@
   var api = null, cacheKey = '', openSet = {}, lastHtml = '';
 
   var SECTIONS = [
+    { id: 'review', title: 'Hand review' },
     { id: 'situation', title: 'Situation' },
     { id: 'odds', title: 'Your hand odds' },
     { id: 'equity', title: 'Equity & pot odds' },
@@ -406,8 +407,211 @@
     return GLOSSARY.map(function (t, i) { return det('gl-' + i, t[0], t[1]); }).join('');
   }
 
+  /* ---------------- hand review: "what you should have done" ----------------
+     Each of your decisions is graded when you make it, from what you could see then: your cards, the board and
+     the betting, plus the same range estimates the panel shows. How the cards ran out afterwards plays no part.
+     Preflop uses the panel's charts; postflop compares your equity against their likely hands with the price. */
+  var reviews = {}, reviewOrder = [], lastReviewId = -1, revHtml = '', revKey = '';
+  var STREET = ['preflop', 'the flop', 'the turn', 'the river'], STREET_T = ['Preflop', 'Flop', 'Turn', 'River'];
+  var PAST = { fold: 'folded', call: 'called', raise: 'raised', bet: 'bet', check: 'checked', jam: 'gone all-in', allin: 'gone all-in' };
+  function reviewOn() { var set = api && api.settings(); return !!(set && set.learn && (set.learnSecs || {}).review !== false); }
+  function pfChart(st, h, me, hole, opps) {
+    var bb = st.bb, cls = C.classOf(hole[0], hole[1]), q = R.classPercentile[cls], label = C.CLASS_LABEL[cls];
+    var pb = M.playersBehindAt(h, me, h.actions.length), pos = posName(st, me);
+    var eff = Math.min(st.seats[me].stack + h.p[me].bet, Math.max.apply(null, opps.map(function (o) { return st.seats[o].stack + h.p[o].bet; }).concat([0]))) / bb;
+    if (h.raises === 0) {
+      if (me === h.bbSeat) return { rec: q <= 0.12 ? 'raise-ok' : 'check', label: label, q: q, txt: 'Nobody raised, so in the big blind you can check for free. Raising is for strong hands (' + label + ' is top ' + pct(q) + ').' };
+      if (eff <= 10) { var jp = R.jamPct(Math.max(1, pb), eff), jam = R.huPercentile[cls] <= jp; return { rec: jam ? 'jam' : 'fold', label: label, q: q, txt: 'At ' + eff.toFixed(0) + 'bb the chart is jam or fold. From ' + pos + ' jam about the top ' + pct(jp) + ' of hands; ' + label + ' is ' + (jam ? 'a jam.' : 'a fold.') }; }
+      var op = R.openPct(Math.max(1, pb), eff), rec = q <= op ? 'open' : q <= op * 1.25 ? 'borderline' : 'fold';
+      return { rec: rec, label: label, q: q, txt: 'With nobody in yet, from ' + pos + ' a good player opens about the top ' + pct(op) + ' of hands with a raise. ' + label + ' is top ' + pct(q) + ', so it is ' + (rec === 'open' ? 'an open.' : rec === 'borderline' ? 'borderline: raising or folding are both fine.' : 'a fold.') + ' Limping (just calling) is rarely best.' };
+    }
+    var dp = R.defendPct(me === h.bbSeat, me === h.sbSeat, 2, h.currentBet / bb), tp = R.threeBetPct(me === h.bbSeat, 2);
+    var r2 = q <= tp ? '3bet' : q <= dp ? 'call' : q <= dp * 1.15 ? 'close' : 'fold';
+    return { rec: r2, label: label, q: q, tp: tp, dp: dp, txt: 'Facing a raise from ' + pos + ': 3-bet roughly the top ' + pct(tp) + ' and continue with about the top ' + pct(dp) + (me === h.bbSeat ? ' (wider in the big blind, since you already have 1bb in)' : '') + '. ' + label + ' is top ' + pct(q) + ', so it is ' + (r2 === '3bet' ? 'a 3-bet.' : r2 === 'call' ? 'a call.' : r2 === 'close' ? 'a close call or fold.' : 'a fold.') };
+  }
+  function grade(g, act) {
+    var st = g.state, h = st.hand, me = api.HUMAN, L = En.legal(st), bb = st.bb;
+    var hole = h.holes[me], board = h.board.slice(), street = h.street;
+    var opps = [];
+    for (var i = 0; i < h.p.length; i++) if (i !== me && h.p[i].inHand && !h.p[i].folded) opps.push(i);
+    var did = act.type === 'raise' ? (L.currentBet === 0 && street > 0 ? 'bet' : 'raise') : act.type;
+    var allIn = act.type === 'raise' && act.to >= L.maxTo;
+    var D = { street: street, did: did, allIn: allIn, toCall: L.toCall, pot: L.pot, bb: bb, to: act.to, board: board, n: opps.length };
+    var ranges = opps.map(function (o) { return M.perceivedRange(g.tracker, o, 1); });
+    var eq = opps.length ? Eq.monteCarlo(hole, board, ranges, 1500, new P.RNG(P.hashSeed('rev' + h.id + '|' + h.actions.length)), null).eq : 1;
+    D.eq = eq;
+    var facingAllIn = L.toCall > 0 && (L.toCall >= L.stack || h.actions.some(function (a) { return a.street === street && a.allIn && a.seat !== me && (a.type === 'raise' || a.type === 'bet' || a.type === 'call'); }) && L.toCall >= 0.5 * L.stack);
+    var what = did === 'fold' ? 'folded' : did === 'check' ? 'checked' : did === 'call' ? 'called ' + money(L.toCall) : (did === 'bet' ? 'bet ' : 'raised to ') + money(act.to) + (allIn ? ' (all-in)' : '');
+    D.what = 'You ' + what + (L.toCall > 0 && did !== 'call' ? ' facing ' + money(L.toCall) : '') + ' with ' + money(L.pot) + ' in the pot.';
+    function verdict(best, ok, sev, why) { D.best = best; D.ok = ok; D.sev = Math.max(0, sev || 0); D.why = why; return D; }
+    function priced(v) { v.evShown = true; return v; } // sev is a real EV estimate here (pot odds), not just a ranking weight
+    var need = L.toCall > 0 ? L.toCall / (L.pot + L.toCall) : 0, evCall = (eq * (L.pot + L.toCall) - L.toCall) / bb;
+    var eqTxt = 'Your equity against their likely hands was <b>' + pct(eq) + '</b>';
+    if (street === 0 && !facingAllIn) {
+      var c = pfChart(st, h, me, hole, opps), rec = c.rec, aggr = did === 'raise';
+      if (rec === 'check' || rec === 'raise-ok') return verdict(rec === 'check' ? 'check' : 'raise', did !== 'fold', did === 'fold' ? 0.5 : 0, c.txt + (did === 'fold' ? ' Folding when you can check for free is never right.' : ''));
+      if (rec === 'borderline' || rec === 'close') return verdict(did, true, 0, c.txt);
+      if (rec === 'fold') return verdict('fold', did === 'fold', did === 'fold' ? 0 : aggr ? 1.2 : 0.7, c.txt + (did === 'fold' ? '' : ' Playing hands outside the chart costs a little every time, and it adds up.'));
+      if (rec === 'open' || rec === 'jam') return verdict(rec === 'jam' ? 'jam' : 'raise', aggr, did === 'fold' ? 1 : aggr ? 0 : 0.4, c.txt + (did === 'call' ? ' Limping lets the big blind in cheaply and gives up the initiative; raise instead.' : ''));
+      if (rec === '3bet') return verdict('raise', did !== 'fold', did === 'fold' ? 1.5 : 0, c.txt + (did === 'call' ? ' Calling is fine too, but a 3-bet wins more with a hand this strong.' : ''));
+      return verdict('call', did !== 'fold', did === 'fold' ? 0.8 : 0, c.txt + (did === 'raise' ? ' A 3-bet with it is a mix-up some good players use; calling is the standard play.' : '')); // rec === 'call'
+    }
+    var d = street >= 1 && street <= 2 ? Eq.draws(hole, board) : null, bigDraw = d && d.outs >= 8;
+    if (L.toCall > 0) {
+      var needI = need;
+      if (bigDraw && !facingAllIn) { var behind = 0; opps.forEach(function (o) { behind = Math.max(behind, st.seats[o].stack); }); needI = L.toCall / (L.pot + L.toCall + Math.min(L.stack - L.toCall, behind) * 0.35); }
+      var priceTxt = eqTxt + '; calling needed <b>' + pct(need) + '</b> (' + money(L.toCall) + ' to win ' + money(L.pot + L.toCall) + ')' + (needI < need - 0.005 ? ', or about ' + pct(needI) + ' counting what your draw can win later (implied odds)' : '') + '.';
+      var evTxt = ' On average calling ' + (evCall >= 0 ? 'wins' : 'loses') + ' about ' + Math.abs(evCall).toFixed(1) + 'bb.';
+      if (eq >= needI + 0.03) {
+        var value = eq >= (opps.length > 1 ? 0.55 : 0.72) && L.canRaise;
+        if (did === 'fold') return priced(verdict(value ? 'raise' : 'call', false, evCall, priceTxt + evTxt + ' You had the right price, so folding gave up money.'));
+        return verdict(value ? 'raise' : 'call', true, 0, priceTxt + evTxt + (value && did === 'call' ? ' With a hand this strong, raising for value would have been even better.' : ''));
+      }
+      if (eq < needI - 0.05) {
+        if (did === 'fold') return verdict('fold', true, 0, priceTxt + evTxt + ' You were not getting the right price, so folding was right.');
+        if ((did === 'raise' || did === 'bet') && bigDraw && opps.length === 1) return verdict(did, true, 0, priceTxt + ' Calling would not pay, but raising with a strong draw (a semi-bluff) can win the pot now or hit later. Reasonable.');
+        return did === 'call' ? priced(verdict('fold', false, -evCall, priceTxt + evTxt + ' The price was too high for your hand.')) : verdict('fold', false, Math.max(-evCall, L.toCall / bb * 0.5), priceTxt + evTxt + ' Raising with a weak hand against a bet rarely gets better hands to fold.');
+      }
+      return verdict(did, true, 0, priceTxt + ' That is close: position, reads and how the opponent plays decide it, so either choice is fine.');
+    }
+    // nobody had bet: check or bet?
+    var valueT = opps.length <= 1 ? 0.65 : opps.length === 2 ? 0.5 : 0.42;
+    var betT = eqTxt + ' with ' + opps.length + ' opponent' + (opps.length === 1 ? '' : 's') + '.';
+    if (eq >= valueT) {
+      if (did === 'check') { var trap = street < 3 && eq >= 0.9; return verdict('bet', trap, trap ? 0 : 0.2 * L.pot / bb, betT + (trap ? ' Checking a monster to let them catch up or bluff (slow-playing) is fine sometimes.' : ' That is strong enough to bet for value: weaker hands would have called, and checking gives free cards.')); }
+      return verdict('bet', true, 0, betT + ' Strong enough to bet for value. Good.');
+    }
+    if ((did === 'bet' || did === 'raise') && eq < 0.25) {
+      if (opps.length >= 2) return verdict('check', false, 0.3 * (act.to || 0) / bb, betT + ' Bluffing into two or more players rarely works: someone usually has something. Checking was better.');
+      return verdict(did, true, 0, betT + ' This was a bluff. Against one opponent that can work, especially if your bets have told a believable story; just don\'t do it too often.');
+    }
+    return verdict(did, true, 0, betT + ' Not strong enough to bet for value, not weak enough that betting is a pure bluff. Checking and betting are both reasonable.');
+  }
+  /* Engine review (js/coach.js): while the review is on, every action is recorded with your seat view just before it;
+     after the hand the record is replayed through the Elite engine in a low-priority worker. Until that answer arrives
+     (or if it cannot be had: multiway 4+, no time) each decision keeps the quick estimate above. */
+  var coachStore = {}, coachRec = null, coachBusy = false, revVer = 0, coachJobs = [];
+  function noteAction(g, act) {
+    if (!reviewOn() || !g || !g.state.hand) return;
+    var h = g.state.hand, me = api.HUMAN;
+    if (h.toAct === me) noteDecision(g, act);
+    if (!P.Coach || !h.p[me] || !h.p[me].inHand || h.p[me].folded) return;
+    try { coachRec = P.Coach.note(g, me, act, coachRec); } catch (e) { console.warn('review record', e); coachRec = null; }
+  }
+  function noteDecision(g, act) {
+    if (!reviewOn() || !g || !g.state.hand) return;
+    var h = g.state.hand;
+    try {
+      var D = grade(g, act);
+      if (!reviews[h.id]) { reviews[h.id] = { quick: [], engine: null, pending: false }; reviewOrder.push(h.id); while (reviewOrder.length > 6) delete reviews[reviewOrder.shift()]; }
+      reviews[h.id].quick.push(D);
+    } catch (e) { console.warn('review', e); }
+  }
+  /* the hand is over: queue the engine review. One hand is analysed at a time; when hands finish faster than they can be
+     analysed only the newest waiting one is analysed (the others keep the quick estimate), but every hand's end-of-hand
+     profile update still runs, in order */
+  function handOver(g) {
+    var h = g.state.hand, R = reviews[h.id];
+    if (!R || R.started) return;
+    R.started = true;
+    R.shown = shownHands(g, h);
+    var rec = coachRec && coachRec.id === h.id ? coachRec : null;
+    coachRec = null;
+    if (!rec || !P.Coach) return;
+    P.Coach.end(g, rec);
+    var run = rec.complete && rec.steps.some(function (x) { return x.me; });
+    coachJobs.forEach(function (j) { if (j.run) { j.run = false; var Rj = reviews[j.id]; if (Rj) { Rj.pending = false; Rj.skipped = true; } } });
+    coachJobs.push({ id: h.id, rec: rec, run: run, t0: Date.now() });
+    if (run) R.pending = true;
+    revVer++;
+    if (!coachBusy) pumpCoach();
+  }
+  async function pumpCoach() {
+    coachBusy = true;
+    while (coachJobs.length) {
+      var job = coachJobs.shift(), R = reviews[job.id], out = null;
+      if (job.run && R && reviewOn()) {
+        try { out = await P.Coach.analyseAsync(job.rec, coachStore, { alive: function () { return reviewOn() && !!reviews[job.id]; } }); } catch (e) { console.warn('review engine', e); }
+      }
+      try { P.Coach.afterHand(job.rec, coachStore); } catch (e2) { console.warn('review afterHand', e2); }
+      if (R && job.run) {
+        R.pending = false;
+        if (out) { R.engine = out.res; R.stats = out.stats; R.ms = Date.now() - job.t0; }
+        revVer++;
+        if (/autotest|humantest|perf=1/.test(location.search)) console.log('REVIEWENGINE #' + job.id + ' ms=' + R.ms + ' ' + JSON.stringify(out ? out.stats : null) + ' :: ' + (out ? out.res.map(function (d) { return d ? STREET_T[d.street] + ':' + d.did + '->' + d.verdict + (d.cost ? ' ' + d.cost.toFixed(2) : '') : 'quick'; }).join(' ; ') : 'none'));
+        if (/shot=review/.test(location.search) && out && out.res.some(function (d) { return d && d.street > 0; }) && !window.__shotHold) { lastReviewId = job.id; openSet['rev-' + job.id] = true; window.__shotHold = true; }
+        if (api) { cacheKey = ''; renderReview(); render(); }
+      }
+    }
+    coachBusy = false;
+  }
+  function shownHands(g, h) {
+    var res = h.result, out = [];
+    if (!res || res.uncontested) return out;
+    res.shown.forEach(function (s) { if (s !== api.HUMAN && h.holes[s]) out.push({ name: g.bots[s] ? g.bots[s].name : 'Seat ' + s, cards: h.holes[s].slice(), what: h.board.length === 5 ? E.describe(E.evaluate(h.holes[s].concat(h.board), 7)) : '' }); });
+    return out;
+  }
+  /* the quick estimate in the engine's shape */
+  function quickD(d) {
+    var best = d.best === 'jam' ? 'allin' : d.best;
+    return { src: 'quick', street: d.street, board: d.board, did: d.did === 'raise' && d.allIn ? 'allin' : d.did, what: d.what, verdict: d.ok ? 'good' : 'mistake', cost: d.ok ? 0 : (d.evShown ? d.sev : null),
+      bestKind: best, best: best === 'allin' ? 'all-in' : best, whyHtml: d.why, eq: d.eq };
+  }
+  function decisionsOf(R) {
+    return R.quick.map(function (q, i) { var e = R.engine && R.engine[i]; return e || quickD(q); });
+  }
+  var VERDICT = { good: 'Good', close: 'Close: either is fine', mistake: 'Mistake', size: 'Size' };
+  function reviewSummary(id) {
+    var R = reviews[id];
+    if (!R || !R.quick.length) return null;
+    var ds = decisionsOf(R), H = P.Coach ? P.Coach.headline(ds) : null;
+    if (!H) { var bad = ds.filter(function (d) { return d.verdict === 'mistake'; }); H = { ok: !bad.length, text: bad.length ? 'Should have ' + PAST[bad[0].bestKind] + ' ' + STREET[bad[0].street] : 'You played this hand well' }; }
+    var head = R.pending ? 'Reviewing your decisions…' : H.text;
+    var body = ds.map(function (d) {
+      var bad = d.verdict === 'mistake' || d.verdict === 'size', close = d.verdict === 'close';
+      var mark = bad ? '<span class="rv-bad">✗</span>' : close ? '<span class="rv-close">≈</span>' : '<span class="rv-ok">✓</span>';
+      var tag = d.verdict === 'size' ? 'Size ' + (d.size ? d.size.tag : 'off') : VERDICT[d.verdict] || '';
+      if (bad && d.cost !== null && d.cost !== undefined && d.cost >= 0.05) tag += ': about ' + (d.cost >= 2.95 ? Math.round(d.cost) : d.cost.toFixed(1)) + 'bb';
+      var out = '<div class="rvitem">' + mark + ' <b>' + STREET_T[d.street] + '</b>' + (d.street > 0 ? ' ' + d.board.map(card).join('') : '') + ' <span class="rvtag ' + (bad ? 'bad' : close ? 'close' : 'ok') + '">' + esc(tag) + '</span>' +
+        '<div>' + esc(d.what) + (bad && d.src === 'quick' ? ' Better: <b>' + esc(d.best) + '</b>.' : '') + '</div>';
+      if (d.src === 'engine') {
+        out += '<div class="rvmix">Engine: ' + d.mix.map(function (x) { return esc(x.label) + ' <b>' + pct(x.p) + '</b>'; }).join(' · ') +
+          (d.ev && d.verdict !== 'good' && d.loss !== undefined && d.loss >= 0.1 ? ' <span class="rvev">(yours: −' + d.loss.toFixed(1) + 'bb vs its best line)</span>' : '') + '</div>';
+        if (d.size && d.size.show) out += '<div class="rvsize">Your size: <b>' + esc(d.size.tag) + '</b>' + (d.size.tag !== 'about right' ? '; the engine liked ' + esc(d.size.best) : '') + (d.size.dist.length > 1 ? '. Its sizes: ' + esc(d.size.dist.join(' · ')) : '') + '.</div>';
+        out += '<div class="rvwhy">' + esc(d.reason) + '</div>';
+      } else out += '<div class="rvwhy">' + d.whyHtml + (R.pending ? '' : ' <span class="rvsrc">(quick estimate' + (d.street > 0 ? ': the engine does not solve pots with 4+ players' : '') + ')</span>') + '</div>';
+      return out + '</div>';
+    }).join('');
+    if (R.shown && R.shown.length) body += '<div class="rvitem rvhad"><b>What they had</b> ' + R.shown.map(function (x) { return esc(x.name) + ' ' + x.cards.map(card).join('') + (x.what ? ' (' + esc(x.what.toLowerCase()) + ')' : ''); }).join(', ') + '. <span class="rvsrc">Shown after the hand; never used for the grades.</span></div>';
+    body += '<div class="lsub">' + (R.engine ? 'Graded by the Elite engine' : 'Graded') + ' on what you could see when you acted: your cards, the board and the betting, with the engine’s estimate of each player’s range. How the cards ran out plays no part. Differences under about ' + (0.25).toFixed(2) + 'bb plus 3% of the pot count as close.</div>';
+    return { ok: R.pending ? true : H.ok, pending: R.pending, head: head, body: body };
+  }
+  function reviewHtml() {
+    if (lastReviewId < 0) return '<div class="rvempty">After each hand, see what you should have done.</div>';
+    var s = reviewSummary(lastReviewId);
+    if (!s) return '<div class="rvempty">You were not dealt in last hand.</div>';
+    return '<details class="rv ' + (s.pending ? 'wait' : s.ok ? 'good' : 'bad') + '" data-id="rev-' + lastReviewId + '"' + (openSet['rev-' + lastReviewId] ? ' open' : '') + '><summary><span class="rvic">' + (s.pending ? '…' : s.ok ? '✓' : '!') + '</span>' + esc(s.head) + '</summary><div class="rvbody">' + s.body + '</div></details>';
+  }
+  function renderReview() {
+    var panel = document.getElementById('reviewPanel'), on = reviewOn();
+    if (!panel) return;
+    panel.classList.toggle('hidden', !on);
+    if (!on) return;
+    var g = api.getGame(), h = g && g.state.hand, ui = api.getUi();
+    if (h && h.done && reviews[h.id] && !reviews[h.id].started) handOver(g);
+    if (h && h.done && !(ui && ui.hideResult) && reviews[h.id] && lastReviewId !== h.id && !window.__shotHold) {
+      lastReviewId = h.id;
+      if (/autotest/.test(location.search)) { var sm = reviewSummary(h.id); console.log('REVIEW #' + h.id + ' ' + sm.head + ' || ' + reviews[h.id].quick.map(function (d) { return STREET_T[d.street] + ':' + d.did + '->' + d.best + (d.ok ? ' ok' : ' X ' + d.sev.toFixed(1)) + ' eq' + pct(d.eq); }).join(' ; ')); }
+    }
+    var html = reviewHtml();
+    if (html === revHtml) return;
+    revHtml = html;
+    document.getElementById('reviewBody').innerHTML = html;
+  }
+
   /* ---------------- render ---------------- */
   function render() {
+    renderReview();
     var root = document.getElementById('learn');
     var g = api.getGame(), set = api.settings();
     if (!root) return;
@@ -418,7 +622,7 @@
     var secs = set.learnSecs || {};
     if (!h || !h.p[me].inHand || !h.holes[me]) { setBody(root, '<div class="lsub">Learner info appears when you are dealt in.</div>', 'none'); return; }
     var board = h.board.slice(0, ui.boardShown);
-    var key = [h.id, h.actions.length, board.length, h.done, JSON.stringify(secs), set.xray ? 1 : 0, ui.revealSeats ? 1 : 0].join('|');
+    var key = [h.id, h.actions.length, board.length, h.done, JSON.stringify(secs), set.xray ? 1 : 0, ui.revealSeats ? 1 : 0, lastReviewId, openSet['rev-' + lastReviewId] ? 1 : 0, revVer].join('|');
     if (key === cacheKey) return;
     cacheKey = key;
     var opps = [];
@@ -431,6 +635,7 @@
     var html = '', ec = null;
     SECTIONS.forEach(function (S) {
       if (secs[S.id] === false) return;
+      if (S.id === 'review') { html += '<div class="lrev-narrow">' + reviewHtml() + '</div>'; return; } // the right sidebar is hidden on narrow screens
       var body;
       try {
         if (folded && S.id !== 'coach' && S.id !== 'glossary' && S.id !== 'odds') body = '<div class="lsub">You folded this hand.</div>';
@@ -479,13 +684,19 @@
       var id = e.target.getAttribute && e.target.getAttribute('data-id');
       if (id) openSet[id] = e.target.open;
     }, true);
+    var rp = document.getElementById('reviewPanel');
+    if (rp) rp.addEventListener('toggle', function (e) {
+      var id = e.target.getAttribute && e.target.getAttribute('data-id');
+      if (id) openSet[id] = e.target.open;
+    }, true);
     root.addEventListener('change', function (e) {
       if (e.target.hasAttribute && e.target.hasAttribute('data-xray')) { api.settings().xray = e.target.checked; api.save(); cacheKey = ''; render(); }
     });
   }
   function invalidate() { cacheKey = ''; }
 
-  P.Learn = { init: init, render: render, invalidate: invalidate, handOdds: handOdds, streetSummary: streetSummary,
+  P.Learn = { init: init, render: render, invalidate: invalidate, noteDecision: noteDecision, noteAction: noteAction, _grade: grade, _reviewSummary: reviewSummary,
+    _setApi: function (a) { api = a; }, handOdds: handOdds, streetSummary: streetSummary,
     positionNames: positionNames, handPositions: handPositions, recordPositions: recordPositions, posName: posName,
     _summ: function () { if (!api) api = { HUMAN: 0, getGame: function () { return arguments[0]; } }; return streetSummary.apply(null, arguments); } };
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));

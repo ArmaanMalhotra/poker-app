@@ -557,6 +557,7 @@
           if (myRun !== runId) return;
           thinkMs = Math.max(0, Date.now() - t0 - (pausedTotal() - p0));
         }
+        if (P.Learn && P.Learn.noteAction) P.Learn.noteAction(game, action); // Learn mode hand review: graded / recorded before the action is applied
         var snap = betSnapshot();
         // Elite observation solves of this action run off the main thread first (js/ai/compute.js)
         if (CP) { await CP.prefetchApply(game, action, { alive: function () { return myRun === runId; } }); if (myRun !== runId) return; }
@@ -590,6 +591,7 @@
       if (myRun !== runId) return;
       thinkingSeat = -1;
       var snapB = betSnapshot();
+      if (P.Learn && P.Learn.noteAction) P.Learn.noteAction(game, dec.action); // Learn mode hand review records the public action (nothing when off)
       var summary = CP ? CP.apply(game, dec.action) : game.apply(dec.action);
       persist();
       await present(snapB, summary, myRun);
@@ -1056,6 +1058,7 @@
       }, 300);
     }
     if (/learn=1/.test(location.search)) db.settings.learn = true;
+    if (/review=0/.test(location.search)) { db.settings.learnSecs = db.settings.learnSecs || {}; db.settings.learnSecs.review = false; } // test: Learn mode with the hand review off
     if (/stop=1/.test(location.search)) window.__days = 99; // screenshot helper: stay on the first summary
     if (human) {
       db.settings.showChips = true;
@@ -1070,6 +1073,7 @@
     var waiting = false, hth = /[?&]hthink=(\d+)-(\d+)/.exec(location.search); // test: the auto-human thinks lo..hi ms (M2 pondering)
     var HTHINK = hth ? [+hth[1], +hth[2]] : null;
     setInterval(function () {
+      if (window.__shotHold) return; // screenshot helper (?shot=review): stop acting once the review to capture is up
       if (humanResolve && !waiting) {
         waiting = true;
         setTimeout(function () {
