@@ -101,8 +101,15 @@
   function fitSeats() {
     var t = $('table'), w = t.clientWidth || 980, n = layoutN || 5;
     var ss = n >= 8 ? Math.min(0.86, 0.93 * w / 980) : n >= 6 ? Math.min(1, Math.max(0.8, 0.95 * w / 900)) : Math.min(1, Math.max(0.85, w / 900));
+    if (w < 600) ss = Math.min(ss, Math.max(0.68, w / 560)); // phones: smaller seats so the side seats fit
     t.style.setProperty('--ss', ss.toFixed(3));
     t.style.setProperty('--ssh', Math.min(1, n >= 8 ? ss * 1.2 : ss).toFixed(3)); // your own seat has room to stay larger
+    // keep every seat plate inside the table box (on narrow screens the side seats used to hang off the edge)
+    var half = 100 * (n >= 8 ? 156 : 170) * ss / 2 / w;
+    for (var i = 0; i < n; i++) {
+      var el = document.getElementById('seat' + i);
+      if (el && layout.seat[i]) el.style.left = Math.max(half, Math.min(100 - half, layout.seat[i][0])).toFixed(2) + '%';
+    }
   }
 
   function render() {
@@ -320,7 +327,7 @@
       else str = preflopName(my);
     }
     $('handStrength').textContent = str;
-    var myTurn = L && L.seat === HUMAN && !spectating;
+    var myTurn = L && L.seat === HUMAN && !spectating && !!humanResolve;
     $('controls').className = 'controls' + (myTurn ? ' myturn' : ' disabled');
     var title = (myTurn ? '\u25CF Your turn \u2013 ' : '') + 'Practice Table';
     if (document.title !== title) document.title = title;
@@ -393,6 +400,7 @@
     else if (type === 'call') a = { type: L.toCall === 0 ? 'check' : 'call' };
     else { if (!L.canRaise) return; a = { type: 'raise', to: raiseTo }; }
     var r = humanResolve; humanResolve = null; r(a);
+    renderControls(); // buttons go idle at once (an Elite table can take a moment before the action shows)
   }
 
   /* ---------------------------------------------------------------- log */
@@ -553,11 +561,15 @@
         $('preCheckFold').checked = false; $('preCallAny').checked = false; // a pre-action fires once
         var action = pre, thinkMs = 0;
         if (!action) {
-          raiseTo = L.minTo; render();
+          // the buttons go live only now that a click can be taken (render() shows "your turn" only while humanResolve is
+          // set): during the deal/collect animations before this point a click used to be dropped silently
+          raiseTo = L.minTo;
+          var actP = new Promise(function (r) { humanResolve = r; });
+          render();
           // think time: from the moment the action buttons are live to the action, minus any time spent paused
           var t0 = Date.now(), p0 = pausedTotal();
           if (CP && CP.ponder) CP.ponder(game, HUMAN); // M2: the Elite opponent pre-solves its likely next decision meanwhile
-          action = await new Promise(function (r) { humanResolve = r; });
+          action = await actP;
           if (CP && CP.ponderStop) CP.ponderStop();
           if (myRun !== runId) return;
           thinkMs = Math.max(0, Date.now() - t0 - (pausedTotal() - p0));
@@ -569,7 +581,7 @@
         if (CP) { await CP.prefetchApply(game, action, { alive: function () { return myRun === runId; } }); if (myRun !== runId) return; }
         // logged only (dayLog / exports); no bot can read it
         var sumH = CP ? CP.apply(game, action, { thinkMs: thinkMs, pre: preBox }) : game.apply(action, { thinkMs: thinkMs, pre: preBox });
-        persist();
+        persist(); if (sumH) persistDayLog(); // the finished hand's record is saved with the state (a reload mid-showdown kept the hand but lost its log)
         await present(snap, sumH, myRun);
         continue;
       }
@@ -599,7 +611,7 @@
       var snapB = betSnapshot();
       if (P.Learn && P.Learn.noteAction) P.Learn.noteAction(game, dec.action); // Learn mode hand review records the public action (nothing when off)
       var summary = CP ? CP.apply(game, dec.action) : game.apply(dec.action);
-      persist();
+      persist(); if (summary) persistDayLog();
       await present(snapB, summary, myRun);
     }
   }
@@ -711,7 +723,19 @@
         (game.sched ? 'start at ' + bl + ' and go up every ' + game.sched.handsPerLevel + ' hands.' : 'are ' + bl + '.'), 'street');
     }
     closeModal(); buildSeats(); render();
-    runId++; loop(runId);
+    runLoop();
+  }
+  /* start (or restart) the table loop; an exception inside it would otherwise leave the table frozen with no way out
+     (and a reload would resume into the same state), so the day is ended cleanly instead */
+  function runLoop() {
+    var my = ++runId;
+    loop(my).catch(function (e) {
+      console.error('JSERROR table loop: ' + (e && e.stack || e));
+      if (my !== runId) return;
+      runId++; humanResolve = null; thinkingSeat = -1; spectating = false;
+      try { if (game && db.current && !db.current.settled) finishDay('table error'); else showSummary(db.current && db.current.result); }
+      catch (e2) { console.error('JSERROR recovery: ' + (e2 && e2.stack || e2)); db.current = null; S.save(db); game = null; showStart('Something went wrong with the last table, so it was closed.'); }
+    });
   }
 
   function finishDay(reason) {
@@ -824,18 +848,18 @@
 
   function showSummary(entry, live) {
     if (!entry) { showStart(); return; }
-    var reasons = { 'busted': 'You busted.', 'won the table': 'You won every chip at the table!', 'ended early': 'You ended the day.', 'day ended': 'The day ended at midnight.', 'midnight': 'The day ended at midnight.' };
+    var reasons = { 'busted': 'You busted.', 'won the table': 'You won every chip at the table!', 'ended early': 'You ended the day.', 'day ended': 'The day ended at midnight.', 'midnight': 'The day ended at midnight.', 'table error': 'Something went wrong at the table, so the day was ended at your current stack.' };
     var bots = game && db.current && db.current.result === entry ? Object.keys(game.bots).map(function (s) { return game.bots[s]; }) : null;
     var isT = entry.format === 'tourney', h;
     if (isT) {
-      var tr = { 'busted': 'You were knocked out in ' + ordinal(entry.place) + ' place.', 'won the tournament': 'You won the tournament!', 'ended early': 'You left the tournament (' + ordinal(entry.place) + ' place).' };
-      h = '<h2>Tournament over · ' + modeLabel(entry.mode) + '</h2><p>' + (tr[entry.reason] || entry.reason) + ' ' + entry.hands + ' hands played.</p>' +
+      var tr = { 'busted': 'You were knocked out in ' + ordinal(entry.place) + ' place.', 'won the tournament': 'You won the tournament!', 'ended early': 'You left the tournament (' + ordinal(entry.place) + ' place).', 'table error': 'Something went wrong at the table, so the tournament was ended (' + ordinal(entry.place) + ' place).' };
+      h = '<h2>Tournament over · ' + modeLabel(entry.mode) + '</h2><p>' + (tr[entry.reason] || entry.reason) + ' ' + entry.hands + (entry.hands === 1 ? ' hand' : ' hands') + ' played.</p>' +
         '<div class="big ' + (entry.result > 0 ? 'pos' : entry.result < 0 ? 'neg' : '') + '">' + ordinal(entry.place) + ' · ' + fmtSigned(entry.result) + '</div>' +
         '<p>Prize ' + fmt(entry.prize || 0) + ' minus the ' + fmt(entry.buyIn || (game && game.tour && game.tour.buyIn) || P.Tourney.CONFIG.buyIn) + ' buy-in. All-time net: <b class="' + (db.netTotal >= 0 ? 'pos' : 'neg') + '">' + fmtSigned(db.netTotal) + '</b></p>';
       var rec = S.tourneyRecord(db);
       h += '<p style="font-size:12px">Tournament record: ' + rec.n + ' played, ' + rec.wins + ' won, ' + rec.top2 + ' in the money, average finish ' + (rec.placeSum / Math.max(1, rec.n)).toFixed(1) + ', net ' + fmtSigned(rec.net) + '.</p>';
     } else {
-      h = '<h2>Day over: ' + esc(entry.date) + ' · ' + modeLabel(entry.mode) + '</h2><p>' + (reasons[entry.reason] || entry.reason) + ' ' + entry.hands + ' hands played.</p>' +
+      h = '<h2>Day over: ' + esc(entry.date) + ' · ' + modeLabel(entry.mode) + '</h2><p>' + (reasons[entry.reason] || entry.reason) + ' ' + entry.hands + (entry.hands === 1 ? ' hand' : ' hands') + ' played.</p>' +
         '<div class="big ' + (entry.result >= 0 ? 'pos' : 'neg') + '">' + fmtSigned(entry.result) + '</div>' +
         '<p>All-time net: <b class="' + (db.netTotal >= 0 ? 'pos' : 'neg') + '">' + fmtSigned(db.netTotal) + '</b></p>';
     }
@@ -861,7 +885,7 @@
     $('btnDlHist').onclick = downloadHistory;
     $('btnNewDay').onclick = function () { runId++; showStart(); };
     if (isT) $('btnNewDay').textContent = 'Play again';
-    if ($('btnWatch')) $('btnWatch').onclick = function () { closeModal(); spectating = true; render(); runId++; loop(runId); };
+    if ($('btnWatch')) $('btnWatch').onclick = function () { closeModal(); spectating = true; render(); runLoop(); };
   }
 
   /* Today's hands, showing only what a player at the table could have seen: your cards, the board, every
@@ -1137,6 +1161,12 @@
     window.onerror = function (msg, src, line) { console.log('JSERROR ' + msg + ' @' + src + ':' + line); };
     if (/[?&]tableopts=1/.test(location.search)) optsOpen = true; // screenshot helper: start screen with the options open
     if (autotest()) return;
+    try { resume(); } catch (e) { // a damaged or incompatible saved table: drop it rather than fail on every load
+      console.error('JSERROR could not restore the saved table: ' + (e && e.stack || e));
+      runId++; game = null; db.current = null; S.save(db); resetUi(null); showStart('Your last table could not be restored, so it was closed. Your all-time net and history are kept.');
+    }
+  }
+  function resume() {
     var cur = db.current;
     if (cur && !cur.settled && cur.game) {
       if (cur.date !== S.today() && cur.format !== 'tourney') {
@@ -1158,7 +1188,7 @@
       lastLogged = game.state.hand ? game.state.hand.actions.length : 0;
       render();
       renderPrevHands();
-      runId++; loop(runId);
+      runLoop();
       return;
     }
     if (cur && cur.settled && cur.game) { game = P.Game.fromJSON(cur.game); resetUi(game.state.hand); render(); }

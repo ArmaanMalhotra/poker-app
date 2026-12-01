@@ -8,15 +8,32 @@
     var d = new Date();
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   }
+  function fresh() { return { netTotal: 0, history: [], current: null, settings: { speed: 1, showMucked: false, sound: false } }; }
+  /* a save from an older version or a damaged one must never brick the app: keep what is usable, default the rest */
   function load() {
+    var db = null;
     try {
       var raw = localStorage.getItem(KEY);
-      if (raw) return JSON.parse(raw);
+      if (raw) db = JSON.parse(raw);
     } catch (e) { console.warn('could not read save', e); }
-    return { netTotal: 0, history: [], current: null, settings: { speed: 1, showMucked: false, sound: false } };
+    if (!db || typeof db !== 'object' || Array.isArray(db)) return fresh();
+    if (typeof db.netTotal !== 'number' || !isFinite(db.netTotal)) db.netTotal = 0;
+    db.history = Array.isArray(db.history) ? db.history.filter(function (e) { return e && typeof e === 'object' && typeof e.result === 'number' && isFinite(e.result); }) : [];
+    if (!db.settings || typeof db.settings !== 'object' || Array.isArray(db.settings)) db.settings = fresh().settings;
+    var sp = db.settings.speed; if (typeof sp !== 'number' || !(sp > 0 && sp <= 5)) db.settings.speed = 1;
+    if (!db.current || typeof db.current !== 'object') db.current = null;
+    return db;
   }
+  /* storage full (mostly old day logs): drop the log archive, then the current day's log, so the game itself is
+     always saved (otherwise a reload would resume from a stale position) */
   function save(db) {
-    try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { console.warn('could not save', e); }
+    var s = JSON.stringify(db);
+    for (var k = 0; k < 3; k++) {
+      try { localStorage.setItem(KEY, s); return true; } catch (e) {
+        if (k === 0) { try { localStorage.removeItem(ARCH_KEY); } catch (e2) {} } else if (k === 1) { try { localStorage.removeItem(LOG_KEY); } catch (e3) {} } else console.warn('could not save', e);
+      }
+    }
+    return false;
   }
   /* stack to settle at */
   function humanSettleStack(gameJSON) {
@@ -53,7 +70,7 @@
   }
 
   /* ---- activity logs (training data). Current day: one key, rewritten after each hand. Archive: last few days. */
-  var LOG_KEY = 'pokerPractice.dayLog', ARCH_KEY = 'pokerPractice.logArchive', ARCH_DAYS = 5;
+  var LOG_KEY = 'pokerPractice.dayLog', ARCH_KEY = 'pokerPractice.logArchive', ARCH_DAYS = 5, ARCH_MAX_CHARS = 1500000;
   function saveDayLog(seed, hands) {
     try { localStorage.setItem(LOG_KEY, JSON.stringify({ seed: seed, hands: hands })); }
     catch (e) { // storage full: keep the most recent half
@@ -61,15 +78,18 @@
     }
   }
   function loadDayLog(seed) {
-    try { var o = JSON.parse(localStorage.getItem(LOG_KEY) || 'null'); if (o && o.seed === seed) return o.hands || []; } catch (e) {}
+    try { var o = JSON.parse(localStorage.getItem(LOG_KEY) || 'null'); if (o && o.seed === seed && Array.isArray(o.hands)) return o.hands; } catch (e) {}
     return [];
   }
   function clearDayLog() { try { localStorage.removeItem(LOG_KEY); } catch (e) {} }
-  function archivedLogs() { try { return JSON.parse(localStorage.getItem(ARCH_KEY) || '[]'); } catch (e) { return []; } }
+  function archivedLogs() { try { var a = JSON.parse(localStorage.getItem(ARCH_KEY) || '[]'); return Array.isArray(a) ? a.filter(function (r) { return r && typeof r === 'object'; }) : []; } catch (e) { return []; } }
   function archiveDayLog(rec) {
     var arr = archivedLogs();
     arr.push(rec);
     while (arr.length > ARCH_DAYS) arr.shift();
+    // keep the archive well under the ~5M-character localStorage quota so the game save always fits
+    while (arr.length > 1 && JSON.stringify(arr).length > ARCH_MAX_CHARS) arr.shift();
+    if (JSON.stringify(arr).length > ARCH_MAX_CHARS) { try { localStorage.removeItem(ARCH_KEY); } catch (e) {} return; }
     while (arr.length) {
       try { localStorage.setItem(ARCH_KEY, JSON.stringify(arr)); return; } catch (e) { arr.shift(); }
     }
