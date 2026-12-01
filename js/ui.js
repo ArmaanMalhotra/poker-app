@@ -148,6 +148,7 @@
     renderChips(st, h);
     $('btnLearn').classList.toggle('on', !!db.settings.learn);
     if (P.Learn) P.Learn.render();
+    if (P.Rating) P.Rating.render(game, ui);
     traceRender();
   }
 
@@ -558,6 +559,7 @@
           thinkMs = Math.max(0, Date.now() - t0 - (pausedTotal() - p0));
         }
         if (P.Learn && P.Learn.noteAction) P.Learn.noteAction(game, action); // Learn mode hand review: graded / recorded before the action is applied
+        if (P.Rating) P.Rating.noteAction(game, action); // decision rating (js/rating.js): graded before the action is applied
         var snap = betSnapshot();
         // Elite observation solves of this action run off the main thread first (js/ai/compute.js)
         if (CP) { await CP.prefetchApply(game, action, { alive: function () { return myRun === runId; } }); if (myRun !== runId) return; }
