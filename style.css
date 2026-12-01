@@ -311,3 +311,6 @@ body.learning .layout { grid-template-columns: 340px 1fr 300px; }
 .learn .lrev-narrow { display: none; }
 @media (max-width: 1250px) { .learn .lrev-narrow { display: block; padding: 6px 0; border-bottom: 1px solid var(--line); } }
 .learn .rv > summary::before { display: none; }
+
+/* ---------- optional features (js/features.js) ---------- */
+.sethead { margin: 16px 0 0; font-size: 12px; text-transform: uppercase; letter-spacing: .7px; color: var(--muted); }

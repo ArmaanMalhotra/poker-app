@@ -84,6 +84,15 @@
     } catch (e) { console.warn('download failed', e); }
   }
 
+  /* small side stores of their own (feature data: rating, starred hands, drill), kept out of the main save */
+  function getJSON(key, dflt) {
+    try { var raw = localStorage.getItem(key); if (raw) return JSON.parse(raw); } catch (e) { console.warn('could not read', key, e); }
+    return dflt;
+  }
+  function setJSON(key, val) {
+    try { localStorage.setItem(key, JSON.stringify(val)); return true; } catch (e) { console.warn('could not save', key, e); return false; }
+  }
+
   /* lifetime tournament record from the history */
   function tourneyRecord(db) {
     var r = { n: 0, wins: 0, top2: 0, placeSum: 0, net: 0 };
@@ -92,5 +101,5 @@
   }
 
   P.Storage = { tourneyRecord: tourneyRecord, saveDayLog: saveDayLog, loadDayLog: loadDayLog, clearDayLog: clearDayLog, archivedLogs: archivedLogs,
-    archiveDayLog: archiveDayLog, downloadJSON: downloadJSON, KEY: KEY, today: today, load: load, save: save, settle: settle, humanSettleStack: humanSettleStack };
+    archiveDayLog: archiveDayLog, downloadJSON: downloadJSON, getJSON: getJSON, setJSON: setJSON, KEY: KEY, today: today, load: load, save: save, settle: settle, humanSettleStack: humanSettleStack };
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));

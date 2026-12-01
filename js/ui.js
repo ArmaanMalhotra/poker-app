@@ -938,6 +938,14 @@
     S.downloadJSON({ format: 'practice-table-history-v1', netTotal: db.netTotal, days: db.history, logs: S.archivedLogs() }, 'poker-history-' + S.today() + '.json');
   }
 
+  /* Settings → New features: one switch per optional feature (js/features.js) */
+  function featureRows() {
+    var list = P.FeatureFlags ? P.FeatureFlags.list() : [];
+    if (!list.length) return '';
+    return '<h3 class="sethead">New features</h3>' + list.map(function (f) {
+      return '<div class="setrow"><span>' + esc(f.label) + '</span><input type="checkbox" data-feature="' + f.id + '"' + (P.Features[f.id] ? ' checked' : '') + '></div>';
+    }).join('');
+  }
   function showSettings() {
     var sp = speed();
     var h = '<h2>Settings</h2>' +
@@ -946,14 +954,20 @@
       '<div class="setrow"><span>Training: show folded/mucked bot hands after each hand</span><input type="checkbox" id="setMucked"' + (db.settings.showMucked ? ' checked' : '') + '></div>' +
       '<div class="setrow"><span>Share anonymous hand histories to help improve the bots (no names or personal data)</span><input type="checkbox" id="setShare"' + (db.settings.shareLogs !== false ? ' checked' : '') + '></div>' +
       '<div class="setrow"><span>Erase all history and all-time net</span><button id="setReset" class="warn">Reset</button></div>' +
+      featureRows() +
       '<div class="row-btns"><button id="btnClose">Done</button></div>';
     openModal(h);
     $('setSpeed').onchange = function () { db.settings.speed = parseFloat(this.value); S.save(db); };
     $('setMucked').onchange = function () { db.settings.showMucked = this.checked; S.save(db); render(); };
     $('setShare').onchange = function () { db.settings.shareLogs = this.checked; S.save(db); };
+    Array.prototype.forEach.call(document.querySelectorAll('[data-feature]'), function (el) {
+      el.onchange = function () { P.FeatureFlags.set(db.settings, el.getAttribute('data-feature'), el.checked); S.save(db); render(); renderPrevHands(); };
+    });
     $('setReset').onclick = function () {
       if (!confirm('Erase all history, the all-time net and the current day?')) return;
-      runId++; humanResolve = null; thinkingSeat = -1; localStorage.removeItem(S.KEY); db = S.load(); game = null; showStart();
+      runId++; humanResolve = null; thinkingSeat = -1; localStorage.removeItem(S.KEY); db = S.load(); game = null;
+      if (P.FeatureFlags) P.FeatureFlags.apply(db.settings);
+      showStart();
     };
     $('btnClose').onclick = function () {
       closeModal();
@@ -1109,6 +1123,7 @@
   function init() {
     db = S.load();
     if (!db.settings) db.settings = { speed: 1, showMucked: false };
+    if (P.FeatureFlags) P.FeatureFlags.apply(db.settings);
     bind(); buildSeats();
     if (window.ResizeObserver) new ResizeObserver(function () { fitSeats(); }).observe($('table'));
     window.onerror = function (msg, src, line) { console.log('JSERROR ' + msg + ' @' + src + ':' + line); };
@@ -1141,6 +1156,11 @@
     if (cur && cur.settled && cur.game) { game = P.Game.fromJSON(cur.game); resetUi(game.state.hand); render(); }
     showStart();
   }
+
+  /* for the optional feature modules (js/features.js): shared helpers and read-only access to the current game */
+  P.UI = { esc: esc, fmt: fmt, fmtSigned: fmtSigned, cardHTML: cardHTML, prettyCard: prettyCard, handDetail: handDetail,
+    openModal: openModal, closeModal: closeModal, showHands: showHands,
+    game: function () { return game; }, ui: function () { return ui; }, settings: function () { return db.settings; }, save: function () { S.save(db); } };
 
   document.addEventListener('DOMContentLoaded', init);
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));
