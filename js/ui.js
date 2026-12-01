@@ -101,8 +101,15 @@
   function fitSeats() {
     var t = $('table'), w = t.clientWidth || 980, n = layoutN || 5;
     var ss = n >= 8 ? Math.min(0.86, 0.93 * w / 980) : n >= 6 ? Math.min(1, Math.max(0.8, 0.95 * w / 900)) : Math.min(1, Math.max(0.85, w / 900));
+    if (w < 600) ss = Math.min(ss, Math.max(0.68, w / 560)); // phones: smaller seats so the side seats fit
     t.style.setProperty('--ss', ss.toFixed(3));
     t.style.setProperty('--ssh', Math.min(1, n >= 8 ? ss * 1.2 : ss).toFixed(3)); // your own seat has room to stay larger
+    // keep every seat plate inside the table box (on narrow screens the side seats used to hang off the edge)
+    var half = 100 * (n >= 8 ? 156 : 170) * ss / 2 / w;
+    for (var i = 0; i < n; i++) {
+      var el = document.getElementById('seat' + i);
+      if (el && layout.seat[i]) el.style.left = Math.max(half, Math.min(100 - half, layout.seat[i][0])).toFixed(2) + '%';
+    }
   }
 
   function render() {
@@ -392,6 +399,7 @@
     else if (type === 'call') a = { type: L.toCall === 0 ? 'check' : 'call' };
     else { if (!L.canRaise) return; a = { type: 'raise', to: raiseTo }; }
     var r = humanResolve; humanResolve = null; r(a);
+    renderControls(); // buttons go idle at once (an Elite table can take a moment before the action shows)
   }
 
   /* ---------------------------------------------------------------- log */
@@ -838,13 +846,13 @@
     var isT = entry.format === 'tourney', h;
     if (isT) {
       var tr = { 'busted': 'You were knocked out in ' + ordinal(entry.place) + ' place.', 'won the tournament': 'You won the tournament!', 'ended early': 'You left the tournament (' + ordinal(entry.place) + ' place).', 'table error': 'Something went wrong at the table, so the tournament was ended (' + ordinal(entry.place) + ' place).' };
-      h = '<h2>Tournament over · ' + modeLabel(entry.mode) + '</h2><p>' + (tr[entry.reason] || entry.reason) + ' ' + entry.hands + ' hands played.</p>' +
+      h = '<h2>Tournament over · ' + modeLabel(entry.mode) + '</h2><p>' + (tr[entry.reason] || entry.reason) + ' ' + entry.hands + (entry.hands === 1 ? ' hand' : ' hands') + ' played.</p>' +
         '<div class="big ' + (entry.result > 0 ? 'pos' : entry.result < 0 ? 'neg' : '') + '">' + ordinal(entry.place) + ' · ' + fmtSigned(entry.result) + '</div>' +
         '<p>Prize ' + fmt(entry.prize || 0) + ' minus the ' + fmt(entry.buyIn || (game && game.tour && game.tour.buyIn) || P.Tourney.CONFIG.buyIn) + ' buy-in. All-time net: <b class="' + (db.netTotal >= 0 ? 'pos' : 'neg') + '">' + fmtSigned(db.netTotal) + '</b></p>';
       var rec = S.tourneyRecord(db);
       h += '<p style="font-size:12px">Tournament record: ' + rec.n + ' played, ' + rec.wins + ' won, ' + rec.top2 + ' in the money, average finish ' + (rec.placeSum / Math.max(1, rec.n)).toFixed(1) + ', net ' + fmtSigned(rec.net) + '.</p>';
     } else {
-      h = '<h2>Day over: ' + esc(entry.date) + ' · ' + modeLabel(entry.mode) + '</h2><p>' + (reasons[entry.reason] || entry.reason) + ' ' + entry.hands + ' hands played.</p>' +
+      h = '<h2>Day over: ' + esc(entry.date) + ' · ' + modeLabel(entry.mode) + '</h2><p>' + (reasons[entry.reason] || entry.reason) + ' ' + entry.hands + (entry.hands === 1 ? ' hand' : ' hands') + ' played.</p>' +
         '<div class="big ' + (entry.result >= 0 ? 'pos' : 'neg') + '">' + fmtSigned(entry.result) + '</div>' +
         '<p>All-time net: <b class="' + (db.netTotal >= 0 ? 'pos' : 'neg') + '">' + fmtSigned(db.netTotal) + '</b></p>';
     }

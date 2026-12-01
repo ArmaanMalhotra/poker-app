@@ -311,3 +311,24 @@ body.learning .layout { grid-template-columns: 340px 1fr 300px; }
 .learn .lrev-narrow { display: none; }
 @media (max-width: 1250px) { .learn .lrev-narrow { display: block; padding: 6px 0; border-bottom: 1px solid var(--line); } }
 .learn .rv > summary::before { display: none; }
+
+/* phones: a taller table so the seats have room, smaller board cards, no keyboard hints, and a 16px raise input
+   (iOS Safari zooms the page into any focused input under 16px) */
+@media (max-width: 600px) {
+  .table { aspect-ratio: 1.2; }
+  .felt { inset: 11% 4%; }
+  .board .card { width: 36px; height: 52px; }
+  .board .card .r, .board .card .s { font-size: 16px; }
+  .slider input[type=number] { font-size: 16px; }
+  kbd { display: none; }
+}
+/* phones / narrow tablets with Learner mode on: stack the panel under the table (the 300px side column left the
+   table a few dozen pixels wide) */
+@media (max-width: 760px) {
+  body.learning .layout { grid-template-columns: 1fr; }
+  body.learning .learn { order: 2; max-height: 80vh; }
+}
+/* iOS Safari: vh is the viewport with the toolbars hidden, so a 90vh modal could end under the bottom toolbar */
+@supports (height: 100dvh) { .modalbox { max-height: 90dvh; } }
+/* touch: quick repeated taps on the action buttons / presets must not trigger double-tap zoom */
+button, .presets button, input[type=range] { touch-action: manipulation; }
