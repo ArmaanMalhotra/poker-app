@@ -156,6 +156,7 @@
     $('btnLearn').classList.toggle('on', !!db.settings.learn);
     if (P.Learn) P.Learn.render();
     if (P.Rating) P.Rating.render(game, ui);
+    if (P.LeakReport) P.LeakReport.render(game, ui);
     traceRender();
   }
 
@@ -878,10 +879,12 @@
     });
     h += '</div><div class="row-btns">';
     if (live && game && game.liveCount() > 1 && game.state.seats[HUMAN].busted) h += '<button id="btnWatch" class="ghost">Watch the bots finish</button>';
+    if (P.LeakReport && P.Features.leakReport) h += '<button id="btnLeaks" class="ghost">Leak report</button>';
     h += '<button id="btnDlDay" class="ghost">Download today\'s hands</button><button id="btnDlHist" class="ghost">Download all history</button>';
     h += '<button id="btnNewDay">Start a new day</button></div>';
     openModal(h);
     $('btnDlDay').onclick = function () { downloadDayLog(entry); };
+    if ($('btnLeaks')) $('btnLeaks').onclick = function () { P.LeakReport.open(function () { showSummary(entry, live); }); };
     $('btnDlHist').onclick = downloadHistory;
     $('btnNewDay').onclick = function () { runId++; showStart(); };
     if (isT) $('btnNewDay').textContent = 'Play again';

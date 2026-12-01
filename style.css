@@ -447,3 +447,40 @@ button, .presets button, input[type=range] { touch-action: manipulation; }
   body.learning .tablewrap { order: -1; }
   body.learning .learn { max-height: none; }
 }
+
+/* leak report (js/leakreport.js) */
+.leakline { display: block; margin-top: 4px; text-align: left; }
+.lkgrades { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 10px 0; }
+.lkg { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 6px; text-align: center; border-top: 3px solid var(--line); }
+.lkg b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+.lkg span { font-size: 12px; color: var(--muted); }
+.lkg.perfect { border-top-color: var(--green); } .lkg.ok { border-top-color: #9fc3d6; } .lkg.mistake { border-top-color: var(--gold); } .lkg.blunder { border-top-color: var(--red); }
+.lkg.blunder b { color: #f08a84; } .lkg.mistake b { color: var(--gold); }
+.lkstats { display: flex; gap: 22px; flex-wrap: wrap; margin: 4px 0 6px; }
+.lkstats div { display: flex; flex-direction: column; }
+.lkstats b { font-size: 17px; font-variant-numeric: tabular-nums; }
+.lkstats span { font-size: 12px; color: var(--muted); }
+.lkleaks { margin: 6px 0; padding-left: 20px; display: grid; gap: 8px; }
+.lkleaks li { font-size: 13.5px; }
+.lkhead { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.lktip { color: #c9d6cf; font-size: 13px; line-height: 1.45; margin-top: 2px; }
+.lktrend { display: grid; gap: 4px; }
+.lkday { display: grid; grid-template-columns: 46px 1fr 40px 130px; gap: 8px; align-items: center; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.lkdate { color: var(--muted); }
+.lkbar { height: 8px; background: #22332c; border-radius: 4px; overflow: hidden; }
+.lkbar i { display: block; height: 100%; background: var(--gold); border-radius: 4px; }
+.lknum.muted { font-size: 11.5px; }
+@media (max-width: 520px) { .lkgrades { grid-template-columns: repeat(2, 1fr); } .lkday { grid-template-columns: 40px 1fr 34px; } .lkday .lknum.muted { display: none; } }
+
+/* mistakes deck (js/deck.js) */
+.learn .lhead .ldeck { font-size: 12px; color: var(--muted); }
+.learn .lhead .ldeck:hover { color: var(--gold); }
+.dkspot { align-items: flex-start; }
+.dkcol { display: flex; flex-direction: column; gap: 8px; }
+.dkboard .card { transform: scale(.86); transform-origin: left top; margin-right: -6px; }
+.dkmeta { font-size: 11.5px; margin-top: 6px; }
+.dractions.dk3 { grid-template-columns: repeat(3, 1fr); }
+@media (max-width: 520px) { .dractions.dk3 { grid-template-columns: 1fr; } }
+.learn .lhead .ldrill, .learn .lhead .ldeck { white-space: nowrap; }
+.learn .lhead:has(.ldeck:not(.hidden)) { gap: 4px; }
+.learn .lhead:has(.ldeck:not(.hidden)) .ldrill, .learn .lhead .ldeck { font-size: 11.5px; padding: 2px 5px; }

@@ -3,14 +3,16 @@
    page and changes no behaviour. A feature's own module must be loaded for its toggle to appear. */
 (function (P) {
   'use strict';
-  P.Features = { pushFold: true, rating: true, historyTools: true };
+  P.Features = { pushFold: true, rating: true, historyTools: true, leakReport: true, mistakesDeck: true };
 
   var DEFAULTS = {}, listeners = [];
   Object.keys(P.Features).forEach(function (k) { DEFAULTS[k] = P.Features[k]; });
   var LIST = [
     { id: 'pushFold', module: 'Trainer', label: 'Push/fold trainer: a quick shove-or-fold drill (from Learn mode and the start screen)' },
     { id: 'rating', module: 'Rating', label: 'Decision rating and streaks: a rating per difficulty, from the quality of your decisions' },
-    { id: 'historyTools', module: 'HandTools', label: 'Hand history tools: star hands, filter and sort Previous hands' }
+    { id: 'historyTools', module: 'HandTools', label: 'Hand history tools: star hands, filter and sort Previous hands' },
+    { id: 'leakReport', module: 'LeakReport', label: 'Leak report: today\'s decisions graded Perfect / OK / Mistake / Blunder, with your biggest leaks' },
+    { id: 'mistakesDeck', module: 'Deck', label: 'Mistakes deck: a quiz of your own mistakes that come back until you get them right twice (from Learn mode)' }
   ];
 
   P.FeatureFlags = {

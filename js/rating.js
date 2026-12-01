@@ -56,14 +56,20 @@
     return state;
   }
   /* before each of your actions is applied (ui.js loop) */
+  /* other features that want the same per-decision grade (leak report, mistakes deck): { on: fn() -> bool, note: fn(g, act, d) }.
+     The grade is computed once and shared; with none of them on (and the rating off) nothing is graded. */
+  var listeners = [];
+  function onGrade(l) { listeners.push(l); }
   function noteAction(g, act) {
-    if (!P.Features.rating || !P.Learn || !P.Learn._grade) return;
-    var h = g.state.hand;
-    try {
-      var d = P.Learn._grade(g, act);
+    var others = listeners.filter(function (l) { try { return l.on(); } catch (e) { return false; } });
+    if ((!P.Features.rating && !others.length) || !P.Learn || !P.Learn._grade) return;
+    var h = g.state.hand, d;
+    try { d = P.Learn._grade(g, act); } catch (e) { console.warn('rating grade', e); return; }
+    if (P.Features.rating) {
       if (!pending || pending.id !== h.id) pending = { id: h.id, tier: g.mode, ds: [] };
       pending.ds.push({ street: d.street, did: d.did, best: d.best, ok: d.ok, sev: d.sev });
-    } catch (e) { console.warn('rating grade', e); }
+    }
+    others.forEach(function (l) { try { l.note(g, act, d); } catch (e) { console.warn('grade listener', e); } });
   }
   /* every render: rate the hand once its result has been shown, keep the panel line current */
   function render(g, ui) {
@@ -101,5 +107,5 @@
   }
 
   P.Rating = { START: START, DIFFICULTY: DIFFICULTY, counts: counts, handOutcome: handOutcome, expected: expected, update: update, blank: blank,
-    noteAction: noteAction, render: render };
+    noteAction: noteAction, onGrade: onGrade, render: render };
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));
