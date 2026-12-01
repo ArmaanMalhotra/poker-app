@@ -191,4 +191,61 @@ if (tryLoad('js/leakreport.js')) (function () {
   }
 })();
 
+/* mistakes deck: Leitner scheduling, cap, snapshots (own cards and public info only) */
+if (tryLoad('js/deck.js')) (function () {
+  if (typeof console === 'undefined') globalThis.console = { warn: function () { print('WARN ' + Array.prototype.map.call(arguments, function (x) { return x && x.stack ? x + ' ' + x.stack : x; }).join(' ')); }, log: print };
+  var D = P.Deck, dk = D.blank();
+  function card(k, cost) { return { key: k, cost: cost === undefined ? 1 : cost }; }
+  D._add(dk, card('a')); D._add(dk, card('b')); D._add(dk, card('c'));
+  ok(!D._add(dk, card('a')) && dk.cards.length === 3, 'no duplicates');
+  ok(D._next(dk).key === 'a', 'oldest due card first');
+  ok(D._answer(dk, 'a', true) === 'up' && D._next(dk).key === 'b', 'right once: box 2, later');
+  ok(D._answer(dk, 'b', false) === 'again', 'wrong: back to box 1');
+  var order = [];
+  for (var i = 0; i < 8; i++) { var c = D._next(dk); order.push(c.key); D._answer(dk, c.key, c.key !== 'c'); }
+  ok(order[0] === 'c' && dk.cards.every(function (x) { return x.key === 'c'; }) && dk.mastered === 2, 'right twice leaves the deck; a missed card keeps coming back: ' + order.join(''));
+  // the missed card comes back sooner than a card answered right once
+  var d2 = D.blank(); ['x', 'y', 'z', 'w'].forEach(function (k) { D._add(d2, card(k)); });
+  D._answer(d2, 'x', true); D._answer(d2, 'y', false);
+  var y = d2.cards.filter(function (q) { return q.key === 'y'; })[0], x = d2.cards.filter(function (q) { return q.key === 'x'; })[0];
+  ok(y.due < x.due && y.box === 0 && x.box === 1, 'wrong comes back sooner than right');
+  ok(D._next(d2, 'z').key !== 'z', 'skip the card just shown');
+  // two rights must be in a row
+  var d3 = D.blank(); D._add(d3, card('q')); D._answer(d3, 'q', true); D._answer(d3, 'q', false); ok(D._answer(d3, 'q', true) === 'up' && d3.cards.length === 1, 'a miss resets the boxes');
+  // cap: the cheapest mistake goes when full
+  var d4 = D.blank();
+  for (i = 0; i < D.MAX + 5; i++) D._add(d4, card('k' + i, i === 50 ? 0.6 : 1 + i / 1000));
+  ok(d4.cards.length === D.MAX && !d4.cards.some(function (q) { return q.key === 'k50'; }) && d4.cards.some(function (q) { return q.key === 'k' + (D.MAX + 4); }), 'capped at ' + D.MAX + ', cheapest dropped');
+  // live: real hands through the shared grade hook -> snapshots with no hidden cards
+  if (P.Game && P.LeakReport && P.LeakReport._settle && globalThis.localStorage) {
+    var rf = P.Features.rating, lf = P.Features.leakReport; P.Features.rating = false; P.Features.leakReport = false; P.Features.mistakesDeck = true;
+    var leaked = 0, nSnap = 0, bad = 0;
+    var g = new P.Game({ mode: 'intermediate', seed: 33, humanSeat: 0 });
+    while (g.liveCount() > 1 && g.state.handNo < 30 && !g.state.seats[0].busted) {
+      g.startHand();
+      var others = []; g.state.hand.holes.forEach(function (hc, i) { if (i !== 0 && hc) others.push(hc[0] + '.' + hc[1], hc[1] + '.' + hc[0]); });
+      while (!g.state.hand.done) {
+        if (g.isHumanTurn()) {
+          var Lg = P.Engine.legal(g.state), a = rnd() < 0.3 && Lg.canRaise ? { type: 'raise', to: Lg.maxTo } : { type: Lg.toCall > 0 && rnd() < 0.5 ? 'fold' : 'call' };
+          P.Rating.noteAction(g, a); g.apply(a);
+        } else g.apply(g.decideBot().action);
+      }
+      var before = D.count();
+      P.LeakReport._settle(g, null);
+      var raw = globalThis.localStorage.getItem('pokerPractice.deck') || '';
+      others.forEach(function (x) { if (D.count() > before && raw.indexOf('[' + x.replace('.', ',') + ']') >= 0) leaked++; });
+    }
+    var saved = JSON.parse(globalThis.localStorage.getItem('pokerPractice.deck') || '{"cards":[]}').cards;
+    saved.forEach(function (c) {
+      nSnap++;
+      if (!(c.hole.length === 2 && c.sit.length && c.play && c.ans !== c.did && c.grade >= 2 && c.cost >= 0.5 && ['fold', 'pass', 'aggr'].indexOf(c.ans) >= 0)) bad++;
+      if (JSON.stringify(c).indexOf('holes') >= 0) leaked++;
+    });
+    ok(nSnap > 0 && !bad, 'deck snapshots: ' + nSnap + ' cards, ' + bad + ' malformed');
+    ok(!leaked, 'no opponent hole cards in the snapshots');
+    if (saved[0]) print('deck sample: ' + saved[0].sit.join(' · ') + ' | you: ' + saved[0].you + ' | expert: ' + saved[0].play);
+    P.Features.rating = rf; P.Features.leakReport = lf;
+  }
+})();
+
 print(fails ? fails + ' of ' + checks + ' checks FAILED' : 'all ' + checks + ' checks passed');

@@ -471,3 +471,16 @@ button, .presets button, input[type=range] { touch-action: manipulation; }
 .lkbar i { display: block; height: 100%; background: var(--gold); border-radius: 4px; }
 .lknum.muted { font-size: 11.5px; }
 @media (max-width: 520px) { .lkgrades { grid-template-columns: repeat(2, 1fr); } .lkday { grid-template-columns: 40px 1fr 34px; } .lkday .lknum.muted { display: none; } }
+
+/* mistakes deck (js/deck.js) */
+.learn .lhead .ldeck { font-size: 12px; color: var(--muted); }
+.learn .lhead .ldeck:hover { color: var(--gold); }
+.dkspot { align-items: flex-start; }
+.dkcol { display: flex; flex-direction: column; gap: 8px; }
+.dkboard .card { transform: scale(.86); transform-origin: left top; margin-right: -6px; }
+.dkmeta { font-size: 11.5px; margin-top: 6px; }
+.dractions.dk3 { grid-template-columns: repeat(3, 1fr); }
+@media (max-width: 520px) { .dractions.dk3 { grid-template-columns: 1fr; } }
+.learn .lhead .ldrill, .learn .lhead .ldeck { white-space: nowrap; }
+.learn .lhead:has(.ldeck:not(.hidden)) { gap: 4px; }
+.learn .lhead:has(.ldeck:not(.hidden)) .ldrill, .learn .lhead .ldeck { font-size: 11.5px; padding: 2px 5px; }
