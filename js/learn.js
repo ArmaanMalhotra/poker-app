@@ -453,12 +453,12 @@
     function verdict(best, ok, sev, why) { D.best = best; D.ok = ok; D.sev = Math.max(0, sev || 0); D.why = why; return D; }
     function priced(v) { v.evShown = true; return v; } // sev is a real EV estimate here (pot odds), not just a ranking weight
     var wp = winPot(st, L), need = L.toCall > 0 ? L.toCall / (wp + L.toCall) : 0, evCall = (eq * (wp + L.toCall) - L.toCall) / bb;
-    var eqTxt = 'Your equity against their likely hands was <b>' + pct(eq) + '</b>';
+    var eqTxt = 'Your chance of winning against the hands they were likely to hold was <b>' + pct(eq) + '</b>';
     if (street === 0 && !facingAllIn) {
       var c = pfChart(st, h, me, hole, opps), rec = c.rec, aggr = did === 'raise';
       if (rec === 'check' || rec === 'raise-ok') return verdict(rec === 'check' ? 'check' : 'raise', did !== 'fold', did === 'fold' ? 0.5 : 0, c.txt + (did === 'fold' ? ' Folding when you can check for free is never right.' : ''));
       if (rec === 'borderline' || rec === 'close') return verdict(did, true, 0, c.txt);
-      if (rec === 'fold') return verdict('fold', did === 'fold', did === 'fold' ? 0 : aggr ? 1.2 : 0.7, c.txt + (did === 'fold' ? '' : ' Playing hands outside the chart costs a little every time, and it adds up.'));
+      if (rec === 'fold') return verdict('fold', did === 'fold', did === 'fold' ? 0 : aggr ? 1.2 : 0.7, c.txt + (did === 'fold' ? '' : ' Playing hands that are too weak for your seat costs a little every time, and it adds up.'));
       if (rec === 'open' || rec === 'jam') return verdict(rec === 'jam' ? 'jam' : 'raise', aggr, did === 'fold' ? 1 : aggr ? 0 : 0.4, c.txt + (did === 'call' ? ' Limping lets the big blind in cheaply and gives up the initiative; raise instead.' : ''));
       if (rec === '3bet') return verdict('raise', did !== 'fold', did === 'fold' ? 1.5 : 0, c.txt + (did === 'call' ? ' Calling is fine too, but a 3-bet wins more with a hand this strong.' : ''));
       return verdict('call', did !== 'fold', did === 'fold' ? 0.8 : 0, c.txt + (did === 'raise' ? ' A 3-bet with it is a mix-up some good players use; calling is the standard play.' : '')); // rec === 'call'
@@ -606,7 +606,7 @@
     var V = VTAG[r.verdict] || VTAG.good, bad = V[0] === 'bad';
     var head = '<div class="rvh"><span class="rvmark ' + V[0] + '">' + V[1] + '</span><b>' + STREET_T[r.street] + '</b>' + (r.street > 0 ? ' <span class="rvboard">' + r.board.map(card).join('') + '</span>' : '') +
       ' <span class="rvtag ' + V[0] + '">' + V[2] + (bad ? costTxt(r.cost) : '') + (r.est ? ' · estimate' : '') + '</span></div>';
-    var cmp = '<div class="rvcmp"><div><span class="rvl">You</span>' + esc(r.you) + '</div><div class="rvexp' + (r.same ? ' same' : '') + '"><span class="rvl">Expert</span><b>' + esc(r.play) + '</b>' + (r.mix ? ' <span class="rvmixn">' + esc(r.mix) + '</span>' : '') + '</div></div>';
+    var cmp = '<div class="rvcmp"><div><span class="rvl">You</span>' + esc(r.you) + '</div><div class="rvexp' + (r.same ? ' same' : '') + '"><span class="rvl">Correct play</span><b>' + esc(r.play) + '</b>' + (r.mix ? ' <span class="rvmixn">' + esc(r.mix) + '</span>' : '') + '</div></div>';
     if (!full) return '<div class="rvitem">' + head + cmp + '<div class="rvwhy">' + esc(r.why) + '</div></div>';
     return '<div class="rvrow ' + V[0] + '">' + head + (r.sit.length ? '<div class="rvsit">' + r.sit.map(esc).join(' <i>·</i> ') + '</div>' : '') + cmp +
       (r.why ? '<div class="rvwhy">' + esc(r.why) + '</div>' : '') + (r.theory ? '<div class="rvtheory"><span>Theory</span>' + esc(r.theory) + '</div>' : '') +
@@ -621,9 +621,9 @@
     if (!X) return '<div class="rvmodal"><div class="rvmtop"><h2>Hand review</h2><button class="ghost rvclose" data-close-review title="Close (Esc)">×</button></div><p>No decisions of yours to review in that hand.</p></div>';
     var R = X.R;
     return '<div class="rvmodal" data-rev="' + id + '"><div class="rvmtop"><h2>Hand #' + (R.handNo || '') + ' review' + (R.hole ? ' <span class="rvhole">' + R.hole.map(card).join('') + '</span>' : '') + '</h2><button class="ghost rvclose" data-close-review title="Close (Esc)">×</button></div>' +
-      '<div class="rvtake ' + (X.pending ? 'wait' : X.ok ? 'ok' : 'bad') + '">' + (X.pending ? '<span class="rvspin"></span>The engine is analysing this hand; quick estimates for now. ' : '') + esc(X.B.takeaway) + '</div>' +
+      '<div class="rvtake ' + (X.pending ? 'wait' : X.ok ? 'ok' : 'bad') + '">' + (X.pending ? '<span class="rvspin"></span>Still working out this hand; quick estimates for now. ' : '') + esc(X.B.takeaway) + '</div>' +
       '<div class="rvrows">' + X.B.rows.map(function (r) { return rowHtml(r, true); }).join('') + '</div>' + hadHtml(R) +
-      '<div class="rvfoot">The expert line is the Elite engine’s play from what you could see when you acted: your cards, the board, the betting and the stacks. Nobody’s hidden cards and none of the later cards are used. Costs are average bb given up against the engine’s best play; differences under about 0.25bb + 3% of the pot count as close.</div></div>';
+      '<div class="rvfoot">Based only on what you could see when you acted; costs are the average bb lost against the correct play.</div></div>';
   }
   var modalRev = -1, modalHtml = '';
   function openReview(id) {
@@ -657,11 +657,11 @@
     if (b.className !== cls) b.className = cls;
     var lbl = R.pending ? 'Analysing last hand…' : 'Review last hand';
     var l = b.querySelector('.rbl'); if (l && l.textContent !== lbl) l.textContent = lbl;
-    b.title = R.pending ? 'The engine is reviewing your last hand (quick estimates are ready)' : (X && !X.ok ? 'Your last hand has a lesson in it: see the expert line' : 'See the expert line for your last hand');
+    b.title = R.pending ? 'Still reviewing your last hand (quick estimates are ready)' : (X && !X.ok ? 'Your last hand has a lesson in it: see the correct play' : 'See the correct play for your last hand');
   }
   /* the sidebar / narrow-screen summary: the takeaway and a button for the full review */
   function reviewHtml() {
-    if (lastReviewId < 0) return '<div class="rvempty">After each hand, press <b>Review last hand</b> (top right of the table) for the expert line.</div>';
+    if (lastReviewId < 0) return '<div class="rvempty">After each hand, press <b>Review last hand</b> (top right of the table) to see the correct play.</div>';
     var X = reviewData(lastReviewId);
     if (!X) return '<div class="rvempty">You were not dealt in last hand.</div>';
     return '<details class="rv ' + (X.pending ? 'wait' : X.ok ? 'good' : 'bad') + '" data-id="rev-' + lastReviewId + '"' + (openSet['rev-' + lastReviewId] ? ' open' : '') + '><summary><span class="rvic">' + (X.pending ? '…' : X.ok ? '✓' : '!') + '</span>' + esc(X.pending ? 'Reviewing your decisions…' : X.B.takeaway.split('. ')[0].replace(/\.$/, '') + '.') + '</summary><div class="rvbody">' +

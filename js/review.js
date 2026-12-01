@@ -140,49 +140,49 @@
   function mixNote(D, F, main) {
     if (!D.mix || !D.mix.length) return '';
     var m = null, others = [];
-    D.mix.forEach(function (x) { var t = playText(x.kind, x.to, F); if (t === main) m = (m || 0) + x.p; else if (x.p >= 0.12) others.push(low(t).replace(/^go all-in \((.*)\)$/, 'go all-in for $1') + ' (' + pct(x.p) + ')'); });
+    D.mix.forEach(function (x) { var t = playText(x.kind, x.to, F); if (t === main) m = (m || 0) + x.p; else if (x.p >= 0.12) others.push(low(t).replace(/^go all-in \((.*)\)$/, 'go all-in for $1') + ' ' + pct(x.p) + ' of the time'); });
     if (!others.length) return '';
-    if ((m === null || m < 0.3) && D.verdict === 'size') return 'the best size if you bet; the engine mostly plays ' + others.slice(0, 2).join(' or ');
-    if (m === null || m < 0.3) return 'a less common choice: the engine mostly plays ' + others.slice(0, 2).join(' or ');
-    return (m >= 0.6 ? 'usually (' + pct(m) + '); sometimes ' : 'about ' + pct(m) + ' of the time; otherwise ') + others.slice(0, 2).join(' or ');
+    if ((m === null || m < 0.3) && D.verdict === 'size') return 'is the best size for this, but more often the right play is to ' + others.slice(0, 2).join(', or ');
+    if (m === null || m < 0.3) return 'is fine, but more often the right play is to ' + others.slice(0, 2).join(', or ');
+    return (m >= 0.6 ? 'usually (' + pct(m) + ' of the time); sometimes ' : 'about ' + pct(m) + ' of the time; otherwise ') + others.slice(0, 2).join(', or ');
   }
 
   /* ------------------------------------------------------------------ one idea behind the play */
   function theory(F, k, did, verdict, eq, size) {
-    var bb = F.bb, h = F.h, need = pct(F.need);
-    var potOdds = 'Pot odds: you call ' + bbn(F.callBB) + 'bb to win ' + bbn(F.need > 0 ? F.callBB / F.need : 0) + 'bb (the pot after your call), so the call breaks even if you win ' + need + ' of the time. Call when your hand wins more often than that against the hands they play this way; fold when it does not.';
-    if (did === 'fold' && F.L.toCall === 0) return 'Free cards: when nobody has bet you can check, which costs nothing. Folding then throws away your chance to win the pot for free.';
+    var h = F.h, need = pct(F.need), win = bbn(F.need > 0 ? F.callBB / F.need : 0), call = bbn(F.callBB);
+    var potOdds = 'Pot odds: you put in ' + call + 'bb for a chance at a ' + win + 'bb pot (everything in the middle once you call). Do that 100 times and you break even if you win ' + need + ' of them, because the pots you win pay for the calls you lose. So the question is never "am I ahead?" but "do I win at least ' + need + ' of the time against the hands they play like this?" If yes, call; if not, fold, even with a decent-looking hand.';
+    if (did === 'fold' && F.L.toCall === 0) return 'Free cards: when nobody has bet, checking costs nothing and keeps you in the hand. Folding instead throws away every chance to win the pot, whether by improving on later cards or by everyone else checking too. Never fold when you can check for free.';
     var icm = F.T && F.T.paid > 0 && !F.T.inMoney && (F.T.bubble || F.bf >= 1.15);
     if (icm && (F.facingAllIn || k === 'allin' || did === 'allin' || (did === 'call' && F.callBB >= 0.3 * F.myBB)))
-      return 'Bubble pressure (ICM): in a tournament your chips are worth prize money, and busting before the money costs more than doubling up gains. Here losing an all-in hurts about ' + F.bf.toFixed(1) + 'x as much as winning one helps, so call all-ins only with strong hands, while going all-in yourself puts that same pressure on the others.';
+      return 'Bubble pressure (ICM): in a tournament your chips stand for prize money, and they are not all worth the same. Busting just before the paid places costs you your whole shot at a prize, while doubling up only adds a little to it. Here losing an all-in hurts about ' + F.bf.toFixed(1) + 'x as much as winning one helps, so you need a clearly stronger hand to call an all-in than in a cash game. The flip side: when you are the one going all-in, the others feel the same pressure and fold more.';
     if (h.street === 0) {
       if (F.facingAllIn) return potOdds;
-      if (F.myBB <= 12 && h.raises === 0) return k === 'allin' ? 'Jam or fold: with about ' + bbn(F.myBB) + 'bb a normal raise uses a big part of your stack, so going all-in is often best. Everyone folding wins you the blinds (fold equity), and you never have to fold after putting chips in.'
-        : k === 'fold' ? 'Short-stack patience: with about ' + bbn(F.myBB) + 'bb, waiting for a hand that does well all-in beats spending chips on a raise you might have to give up.'
-          : 'Short-stack raising: even with about ' + bbn(F.myBB) + 'bb a small raise can be best. It risks little to win the blinds and you can still call if someone goes all-in over the top.';
+      if (F.myBB <= 12 && h.raises === 0) return k === 'allin' ? 'Jam or fold: with about ' + bbn(F.myBB) + 'bb, a normal raise to 2-2.5bb already uses a fifth of your stack, and if someone goes all-in over it you are stuck. Going all-in yourself wins the blinds and antes whenever everyone folds (that is "fold equity"), and when you are called you still win a good share of the time. It also means you never have to fold after putting chips in.'
+        : k === 'fold' ? 'Short-stack patience: with about ' + bbn(F.myBB) + 'bb every chip matters. Weak hands lose the most when they get called, so it is better to wait a few hands for one that does well all-in. The blinds cost you only about 1.5bb per round, so you can afford to be picky.'
+          : 'Short-stack raising: even with about ' + bbn(F.myBB) + 'bb, a small raise can beat going all-in. It risks less to win the same blinds, and if someone goes all-in over the top you usually still have a good enough hand to call.';
       var shortBehind = F.short.filter(function (x) { return x.behind && x.bb <= 12; });
-      if (h.raises === 0 && shortBehind.length && k !== 'fold') return 'Short stacks behind: ' + shortBehind[0].name + ' has only ' + bbn(shortBehind[0].bb) + 'bb and will often go all-in over a raise. Raise hands that are happy to call that all-in, and steal less with the weakest ones.';
-      if (h.raises === 1 && F.callers >= 1) return k === 'raise' || k === 'allin' ? 'Squeeze: after a raise and a call, a re-raise puts both players under pressure. The caller rarely has a premium hand (most would have re-raised), so the pot is often yours right away. Make it bigger than usual: about 3x the raise in position (4x out of position) plus one more raise per caller.'
-        : 'More players, stronger hands: with a raise and a call in front of you, someone is more likely to have you beaten, so continue with fewer hands even though the price is better.';
-      if (h.raises === 0 && F.limpers && F.L.toCall > 0) return k === 'raise' || k === 'allin' ? 'Isolation raise: players who limp (just call) usually hold weak or speculative hands. A raise of about 3-4bb plus 1bb per limper often wins the pot right away, or gets you heads-up with the betting lead.'
-        : 'Limped pots: when others limp, calling behind is cheap but leaves you playing a multiway pot with a weak hand. Strong players raise good hands and fold most of the rest.';
-      if (h.raises === 0 && F.pos === 'BTN/SB') return 'Heads-up button: you post the small blind, but after the flop you act last on every street. That edge lets you play most hands; raising wins the blinds right away whenever the big blind folds.';
-      if (h.raises === 0 && F.isSB && F.nOpp === 1) return 'Small blind vs big blind: only one player is left to beat, so you can play many hands, but you will act first after the flop. Raising wins the blinds right away whenever the big blind folds.';
-      if (h.raises === 0 && F.L.toCall === 0) return 'Free flop: after limps the big blind can see the flop for nothing. Raise only hands that are clearly ahead of what the limpers hold; otherwise take the free card.';
-      if (h.raises === 0) return 'Position: the fewer players left to act after you, the less likely one of them has a better hand. That is why you open more hands from the cutoff and button than from early seats.';
-      if (F.isBB && (k === 'call' || k === 'fold' || did === 'call' || did === 'fold')) return 'Big-blind discount: you already have 1bb in the pot, so calling is cheaper for you than for anyone else (you need ' + need + '). That lets you defend many hands, especially against small raises.';
-      if (k === 'raise' || k === 'allin') return 'Value re-raise: with a hand that is ahead of their range, re-raising builds a bigger pot while you are ahead. Standard size: about 3x their raise in position, 4x out of position.';
-      return 'Calling a raise: the hand must play well after the flop against a range that is stronger than average. Suited and connected hands and pairs do; weak offsuit hands do not.';
+      if (h.raises === 0 && shortBehind.length && k !== 'fold') return 'Short stacks behind: ' + shortBehind[0].name + ' has only ' + bbn(shortBehind[0].bb) + 'bb, so they are looking for a spot to go all-in, and a raise from you is exactly that spot. Raise hands you would be happy to call an all-in with, and steal less often with the weakest ones, because their all-in takes away your chance to see a flop.';
+      if (h.raises === 1 && F.callers >= 1) return k === 'raise' || k === 'allin' ? 'Squeeze: after one player raises and another just calls, a big re-raise puts both of them in a tough spot. The caller rarely has a great hand (with one they would usually have re-raised), and the raiser has to worry about two players, so the pot is often yours right away. Make it bigger than a normal re-raise: about 3x the raise, 4x if you act first after the flop, plus one more raise for each caller.'
+        : 'More players, stronger hands: with a raise and a call in front of you, the chance that someone holds a strong hand goes up. The price to call looks cheaper because the pot is bigger, but you will often be up against two decent hands. Continue only with hands that can make something strong, like pairs and suited connected cards, and fold the rest.';
+      if (h.raises === 0 && F.limpers && F.L.toCall > 0) return k === 'raise' || k === 'allin' ? 'Isolation raise: players who limp (just call the big blind) usually have weak or so-so hands; with a strong one they would have raised. A raise to about 3-4bb plus 1bb for each limper often wins the pot right away, and otherwise gets you heads-up against one weaker hand with the lead in the betting.'
+        : 'Limped pots: when others just call the big blind, calling behind them is cheap, but you end up in a pot with several players and a weak hand, where someone usually has something better. Strong players raise their good hands to thin the field and fold most of the rest.';
+      if (h.raises === 0 && F.pos === 'BTN/SB') return 'Heads-up button: you post the small blind, but after the flop you act last on every round of betting. Acting last means you see what your opponent does before you decide, which wins you more pots and saves you money. That edge is big enough that you should play most hands, and raising wins the blinds right away whenever the big blind folds.';
+      if (h.raises === 0 && F.isSB && F.nOpp === 1) return 'Small blind vs big blind: only one player is left to beat, so you can play lots of hands. The catch is that you act first after the flop, which makes your hand harder to play, so raising to win the blinds right away (rather than just calling) is usually best.';
+      if (h.raises === 0 && F.L.toCall === 0) return 'Free flop: when everyone just calls, the big blind can see the flop without adding anything. Raise only with hands that are clearly better than what callers usually hold, otherwise take the free look and decide after the flop.';
+      if (h.raises === 0) return 'Position: every player still to act after you might hold a strong hand, so the more of them there are, the stronger your hand needs to be to raise. From early seats a good player raises only about the top 15% of hands; from the button, with only the blinds left, it is closer to 45%. Acting last after the flop is a further advantage: you see what the others do before you decide.';
+      if (F.isBB && (k === 'call' || k === 'fold' || did === 'call' || did === 'fold')) return 'Big-blind discount: you already have 1bb in the pot, so calling costs you less than anyone else and you only need to win ' + need + ' of the time. That is why the big blind can defend with many more hands than other seats, especially against small raises. The exceptions are weak hands that rarely make a good pair, which lose money even at a discount.';
+      if (k === 'raise' || k === 'allin') return 'Re-raising for value: when your hand is ahead of most hands they would raise with, re-raising builds a bigger pot while you are the favourite. It also forces weaker hands to fold or pay more. Standard size: about 3x their raise if you act last after the flop, 4x if you act first.';
+      return 'Calling a raise: the raiser usually has a better-than-average hand, so to call you need one that can win after the flop: pairs that can make three of a kind, and suited or connected cards that make flushes and straights. Weak unsuited hands like K4 or Q6 make second-best pairs that cost you money.';
     }
-    if (size) return size === 'bigger' ? 'Bet sizing: when worse hands will still call, bigger bets make them pay more. Big bets suit very strong hands (and some bluffs); small bets suit many medium hands.'
-      : 'Bet sizing: a smaller bet often gets the same folds and the same calls from worse hands, and it loses less when a better hand calls. Small bets work best on dry boards.';
+    if (size) return size === 'bigger' ? 'Bet sizing: when worse hands will still call, a bigger bet makes them pay more each time. Big bets suit very strong hands, and the bluffs you mix in with them; small bets suit medium hands that want a cheap call from something worse.'
+      : 'Bet sizing: a small bet often gets the same folds from weak hands and the same calls from slightly worse ones as a big bet, and it loses less when a better hand calls. Small bets work best on boards where few hands improved, because there is less to protect against.';
     if (F.L.toCall > 0 && (k === 'fold' || k === 'call' || did === 'fold' || did === 'call')) return potOdds;
-    if (F.spr !== null && F.spr < 1.5 && (k === 'bet' || k === 'raise' || k === 'allin')) return 'Stack-to-pot ratio (SPR ' + F.spr.toFixed(1) + '): with less than about one and a half pots left behind, a strong hand should get the money in now; there is no room to fold later anyway.';
-    if (F.nOpp >= 2) return 'Multiway pots: with ' + F.nOpp + ' opponents someone usually has a piece of the board, so bluff less, and bet your strong hands for value.';
+    if (F.spr !== null && F.spr < 1.5 && (k === 'bet' || k === 'raise' || k === 'allin')) return 'Little left behind: you have only about ' + F.spr.toFixed(1) + 'x the pot left in your stack. With so little left you will not fold a good hand later anyway, so get the chips in now while worse hands still pay, rather than checking and letting them see the next card for free.';
+    if (F.nOpp >= 2) return 'Multiway pots: with ' + F.nOpp + ' opponents, someone usually has a piece of the board, so bluffs work far less often. Bet your strong hands to get paid, check most medium ones, and save bluffs for heads-up pots.';
     var wet = F.tex && !F.tex.dry && !F.tex.paired;
-    if ((k === 'bet' || k === 'raise' || k === 'allin') && (eq === null || eq >= 0.5)) return 'Value betting: bet when worse hands will call; if you check, they pay nothing.' + (wet && F.street < 3 ? ' On a wet board the bet also protects you: it makes draws pay to see the next card.' : '');
-    if (k === 'bet' || k === 'raise' || k === 'allin') return 'Fold equity: a bet wins in two ways, when they fold now or when you improve. Good bluffs have some chance to improve (draws) or hold cards that make their strong hands less likely (blockers).';
-    if (k === 'check') return 'Pot control: medium hands win most often at showdown when the pot stays small. Check those; bet your strongest hands and your best bluffs.';
+    if ((k === 'bet' || k === 'raise' || k === 'allin') && (eq === null || eq >= 0.5)) return 'Value betting: when you are likely ahead, bet so that worse hands pay you; if you check, they pay nothing. Ask "which worse hands will call?" If there are enough of them, bet.' + (wet && F.street < 3 ? ' On a board with flush or straight draws the bet also protects you: draws have to pay to see the next card instead of getting it free.' : '');
+    if (k === 'bet' || k === 'raise' || k === 'allin') return 'Bluffing and fold equity: a bet wins in two ways, when they fold right away or when you improve on a later card. The best bluffs are hands that cannot win by checking but can still improve, like draws. A bet with nothing and no draw needs them to fold a lot to pay off.';
+    if (k === 'check') return 'Pot control: medium hands, like a weak pair, win often when the pot stays small but lose a lot when it gets big, because only better hands keep calling big bets. Check those, and save your bets for strong hands and good bluffs.';
     return '';
   }
 
@@ -212,7 +212,7 @@
       }
       if (d && r.verdict === 'good' && fam(k) !== fam(did)) r.verdict = 'close'; // fine, but the expert line is another play
       why = d ? strip(d.whyHtml) : '';
-      r.estNote = pending ? 'Quick estimate: the engine is still analysing this hand.' : F.street > 0 && F.nOpp >= 3 ? 'Estimate: the engine does not solve pots with 4 or more players, so this uses your equity against their likely hands and standard sizes.' : 'Estimate: the engine had no answer for this spot, so this uses the quick check and standard sizes.';
+      r.estNote = pending ? 'Quick estimate: the full analysis of this hand is still running.' : F.street > 0 && F.nOpp >= 3 ? 'Estimate: pots with 4 or more players are not fully solved, so this uses your chance of winning and standard bet sizes.' : 'Estimate: this spot is not fully solved, so this uses a quick check and standard bet sizes.';
     }
     r.play = play; r.kind = k; r.why = why;
     r.theory = theory(F, k, did, r.verdict, eq, size);
@@ -244,7 +244,7 @@
     });
     if (!worst) {
       var cl = null; rows.forEach(function (r) { if (r.verdict === 'close' && !r.same && !cl) cl = r; });
-      return 'Well played: your decisions match what an expert would do.' + (cl ? ' Closest spot: ' + STREET_IN[cl.street] + ', where the expert slightly prefers to ' + low(cl.play) + '.' : '');
+      return 'Well played: your decisions match the correct play.' + (cl ? ' Closest spot: ' + STREET_IN[cl.street] + ', where it is slightly better to ' + low(cl.play) + '.' : '');
     }
     var r = worst.r, gain = r.cost !== null && r.cost >= 0.05 ? ' (worth about ' + bbn(r.cost) + 'bb on average)' : '';
     var rest = r.you.replace(/^(Call all-in|Go all-in|3-bet \(re-raise\)|4-bet|Re-raise|Raise|Call|Bet|Check|Fold)\s*/, '');

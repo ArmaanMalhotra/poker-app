@@ -117,7 +117,7 @@
       h += '<div class="dractions dk3"><button class="act fold" data-dk="fold">Fold <kbd>F</kbd></button><button class="act call" data-dk="pass">' + lb.pass + ' <kbd>C</kbd></button>' +
         (lb.aggr ? '<button class="act raise" data-dk="aggr">' + lb.aggr + ' <kbd>R</kbd></button>' : '') + '</div>';
     } else {
-      var title = res.right ? '✓ Right: ' + c.play : '✗ Expert play: ' + c.play;
+      var title = res.right ? '✓ Right: ' + c.play : '✗ Correct play: ' + c.play;
       var after = res.out === 'mastered' ? ' <span class="drrec">Right twice: it leaves the deck</span>' : res.out === 'up' ? ' <span class="drev">one more right and it leaves the deck</span>' : ' <span class="drev">it comes back soon</span>';
       h += '<div class="drres ' + (res.right ? 'right' : 'wrong') + '"><b>' + U.esc(title) + '</b>' + after +
         (c.mix ? '<div class="muted">' + U.esc(c.mix) + '</div>' : '') +

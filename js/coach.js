@@ -378,21 +378,21 @@
     var behind = pb > 0 ? ' with ' + pb + ' player' + (pb > 1 ? 's' : '') + ' still to act behind you' : '';
     var who = F.aggName || 'the raiser', pfam = D.famP;
     if (D.verdict === 'close' && D.bestKind && D.bestKind !== D.did && !(D.bestKind === 'call' && D.did === 'check')) {
-      sub = 'Close: the chart prefers to ' + ({ fold: 'fold', check: 'check', call: 'call', raise: 'raise', allin: 'go all-in' })[D.bestKind] + ' with ' + label + ', but ' + (D.loss !== undefined && D.loss > 0.05 ? 'your play gives up only about ' + D.loss.toFixed(1) + 'bb' : 'by its own numbers your play does about as well') + ', so either is fine.';
-      if (spot.facingAllIn) sub += ' Calling ' + bbs(L.toCall, bb) + ' all-in needs about ' + pct(F.need) + ' equity' + (spot.bf > 1.02 ? ' (more with these payouts: bubble factor ' + spot.bf.toFixed(2) + ')' : '') + '.';
+      sub = 'Close: the best play is usually to ' + ({ fold: 'fold', check: 'check', call: 'call', raise: 'raise', allin: 'go all-in' })[D.bestKind] + ' with ' + label + ', but ' + (D.loss !== undefined && D.loss > 0.05 ? 'your play gives up only about ' + D.loss.toFixed(1) + 'bb' : 'by its own numbers your play does about as well') + ', so either is fine.';
+      if (spot.facingAllIn) sub += ' Calling ' + bbs(L.toCall, bb) + ' all-in only pays if you win at least ' + pct(F.need) + ' of the time' + (spot.bf > 1.02 ? ' (more with these payouts: bubble factor ' + spot.bf.toFixed(2) + ')' : '') + '.';
     } else if (spot.facingAllIn) {
-      sub = 'Calling ' + bbs(L.toCall, bb) + ' all-in needs about ' + pct(F.need) + ' equity against ' + who + '\'s jamming range' + (spot.bf > 1.02 ? ', more with these payouts: a lost all-in costs ' + spot.bf.toFixed(2) + 'x what a won one gains' : '') + '. ' +
+      sub = 'Calling ' + bbs(L.toCall, bb) + ' all-in only pays if you win at least ' + pct(F.need) + ' of the time against the hands ' + who + ' goes all-in with' + (spot.bf > 1.02 ? ', more with these payouts: a lost all-in costs ' + spot.bf.toFixed(2) + 'x what a won one gains' : '') + '. ' +
         (ok ? (D.did === 'fold' ? label + ' does not have that often enough: folding is fine.' : label + ' does well enough against it: calling is fine.') : bk === 'fold' ? label + ' is not strong enough against that range.' : label + ' is strong enough to call.');
     } else if (!raised && L.toCall === 0) { // the big blind's option after limps
       sub = ok ? (D.did === 'check' ? 'Nobody raised, so you see the flop for free; ' + label + ' is not strong enough to raise the limpers.' : label + ' is strong enough to raise the limpers.') : bk === 'check' ? 'Raising ' + label + ' here mostly gets called by better hands or folds out worse ones: take the free flop.' : label + ' is strong enough to raise the limpers and play a bigger pot.';
     } else if (!raised) {
       if (ok && D.did === 'fold') sub = label + ' is too weak to play from ' + (F.pos || 'here') + behind + '.';
-      else if (ok && D.did === 'call') sub = pfam.pass >= 0.1 ? (me === h.sbSeat || /SB/.test(F.pos) ? 'Completing the small blind (calling the extra half blind) with ' + label + ' is part of the chart here: the big blind still has to act, but you get a cheap look at the flop.' : 'Limping with ' + label + ' is part of the chart mix here.') : 'Close: the chart prefers ' + D.best + ', but limping costs little here.';
+      else if (ok && D.did === 'call') sub = pfam.pass >= 0.1 ? (me === h.sbSeat || /SB/.test(F.pos) ? 'Completing the small blind (calling the extra half blind) with ' + label + ' is a fine play here: the big blind still has to act, but you get a cheap look at the flop.' : 'Limping with ' + label + ' is a reasonable play here.') : 'Close: ' + D.best + ' is slightly better, but limping costs little here.';
       else if (ok) sub = label + ' is a profitable ' + (D.did === 'allin' ? 'shove' : 'open') + ' from ' + (F.pos || 'here') + behind + '.';
       else if (bk === 'fold') sub = label + ' loses money played from ' + (F.pos || 'here') + behind + '; folding costs nothing.';
-      else if (D.did === 'call' && pfam.pass < 0.1) sub = 'Limping (just calling) is not in the chart here: ' + label + ' is a raise.';
-      else if (D.verdict === 'size') sub = 'Raising is right; the chart opens to ' + bbs(spot.myTo, bb) + (D.size && D.size.bigger ? ': a bigger raise wins the blinds more often and builds a pot with a good hand' : ': a smaller raise risks less and still wins the blinds as often') + '.';
-      else sub = label + ' wins more than it costs to play from ' + (F.pos || 'here') + ': ' + (D.did === 'fold' ? 'folding gives that up' : 'the chart plays it as ' + D.best) + '.';
+      else if (D.did === 'call' && pfam.pass < 0.1) sub = 'Limping (just calling) is a weak play here: ' + label + ' is a raise.';
+      else if (D.verdict === 'size') sub = 'Raising is right, and the best size is ' + bbs(spot.myTo, bb) + (D.size && D.size.bigger ? ': a bigger raise wins the blinds more often and builds a pot with a good hand' : ': a smaller raise risks less and still wins the blinds as often') + '.';
+      else sub = label + ' wins more than it costs to play from ' + (F.pos || 'here') + ': ' + (D.did === 'fold' ? 'folding gives that up' : 'the right play is to ' + D.best) + '.';
       if (F.effBB <= 12) sub += ' At ' + bbn(F.effBB) + 'bb deep it is close to jam-or-fold.';
     } else {
       var lvl = h.raises === 1 ? 'raise' : h.raises === 2 ? '3-bet' : '4-bet';
@@ -400,8 +400,8 @@
       if (ok) sub = D.did === 'fold' ? label + ' does not do well enough against ' + who + '\'s ' + lvl + ': folding is fine.' : D.did === 'call' ? label + ' is good enough to call ' + who + '\'s ' + lvl + (isBB ? ', helped by the big blind discount' : '') + '.' : label + ' is strong enough to re-raise ' + who + '\'s ' + lvl + '.';
       else if (bk === 'fold') sub = 'Against ' + who + '\'s ' + lvl + ' ' + label + ' does not do well enough to continue' + (isBB ? ', even with the big blind discount' : '') + '.';
       else if (bk === 'raise' || bk === 'allin') sub = label + ' is strong enough to re-raise ' + who + '\'s ' + lvl + (bk === 'allin' ? ' all-in' : '') + ' for value.';
-      else if (D.verdict === 'size') sub = 'Re-raising is right; the chart makes it ' + bbs(spot.myTo, bb) + '.';
-      else sub = label + ' is good enough to continue against ' + who + '\'s range, but ' + (D.did === 'fold' ? 'not to fold' : 'as a call, not a re-raise') + '.';
+      else if (D.verdict === 'size') sub = 'Re-raising is right, and the best size is ' + bbs(spot.myTo, bb) + '.';
+      else sub = label + ' is good enough to continue against the hands ' + who + ' raises with, but ' + (D.did === 'fold' ? 'not to fold' : 'as a call, not a re-raise') + '.';
     }
     if (spot.model && D.ev && bk) {
       var bestM = null; Object.keys(spot.model).forEach(function (t) { if (bestM === null || spot.model[t] > spot.model[bestM]) bestM = t; });
@@ -413,26 +413,27 @@
   function yours(hd) { return /^(just|only)/.test(hd) ? 'your hand (' + hd + ')' : 'your ' + hd.replace(/^(a|an|the) /, ''); }
   /* why an action is right here, from the engine's point of view (k: fold | check | call | bet | raise | allin) */
   function explain(F, k, L, D) {
-    var eqs = F.eq !== null ? 'about ' + pct(F.eq) : 'a share I could not estimate', vs = F.n === 1 ? F.name + '\'s likely hands' : 'their likely hands';
-    var price = L.toCall > 0 ? 'calling ' + bbs(L.toCall, F.bb) + ' needs ' + pct(F.need) + ' equity' : '', tend = F.tend ? '; ' + F.tend : '';
+    var eqs = F.eq !== null ? 'about a ' + pct(F.eq) + ' chance to win' : 'an unknown chance to win', vs = F.n === 1 ? F.name + '\'s likely hands' : 'their likely hands';
+    var price = L.toCall > 0 ? 'calling ' + bbs(L.toCall, F.bb) + ' only pays if you win at least ' + pct(F.need) + ' of the time' : '', tend = F.tend ? '; ' + F.tend : '';
     var tex = F.tex ? 'this ' + F.tex + ' board' : 'this board', wet = F.tex === 'wet' || F.tex === 'very wet' || F.tex === 'monotone' || F.tex === 'flush-possible', draw = /draw|gutshot/.test(F.hand);
     var eq = F.eq === null ? 0.45 : F.eq;
     var later = F.street < 3 ? (F.ip ? 'in position, with cards to come' : 'with cards to come') : '';
-    if (k === 'fold') return F.eq !== null && F.eq >= F.need ? cap(price) + ' and ' + yours(F.hand) + ' has ' + eqs + ' against ' + vs + ' right now, but ' + (F.ip === false ? 'out of position ' : '') + 'it rarely gets to see the showdown with that share: bets on later streets push it out' + tend + '.'
+    if (k === 'fold') return F.eq !== null && F.eq >= F.need ? cap(price) + ' and ' + yours(F.hand) + ' has ' + eqs + ' against ' + vs + ' right now, but ' + (F.ip === false ? 'out of position ' : '') + 'it rarely gets to the end of the hand: bets on later cards usually force you to fold' + tend + '.'
       : cap(price) + ', but against ' + vs + ' ' + yours(F.hand) + ' has only ' + eqs + tend + '.';
     if (k === 'call') return (F.eq !== null && F.eq < F.need && later ? cap(price) + ' on pot odds alone and ' + yours(F.hand) + ' has ' + eqs + ' now, but ' + later + ' it wins enough later (improving, or catching bluffs) to call'
-      : F.eq !== null && F.eq < F.need ? cap(price) + '; against the range estimate ' + yours(F.hand) + ' has ' + eqs + ', but in the engine\'s solve ' + (F.n === 1 ? F.name + ' bets' : 'they bet') + ' enough bluffs here for the call to pay'
+      : F.eq !== null && F.eq < F.need ? cap(price) + '; ' + yours(F.hand) + ' has ' + eqs + ', but ' + (F.n === 1 ? F.name + ' bluffs' : 'they bluff') + ' often enough here for the call to pay'
       : 'The price is right: ' + price + ', and ' + yours(F.hand) + ' has ' + eqs + ' against ' + vs) + tend + '.' +
       (eq >= 0.6 && L.canRaise ? ' Calling keeps ' + (F.n === 1 ? F.name + '\'s' : 'their') + ' bluffs and weaker hands in.' : '');
     if (k === 'check') {
       if (eq >= 0.62) return wet ? 'Strong hand (' + F.hand + ', ' + eqs + '), but a bet here mostly folds out the hands you beat and gets called by the few that beat you or draw well; checking keeps ' + (F.n === 1 ? F.name + '\'s' : 'their') + ' bluffs and weaker hands in' + tend + '.'
         : 'Strong hand (' + F.hand + ', ' + eqs + '), but on ' + tex + ' few of ' + vs + ' can call a bet; checking lets them bluff or catch up (slow-playing)' + tend + '.';
-      if (eq >= 0.33) return 'Medium strength (' + F.hand + ', ' + eqs + '): a bet mostly gets called by better hands and folds out worse ones, so checking keeps the pot small and your showdown value.';
+      if (eq >= 0.33) return 'Medium strength (' + F.hand + ', ' + eqs + '): a bet mostly gets called by better hands and folds out worse ones, so checking keeps the pot small while your hand can still win at the end.';
       return 'Not much to bet with (' + F.hand + ', ' + eqs + ')' + (F.n > 1 ? ' and ' + F.n + ' opponents: someone usually has something' : F.tend && /rarely folds/.test(F.tend) ? ', and ' + F.tend : ': ' + vs + ' hold enough to call') + '. Check and give up unless you improve.';
     }
     var verb = k === 'allin' ? 'go all-in' : L.toCall > 0 ? 'raise' : 'bet';
     if (eq >= 0.55) return cap(yours(F.hand)) + ' is ahead of most of ' + vs + ' (' + eqs + '): ' + verb + ' so worse hands pay you' + (wet && F.street < 3 ? ' and draws pay to see the next card' : '') + (F.spr !== null && F.spr < 1.5 ? '; with so little behind, get the chips in now' : '') + '.';
-    if (eq < 0.38) return cap(yours(F.hand)) + ' rarely wins at showdown (' + eqs + '), so it does best as a ' + (draw && F.street < 3 ? 'semi-bluff: the bet can win the pot now and you can still improve' : 'bluff: it wins when ' + (F.n === 1 ? F.name + ' folds' : 'they fold')) + (F.tend && /folds to bets/.test(F.tend) ? ', and ' + F.tend : '') + '.';
+    if (eq < 0.38) return cap(yours(F.hand)) + ' rarely wins if the hand is played to the end (' + eqs + '), so it does best as a ' + (draw && F.street < 3 ? 'semi-bluff: the bet can win the pot now and you can still improve' : 'bluff: it wins when ' + (F.n === 1 ? F.name + ' folds' : 'they fold')) + (F.tend && /folds to bets/.test(F.tend) ? ', and ' + F.tend : '') + '.';
+    if (F.street >= 3) return 'With ' + F.hand + ' (' + eqs + ') a ' + (L.toCall > 0 ? 'raise' : 'bet') + (k === 'allin' ? ' all-in' : '') + ' gets paid: enough of ' + vs + ' are worse hands that will call, and checking lets them see the end of the hand for free.';
     return 'With ' + F.hand + ' (' + eqs + ') a ' + (L.toCall > 0 ? 'raise' : 'bet') + (k === 'allin' ? ' all-in' : '') + ' protects your hand: on ' + tex + ' many of ' + vs + ' can still outdraw you, and some worse hands call.';
   }
   function reasonPost(F, s, spot, D, L, acts, pr, evb, best, fb) {
@@ -440,11 +441,11 @@
     var uk = kindWord(acts[spot.user], L, F.street), out;
     if (D.verdict === 'size') {
       out = (L.toCall > 0 ? 'Raising' : 'Betting') + ' was right, but ' + (D.size.bigger ? 'bigger is better here: the hands that call a small bet mostly call a bigger one too' + ((F.tex === 'wet' || F.tex === 'very wet') && F.street < 3 ? ', and it charges the draws' : '') + (F.spr !== null && F.spr < 4 && !/^all-in/.test(D.size.best) ? '; with ' + bbn(F.spr) + 'x the pot behind it also sets up an all-in' : '')
-        : 'a smaller bet does the same job for less: what folds to the big bet folds to a small one too, and you lose less when a better hand calls') + '. The engine liked ' + D.size.best + '.';
+        : 'a smaller bet does the same job for less: what folds to the big bet folds to a small one too, and you lose less when a better hand calls') + '. The best size was ' + D.size.best + '.';
     } else if (D.verdict === 'good') out = explain(F, uk === 'check' || uk === 'call' || uk === 'fold' ? uk : uk, L, D);
-    else if (D.verdict === 'close') out = 'Close spot: the engine ' + (D.userP >= 0.05 ? 'mixes ' + D.best + ' and ' + (uk === 'allin' ? 'all-in' : uk) : 'prefers ' + D.best) + (D.loss !== undefined && D.loss > 0.05 ? ', but your play gives up only about ' + D.loss.toFixed(1) + 'bb' : ', and your play does about as well') + ', so either is fine. ' + explain(F, D.bestKind, L, D);
+    else if (D.verdict === 'close') out = 'Close spot: ' + (D.userP >= 0.05 ? 'both ' + D.best + ' and ' + (uk === 'allin' ? 'all-in' : uk) + ' are reasonable' : D.best + ' is slightly better') + (D.loss !== undefined && D.loss > 0.05 ? ', but your play gives up only about ' + D.loss.toFixed(1) + 'bb' : ', and your play does about as well') + ', so either is fine. ' + explain(F, D.bestKind, L, D);
     else out = explain(F, D.bestKind, L, D);
-    if (D.size && D.size.show && D.verdict !== 'size' && D.size.tag !== 'about right' && D.verdict !== 'mistake') out += ' Your size was ' + D.size.tag + ': the engine liked ' + D.size.best + '.';
+    if (D.size && D.size.show && D.verdict !== 'size' && D.size.tag !== 'about right' && D.verdict !== 'mistake') out += ' Your size was ' + D.size.tag + ': the best size was ' + D.size.best + '.';
     return out;
   }
 
