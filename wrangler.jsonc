@@ -1,0 +1,18 @@
+// Cloudflare Workers config, used by Workers Builds (Git-connected deploys) - see HOSTING.md.
+// "name" must equal the Worker's name in the Cloudflare dashboard, or the build fails.
+{
+  "name": "practice-table",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-11-01",
+  // Runs inside Cloudflare's build image before every deploy (plain bash, no node packages).
+  "build": { "command": "bash build.sh" },
+  "assets": {
+    "directory": "./dist/practice-table",
+    "binding": "ASSETS"
+  },
+  // No "id": on the first deploy wrangler creates the KV namespace itself and keeps it linked afterwards.
+  "kv_namespaces": [
+    { "binding": "DAYLOGS" }
+  ],
+  "observability": { "enabled": true }
+}
