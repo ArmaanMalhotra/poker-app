@@ -285,6 +285,13 @@
     return { rand: mcRand, range: mcRange, randShares: shares(mcRand), rangeShares: shares(mcRange), ranges: ranges };
   }
 
+  /* the pot you can actually win when calling: chips other players bet this street beyond what you can match (facing an
+     all-in bigger than your stack) go to a side pot or back to them */
+  function winPot(st, L) {
+    var h = st.hand, me = L.seat, cap = h.p[me].bet + L.toCall, x = 0;
+    for (var i = 0; i < h.p.length; i++) if (i !== me) x += Math.max(0, h.p[i].bet - cap);
+    return L.pot - x;
+  }
   function sectionEquity(x, ec) {
     var st = x.st, h = x.h, bb = st.bb, L = En.legal(st), me = api.HUMAN;
     var eqR = ec.range.eq, eqRand = ec.rand.eq;
@@ -293,7 +300,7 @@
     var facing = L && L.seat === me && L.toCall > 0;
     var d = x.board.length >= 3 && x.board.length < 5 ? Eq.draws(x.hole, x.board) : null;
     if (facing) {
-      var need = L.toCall / (L.pot + L.toCall);
+      var need = L.toCall / (winPot(st, L) + L.toCall);
       var verdict = eqR >= need + 0.04 ? 'Calling is profitable on pot odds alone.' : eqR >= need - 0.03 ? 'Close spot: implied odds, position and reads decide it.' : 'You are not getting the right price; fold unless you expect to win a lot more later.';
       out += '<div class="lcallout">Facing ' + money(L.toCall) + ': you need <b>' + pct(need) + '</b> equity. ' + verdict + '</div>';
       var betSize = L.toCall, potBefore = L.pot - L.toCall;
@@ -445,7 +452,7 @@
     D.what = 'You ' + what + (L.toCall > 0 && did !== 'call' ? ' facing ' + money(L.toCall) : '') + ' with ' + money(L.pot) + ' in the pot.';
     function verdict(best, ok, sev, why) { D.best = best; D.ok = ok; D.sev = Math.max(0, sev || 0); D.why = why; return D; }
     function priced(v) { v.evShown = true; return v; } // sev is a real EV estimate here (pot odds), not just a ranking weight
-    var need = L.toCall > 0 ? L.toCall / (L.pot + L.toCall) : 0, evCall = (eq * (L.pot + L.toCall) - L.toCall) / bb;
+    var wp = winPot(st, L), need = L.toCall > 0 ? L.toCall / (wp + L.toCall) : 0, evCall = (eq * (wp + L.toCall) - L.toCall) / bb;
     var eqTxt = 'Your equity against their likely hands was <b>' + pct(eq) + '</b>';
     if (street === 0 && !facingAllIn) {
       var c = pfChart(st, h, me, hole, opps), rec = c.rec, aggr = did === 'raise';
