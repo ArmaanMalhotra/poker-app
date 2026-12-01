@@ -1,0 +1,7 @@
+# Response headers for the static files (read by Cloudflare Workers static assets, Cloudflare Pages and Netlify).
+# The script tags have no version hashes, so every file must be revalidated on each load (ETag makes that a cheap
+# 304 when nothing changed) - players always get the newest JS right after a deploy.
+/*
+  Cache-Control: public, max-age=0, must-revalidate
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin

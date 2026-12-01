@@ -502,15 +502,19 @@
     shareDayLog(rec);
   }
   /* Anonymous research log: when the site is served over http(s), each finished day is sent to the site's own
-     Netlify Function (netlify/functions/log.mjs). No names or personal data: players are "You" and bots, plus a
-     random install id. Opt out in Settings. Nothing is ever written to the visitor's computer. */
+     endpoint: /api/log on Cloudflare (functions/api/log.js, KV "DAYLOGS") or the Netlify Function on *.netlify.app
+     (netlify/functions/log.mjs). Not sent from localhost (python http.server has no endpoint). No names or personal
+     data: players are "You" and bots, plus a random install id. Opt out in Settings. Nothing is ever written to the
+     visitor's computer. */
   function shareDayLog(rec) {
     if (db.settings.shareLogs === false || !/^https?:$/.test(location.protocol) || /humantest|autotest/.test(location.search)) return;
+    if (/^(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)$/.test(location.hostname)) return;
     if (!db.settings.installId) { db.settings.installId = Math.random().toString(36).slice(2, 12); S.save(db); }
-    var payload = P.Game.compactDayRecord(rec, 1400000); // under the function's 1.5 MB limit (netlify/functions/log.mjs)
+    var payload = P.Game.compactDayRecord(rec, 1400000); // under the endpoint's 1.5 MB limit (functions/api/log.js, netlify/functions/log.mjs)
     payload.client = { id: db.settings.installId, v: 1, screen: window.innerWidth + 'x' + window.innerHeight };
     try {
-      fetch('/.netlify/functions/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), keepalive: payload.hands.length < 120 }).catch(function () {});
+      var url = /\.netlify\.app$/.test(location.hostname) ? '/.netlify/functions/log' : '/api/log';
+      fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), keepalive: payload.hands.length < 120 }).catch(function () {});
     } catch (e) { /* offline or file:// - fine */ }
   }
 
