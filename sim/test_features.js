@@ -130,4 +130,65 @@ if (tryLoad('js/handtools.js')) (function () {
   ok(list.length === H.MAX_STARRED && list[0].key === 'k79', 'starred list capped at ' + H.MAX_STARRED + ', oldest dropped');
 })();
 
+/* leak report: grades, costs, categories, the day store */
+if (tryLoad('js/leakreport.js')) (function () {
+  var LR = P.LeakReport;
+  ok(LR.gradeOf(0) === 0 && LR.gradeOf(0.04) === 0 && LR.gradeOf(0.3) === 1 && LR.gradeOf(0.5) === 2 && LR.gradeOf(1.99) === 2 && LR.gradeOf(2) === 3 && LR.gradeOf(9) === 3, 'grade thresholds');
+  var qOk = { ok: true, sev: 0 }, qBad = { ok: false, sev: 1.2 };
+  ok(LR.costOf(qOk, null) === 0 && LR.costOf(qBad, null) === 1.2, 'quick grade: severity');
+  ok(LR.costOf(qBad, { verdict: 'good', cost: 0 }) === 0, 'engine overrides the quick grade');
+  ok(LR.costOf(qOk, { verdict: 'mistake', cost: 3.4 }) === 3.4, 'engine price');
+  ok(LR.costOf(qOk, { verdict: 'close', cost: 0, loss: 2 }) <= 0.45 && LR.gradeOf(LR.costOf(qOk, { verdict: 'close', loss: 0.01 })) === 0, 'close calls are at worst OK');
+  ok(LR.costOf(qOk, { verdict: 'mistake', cost: null }) === 1 && LR.costOf(qBad, { verdict: 'mistake', cost: null }) === 1.2, 'unpriced engine mistake');
+  ok(LR.costOf(qOk, { verdict: 'size', cost: 0.7 }) === 0.7, 'wrong size priced');
+  function c(o) { var x = { street: 0, toCall: 0, facingAllIn: false, isBB: false, raises: 0, effBB: 50, pfr: false }; for (var k in o) x[k] = o[k]; return LR.catOf(x); }
+  ok(c({}) === 'open', 'first in: preflop opens');
+  ok(c({ raises: 1, toCall: 2, isBB: true }) === 'bbdef', 'BB vs an open: BB defence');
+  ok(c({ raises: 1, toCall: 2 }) === 'vsopen', 'facing an open');
+  ok(c({ raises: 2, toCall: 6 }) === 'vs3bet' && c({ raises: 3, toCall: 15 }) === 'vs3bet', 'facing 3-bets and 4-bets');
+  ok(c({ effBB: 12 }) === 'shove' && c({ effBB: 12, raises: 1, toCall: 2 }) === 'shove', 'short stack: shove decisions');
+  ok(c({ effBB: 12, raises: 1, toCall: 11, facingAllIn: true }) === 'allin' && c({ street: 2, toCall: 30, facingAllIn: true }) === 'allin', 'calling all-ins');
+  ok(c({ street: 1, pfr: true }) === 'cbet' && c({ street: 1 }) === 'bets' && c({ street: 2, pfr: true }) === 'bets', 'c-bets only on the flop as the raiser');
+  ok(c({ street: 1, toCall: 3 }) === 'facebet' && c({ street: 2, toCall: 3 }) === 'facebet', 'facing flop / turn bets');
+  ok(c({ street: 3, toCall: 5 }) === 'rivcall' && c({ street: 3 }) === 'rivbet', 'river calls and bets');
+  Object.keys(LR.CATS).forEach(function (k) { ok(LR.CATS[k][0] && LR.CATS[k][1].length > 40, 'category has a name and a tip: ' + k); });
+  // the day store: counts, lost, top 3 leaks, 7 days kept
+  var st = LR.blank();
+  [[0, 'open'], [0.3, 'open'], [1.5, 'rivcall'], [2.5, 'rivcall'], [0.8, 'bbdef'], [0.6, 'cbet'], [0.2, 'allin']].forEach(function (x) { LR.add(st, '2026-12-01', { cost: x[0], cat: x[1] }); });
+  var r = LR.report(st.days[0]);
+  ok(r.n === 7 && r.g.join() === '1,2,3,1', 'grade counts ' + r.g.join());
+  ok(Math.abs(r.badLost - 5.4) < 1e-9 && Math.abs(r.lost - 5.9) < 1e-9 && Math.abs(r.errRate - 4 / 7) < 1e-9, 'bb lost and error rate');
+  ok(r.leaks.length === 3 && r.leaks[0].id === 'rivcall' && r.leaks[0].bad === 2 && r.leaks[1].id === 'bbdef' && r.leaks[2].id === 'cbet', 'top 3 leaks by bb lost');
+  ok(LR.report(null).n === 0 && LR.report(null).leaks.length === 0, 'empty day');
+  for (var i = 2; i <= 12; i++) LR.add(st, '2026-12-' + (i < 10 ? '0' : '') + i, { cost: 1, cat: 'open' });
+  ok(st.days.length === 7 && st.days[6].date === '2026-12-12' && st.days[0].date === '2026-12-06', 'last 7 days kept');
+  LR.add(st, '2026-12-12', { cost: 0, cat: 'open' }); ok(st.days.length === 7 && st.days[6].n === 2, 'same day accumulates');
+  // live: the shared grade hook feeds the collector on real hands (needs the game, loaded by the rating section)
+  if (P.Game && P.Rating && P.Rating.onGrade) {
+    var mem = {}; globalThis.localStorage = { getItem: function (k) { return k in mem ? mem[k] : null; }, setItem: function (k, v) { mem[k] = String(v); }, removeItem: function (k) { delete mem[k]; } };
+    load('js/storage.js'); load('js/review.js');
+    var leak = false, cats = {}, nDec = 0, rf = P.Features.rating;
+    P.Features.rating = false; P.Features.leakReport = true;
+    var g = new P.Game({ mode: 'intermediate', seed: 21, humanSeat: 0 });
+    while (g.liveCount() > 1 && g.state.handNo < 25 && !g.state.seats[0].busted) {
+      g.startHand();
+      while (!g.state.hand.done) {
+        if (g.isHumanTurn()) {
+          var Lg = P.Engine.legal(g.state), a = rnd() < 0.25 && Lg.canRaise ? { type: 'raise', to: Lg.minTo } : { type: Lg.toCall > 0 && rnd() < 0.3 ? 'fold' : 'call' };
+          P.Rating.noteAction(g, a); nDec++; g.apply(a);
+        } else g.apply(g.decideBot().action);
+      }
+      LR._settle(g, null);
+    }
+    var d = LR._store().days[0];
+    ok(d && d.n > 0 && d.n <= nDec && d.g.reduce(function (x, y) { return x + y; }, 0) === d.n, 'live decisions graded: ' + (d && d.n) + ' of ' + nDec);
+    ok(mem['pokerPractice.leaks'] && JSON.parse(mem['pokerPractice.leaks']).days[0].n === d.n, 'saved to its own key');
+    print('leak report live: ' + JSON.stringify(LR.report(d).leaks.map(function (x) { return x.id + ' ' + x.lost.toFixed(1); })) + ' g=' + d.g.join(','));
+    P.Features.leakReport = false; var before = d.n;
+    g.startHand(); while (!g.state.hand.done) { if (g.isHumanTurn()) { var a2 = { type: 'call' }; P.Rating.noteAction(g, a2); g.apply(a2); } else g.apply(g.decideBot().action); }
+    LR._settle(g, null); ok(LR._store().days[0].n === before, 'flag off: nothing recorded');
+    P.Features.rating = rf; P.Features.leakReport = true;
+  }
+})();
+
 print(fails ? fails + ' of ' + checks + ' checks FAILED' : 'all ' + checks + ' checks passed');

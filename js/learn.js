@@ -773,7 +773,7 @@
   }
   function invalidate() { cacheKey = ''; }
 
-  P.Learn = { init: init, render: render, invalidate: invalidate, noteDecision: noteDecision, noteAction: noteAction, _grade: grade, _quickD: quickD, _reviewData: reviewData, openReview: openReview,
+  P.Learn = { init: init, render: render, invalidate: invalidate, noteDecision: noteDecision, noteAction: noteAction, _grade: grade, _quickD: quickD, _reviewData: reviewData, _review: function (id) { return reviews[id] || null; }, openReview: openReview,
     _setApi: function (a) { api = a; }, handOdds: handOdds, streetSummary: streetSummary,
     positionNames: positionNames, handPositions: handPositions, recordPositions: recordPositions, posName: posName,
     _summ: function () { if (!api) api = { HUMAN: 0, getGame: function () { return arguments[0]; } }; return streetSummary.apply(null, arguments); } };
