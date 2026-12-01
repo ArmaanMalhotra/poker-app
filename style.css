@@ -311,3 +311,66 @@ body.learning .layout { grid-template-columns: 340px 1fr 300px; }
 .learn .lrev-narrow { display: none; }
 @media (max-width: 1250px) { .learn .lrev-narrow { display: block; padding: 6px 0; border-bottom: 1px solid var(--line); } }
 .learn .rv > summary::before { display: none; }
+
+/* ---------- "Review last hand" button (Learn mode) and the review modal ---------- */
+.tablewrap { position: relative; }
+.revbtn { position: absolute; top: 8px; right: 10px; z-index: 6; display: inline-flex; align-items: center; gap: 7px; padding: 8px 15px 8px 12px; border-radius: 999px;
+  background: rgba(12, 20, 17, 0.94); border: 1.5px solid var(--gold); color: var(--gold); font-weight: 700; font-size: 14px; letter-spacing: .2px;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, .45), 0 0 0 3px rgba(240, 193, 75, .10); transition: transform .12s, box-shadow .12s, background .12s; }
+.revbtn.hidden { display: none; }
+.revbtn:hover { transform: translateY(-1px); background: rgba(30, 40, 33, 0.97); box-shadow: 0 8px 26px rgba(0, 0, 0, .5), 0 0 0 4px rgba(240, 193, 75, .18); }
+.revbtn svg { flex: 0 0 auto; }
+.revbtn .rbdot { position: absolute; top: -4px; right: -4px; width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--bg); display: none; }
+.revbtn.fresh .rbdot { display: block; }
+.revbtn.ok .rbdot { background: var(--green); }
+.revbtn.bad .rbdot { background: var(--gold); }
+.revbtn.fresh { animation: rvpulse 1.6s ease-in-out 4; }
+@keyframes rvpulse { 0%, 100% { box-shadow: 0 6px 22px rgba(0,0,0,.45), 0 0 0 3px rgba(240,193,75,.10); } 50% { box-shadow: 0 6px 22px rgba(0,0,0,.45), 0 0 0 9px rgba(240,193,75,.28); } }
+.revbtn.pending { border-color: var(--line); color: var(--muted); }
+.revbtn.pending svg { animation: rvspin 1.4s linear infinite; }
+@keyframes rvspin { to { transform: rotate(360deg); } }
+@media (max-width: 1000px) { .revbtn { top: 4px; right: 4px; padding: 6px 11px 6px 9px; font-size: 13px; } }
+@media (max-width: 480px) { .revbtn { position: relative; top: 0; right: 0; align-self: flex-end; margin: 2px 2px 34px 0; } }
+
+.rvmodal h2 { margin: 0; font-size: 19px; display: flex; align-items: center; gap: 10px; }
+.rvmodal .rvmtop { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.rvmodal .rvclose { font-size: 20px; line-height: 1; padding: 4px 11px; }
+.rvmodal .lc, .rv .lc { display: inline-block; font-weight: 700; background: var(--card); color: #1a1a1a; border-radius: 4px; padding: 0 4px; margin-left: 3px; font-size: 13px; line-height: 1.35; }
+.rvmodal .lc.red, .rv .lc.red { color: #c8322b; }
+.rvmodal .rvhole .lc { font-size: 15px; }
+.rvtake { border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; font-size: 15px; line-height: 1.45; background: var(--panel2); border-left: 4px solid var(--green); }
+.rvtake.bad { border-left-color: var(--gold); }
+.rvtake.wait { border-left-color: var(--muted); color: #c9d6cf; }
+.rvspin { display: inline-block; width: 11px; height: 11px; border: 2px solid var(--muted); border-top-color: transparent; border-radius: 50%; margin-right: 7px; vertical-align: -1px; animation: rvspin 1s linear infinite; }
+.rvrow { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; background: rgba(255, 255, 255, .015); }
+.rvrow.bad { border-color: rgba(240, 193, 75, .45); }
+.rvh { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 15px; }
+.rvmark { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 800; }
+.rvmark.ok { background: rgba(70, 190, 110, .18); color: #6fd48f; } .rvmark.bad { background: rgba(240, 193, 75, .2); color: var(--gold); } .rvmark.close { background: rgba(120, 170, 200, .18); color: #9fc3d6; }
+.rvtag { font-size: 12px; padding: 1px 7px; border-radius: 8px; background: rgba(255, 255, 255, .06); color: var(--muted); }
+.rvtag.bad { color: var(--gold); background: rgba(240, 193, 75, .12); } .rvtag.ok { color: #6fd48f; } .rvtag.close { color: #9fc3d6; }
+.rvsit { color: var(--muted); font-size: 12.5px; line-height: 1.45; margin: 5px 0 7px; }
+.rvsit i { font-style: normal; opacity: .6; }
+.rvcmp { display: grid; grid-template-columns: 1fr 1.4fr; gap: 8px; margin: 6px 0; }
+.rvcmp > div { background: var(--panel2); border-radius: 8px; padding: 6px 9px; font-size: 14px; }
+.rvcmp .rvl { display: block; font-size: 10.5px; text-transform: uppercase; letter-spacing: .7px; color: var(--muted); margin-bottom: 1px; }
+.rvcmp .rvexp { border: 1px solid rgba(240, 193, 75, .45); }
+.rvcmp .rvexp b { color: var(--gold); }
+.rvcmp .rvexp.same { border-color: rgba(76, 195, 138, .45); } .rvcmp .rvexp.same b { color: #6fd48f; }
+.rvmixn { display: block; font-size: 12px; color: var(--muted); margin-top: 1px; }
+.rvrow .rvwhy { font-size: 14px; line-height: 1.5; color: var(--text); margin-top: 6px; }
+.rvtheory { margin-top: 7px; font-size: 13px; line-height: 1.5; color: #c9d6cf; border-left: 3px solid var(--blue); padding: 3px 0 3px 9px; }
+.rvtheory span { display: inline-block; font-size: 10.5px; text-transform: uppercase; letter-spacing: .7px; color: var(--blue); margin-right: 6px; font-weight: 700; }
+.rvmodal .rvsrc { color: var(--muted); font-size: 12px; margin-top: 5px; font-style: italic; }
+.rvmodal .rvhad { font-size: 13px; color: var(--muted); margin: 4px 0 8px; }
+.rvfoot { font-size: 11.5px; color: var(--muted); line-height: 1.45; border-top: 1px solid var(--line); padding-top: 8px; margin-top: 6px; }
+@media (max-width: 560px) { .modalbox { padding: 16px 14px; } .rvcmp { grid-template-columns: 1fr; } .rvh { font-size: 14px; } .rvrow .rvwhy { font-size: 13.5px; } }
+.rv .rvcmp { grid-template-columns: 1fr; gap: 4px; margin: 3px 0; } .rv .rvcmp > div { font-size: 12px; padding: 3px 7px; }
+.rv .rvh { font-size: 12.5px; }
+.rv .rvopen { width: 100%; margin-top: 6px; border-color: var(--gold); color: var(--gold); font-weight: 700; font-size: 12.5px; padding: 6px; }
+/* narrow screens in Learn mode: one column, the table first and the learner panel below it */
+@media (max-width: 760px) {
+  body.learning .layout { grid-template-columns: minmax(0, 1fr); height: auto; }
+  body.learning .tablewrap { order: -1; }
+  body.learning .learn { max-height: none; }
+}

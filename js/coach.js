@@ -44,6 +44,15 @@
   var STREET = ['preflop', 'on the flop', 'on the turn', 'on the river'];
   var PAST = { fold: 'folded', check: 'checked', call: 'called', bet: 'bet', raise: 'raised', allin: 'gone all-in' };
 
+  /* the share of the pot a call must win: the call against what it can win (an all-in from a bigger stack only wins
+     what the caller matches) */
+  function needOf(v, me) {
+    var h = v.hand, L = En.legal(v);
+    if (!L || L.toCall <= 0) return 0;
+    var call = Math.min(L.toCall, L.stack), fin = h.p[me].total + call, win = 0;
+    for (var j = 0; j < h.p.length; j++) win += j === me ? fin : Math.min(h.p[j].total, fin);
+    return call / Math.max(1, win);
+  }
   function clone(o) { return typeof structuredClone === 'function' ? structuredClone(o) : JSON.parse(JSON.stringify(o)); }
   function pct(x) { return Math.round(x * 100) + '%'; }
   function bbs(chips, bb) { var v = chips / bb; return (Math.abs(v - Math.round(v)) < 0.05 ? String(Math.round(v)) : v.toFixed(1)) + 'bb'; }
@@ -173,13 +182,13 @@
     var k = kindWord(A, L, street);
     if (k === 'fold' || k === 'check') return k;
     if (k === 'call') return 'call';
-    if (k === 'allin') return 'all-in';
+    if (k === 'allin') return 'all-in (' + bbs(A.to, bb) + ')';
     if (k === 'bet') return 'bet ' + bbs(A.to, bb) + ' (' + pct((A.to - L.myBet) / Math.max(1, L.pot)) + ' pot)';
     return 'raise to ' + bbs(A.to, bb);
   }
   function sizeLabel(A, L, bb, street) { return A.kind === 'allin' ? 'all-in (' + bbs(A.to, bb) + ')' : kindWord(A, L, street) === 'bet' ? pct((A.to - L.myBet) / Math.max(1, L.pot)) + ' pot (' + bbs(A.to, bb) + ')' : bbs(A.to, bb); }
   function mixOf(acts, pr, L, bb, street) {
-    var o = acts.map(function (A, i) { return { label: actLabel(A, L, bb, street), p: pr[i], kind: A.kind }; }).filter(function (x) { return x.p >= 0.04; });
+    var o = acts.map(function (A, i) { return { label: actLabel(A, L, bb, street), p: pr[i], kind: kindWord(A, L, street), to: A.to, i: i }; }).filter(function (x) { return x.p >= 0.04; });
     o.sort(function (a, b) { return b.p - a.p; });
     var shown = o.slice(0, 4), tot = 0;
     shown.forEach(function (x) { tot += x.p; });
@@ -208,7 +217,7 @@
       u = spot.user;
     }
     if (u < 0 || u >= acts.length) return null;
-    var D = { src: 'engine', street: h.street, board: h.board.slice(), did: didOf(a, L, h.street), what: whatOf(a, L, bb, h.street, h.raises > 0), facing: L.toCall > 0 && (h.street > 0 || h.raises > 0), potBB: L.pot / bb,
+    var D = { src: 'engine', ai: h.actions.length, street: h.street, board: h.board.slice(), did: didOf(a, L, h.street), what: whatOf(a, L, bb, h.street, h.raises > 0), facing: L.toCall > 0 && (h.street > 0 || h.raises > 0), potBB: L.pot / bb,
       mix: mixOf(acts, pr, L, bb, h.street), three: !!spot.three, it: spot.it || 0 };
     var evb = spot.ev ? spot.ev.map(function (x) { return x === null || x === undefined ? null : x / bb; }) : null;
     var pfSize = null;
@@ -244,6 +253,8 @@
       // worth about the same; an unplayed one that prices a hair higher is noise), unless an unplayed one is clearly better
       var played = -1;
       acts.forEach(function (X, i) { if (evb[i] !== null && pr[i] >= 0.1 && (played < 0 || evb[i] > evb[played])) played = i; });
+      // among the played actions worth about the same (within tol), the one the engine plays most is its main line
+      if (played >= 0) { var pv = evb[played]; acts.forEach(function (X, i) { if (evb[i] !== null && pr[i] >= 0.1 && evb[i] >= pv - tol && pr[i] > pr[played]) played = i; }); }
       if (played >= 0 && (evb[best] - evb[played] <= tol || spot.street === 0)) best = played; // preflop: the chart decides the line, its tree prices it
       var loss = evb[best] - evb[u], famLoss = evb[best] - evb[fb[uf]], sizeLoss = uf === 'aggr' ? evb[fb.aggr] - evb[u] : 0;
       D.loss = loss;
@@ -261,7 +272,7 @@
       D.cost = D.verdict === 'mistake' ? null : 0; // no price: ranked after the priced mistakes
     }
     var bestA = D.verdict === 'size' ? acts[fb.aggr] : acts[best];
-    D.bestKind = kindWord(bestA, L, h.street); D.best = actLabel(bestA, L, bb, h.street);
+    D.bestKind = kindWord(bestA, L, h.street); D.best = actLabel(bestA, L, bb, h.street); D.bestTo = bestA.to;
     if (uf === 'aggr' && fb.aggr !== undefined) {
       var ai = fb.aggr, sd = evb ? evb[ai] - evb[u] : null, tag;
       if (ai === u || (sd !== null && sd <= tol)) tag = 'about right';
@@ -273,7 +284,7 @@
     }
     if (spot.street === 0 && acts[u].extra && D.size) { // preflop size against the chart's size (see above)
       D.size.tag = pfSize || 'about right'; D.size.best = bbs(spot.myTo, bb); D.size.bigger = acts[u].to < spot.myTo; D.size.diff = null; D.size.show = true;
-      if (pfSize && (D.verdict === 'good' || D.verdict === 'close')) { D.verdict = 'size'; D.cost = null; D.bestKind = 'raise'; D.best = 'raise to ' + bbs(spot.myTo, bb); }
+      if (pfSize && (D.verdict === 'good' || D.verdict === 'close')) { D.verdict = 'size'; D.cost = null; D.bestKind = 'raise'; D.best = 'raise to ' + bbs(spot.myTo, bb); D.bestTo = spot.myTo; }
     }
     D.reason = reason(A, s, spot, D, L, acts, pr, evb, best, fb);
     return D;
@@ -340,7 +351,7 @@
     var tseat = opps.length === 1 ? opps[0] : agg >= 0 && opps.indexOf(agg) >= 0 ? agg : -1;
     var T = v.tour && P.Tourney ? P.Tourney.situation(v, me) : null;
     return { L: L, bb: bb, opps: opps, n: opps.length, name: name, who: name || (opps.length + ' opponents'), effBB: eff / bb, spr: h.street > 0 ? (eff - h.p[me].bet) / Math.max(1, L.pot) : null,
-      pos: pos, ip: ip, eq: eq, need: L.toCall > 0 ? L.toCall / (L.pot + L.toCall) : 0, hand: handDesc(h.holes[me], h.board), tex: texWord(h.board),
+      pos: pos, ip: ip, eq: eq, need: needOf(v, me), hand: handDesc(h.holes[me], h.board), tex: texWord(h.board),
       tend: tseat >= 0 ? tendency(A.view.stats, tseat, A.rec.names[tseat]) : '', T: T, aggName: agg >= 0 ? A.rec.names[agg] : null };
   }
   function cap(x) { return x.charAt(0).toUpperCase() + x.slice(1); }
@@ -357,7 +368,9 @@
     var F = context(A, s, spot), h = s.v.hand, st = h.street, out = '';
     if (st === 0) out = reasonPre(F, s, spot, D, L);
     else out = reasonPost(F, s, spot, D, L, acts, pr, evb, best, fb);
-    return cap(where(F, st)) + '. ' + out;
+    D.where = cap(where(F, st)); D.eq = F.eq; D.handTxt = F.hand;
+    if (D.did === 'fold' && L.toCall === 0) out = 'Never fold when you can check for free: checking costs nothing and keeps your chance to win the pot. ' + out;
+    return out;
   }
   function reasonPre(F, s, spot, D, L) {
     var h = s.v.hand, bb = F.bb, me = h.toAct, label = C.CLASS_LABEL[spot.cls], raised = h.raises > 0, sub = '', bk = D.bestKind, ok = D.verdict === 'good' || D.verdict === 'close';
@@ -374,7 +387,7 @@
       sub = ok ? (D.did === 'check' ? 'Nobody raised, so you see the flop for free; ' + label + ' is not strong enough to raise the limpers.' : label + ' is strong enough to raise the limpers.') : bk === 'check' ? 'Raising ' + label + ' here mostly gets called by better hands or folds out worse ones: take the free flop.' : label + ' is strong enough to raise the limpers and play a bigger pot.';
     } else if (!raised) {
       if (ok && D.did === 'fold') sub = label + ' is too weak to play from ' + (F.pos || 'here') + behind + '.';
-      else if (ok && D.did === 'call') sub = pfam.pass >= 0.1 ? 'Completing the small blind with ' + label + ' is part of the chart here.' : 'Close: the chart prefers ' + D.best + ', but limping costs little here.';
+      else if (ok && D.did === 'call') sub = pfam.pass >= 0.1 ? (me === h.sbSeat || /SB/.test(F.pos) ? 'Completing the small blind (calling the extra half blind) with ' + label + ' is part of the chart here: the big blind still has to act, but you get a cheap look at the flop.' : 'Limping with ' + label + ' is part of the chart mix here.') : 'Close: the chart prefers ' + D.best + ', but limping costs little here.';
       else if (ok) sub = label + ' is a profitable ' + (D.did === 'allin' ? 'shove' : 'open') + ' from ' + (F.pos || 'here') + behind + '.';
       else if (bk === 'fold') sub = label + ' loses money played from ' + (F.pos || 'here') + behind + '; folding costs nothing.';
       else if (D.did === 'call' && pfam.pass < 0.1) sub = 'Limping (just calling) is not in the chart here: ' + label + ' is a raise.';
@@ -446,10 +459,12 @@
     });
     if (!worst) return { ok: true, text: 'You played this hand well' };
     var d = worst.d, amt = d.cost !== null && d.cost !== undefined ? ': about ' + bbn(d.cost) + 'bb' : '';
-    if (d.verdict === 'size') return { ok: false, text: (d.did === 'bet' || (d.did === 'allin' && !d.facing) ? 'Bet ' : 'Raise ') + (d.size && d.size.bigger ? 'bigger ' : 'smaller ') + STREET[d.street] + amt, d: d };
-    return { ok: false, text: 'Should have ' + (PAST[d.bestKind] || d.bestKind) + ' ' + STREET[d.street] + amt, d: d };
+    // always the concrete play with its size (d.best is sized for engine answers; P.Review sizes quick estimates)
+    var best = d.bestText || d.best || d.bestKind;
+    if (d.verdict === 'size') return { ok: false, text: cap(STREET[d.street]) + ': ' + best + ' (' + (d.size && d.size.bigger ? 'bigger' : 'smaller') + ' than yours)' + amt, d: d };
+    return { ok: false, text: cap(STREET[d.street]) + ': ' + best + ' (you ' + (PAST[d.did] || d.did) + ')' + amt, d: d };
   }
 
-  P.Coach = { CFG: CFG, note: note, end: end, plan: plan, analyseSync: analyseSync, analyseAsync: analyseAsync, afterHand: afterHand, headline: headline,
+  P.Coach = { CFG: CFG, needOf: needOf, note: note, end: end, plan: plan, analyseSync: analyseSync, analyseAsync: analyseAsync, afterHand: afterHand, headline: headline,
     judge: judge, handDesc: handDesc, _View: View };
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));
