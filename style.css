@@ -280,6 +280,39 @@ body.learning .layout { grid-template-columns: 340px 1fr 300px; }
 .seg button.on { background: var(--panel2); color: var(--gold); font-weight: 700; }
 .optnote { font-size: 11.5px; color: var(--muted); }
 
+/* push/fold trainer (js/trainer.js) */
+.learn .lhead .ldrill { font-size: 12px; color: var(--muted); }
+.learn .lhead .ldrill:hover { color: var(--gold); }
+#btnDrill { display: block; margin: 2px 0 0; }
+.drhead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.drscore { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.drscore b { color: var(--text); }
+.drbar { display: flex; gap: 10px; flex-wrap: wrap; margin: 8px 0 12px; }
+.drspot { display: flex; gap: 16px; align-items: center; background: var(--panel2); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.drcards { display: flex; gap: 5px; }
+.drcards .card { animation: none; }
+.drinfo { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: #c9d6cf; }
+.drinfo b { font-size: 17px; color: var(--text); }
+.dractions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.drres { margin-top: 12px; padding: 9px 12px; border-radius: 10px; border-left: 3px solid var(--line); background: var(--panel2); font-size: 13.5px; line-height: 1.45; }
+.drres > div { color: #c9d6cf; margin-top: 3px; }
+.drres.right { border-left-color: var(--green); } .drres.right b { color: #6fd48f; }
+.drres.close { border-left-color: #9fc3d6; } .drres.close b { color: #9fc3d6; }
+.drres.wrong { border-left-color: var(--gold); } .drres.wrong b { color: var(--gold); }
+.drev { color: var(--muted); font-size: 12.5px; margin-left: 4px; }
+.drrec { font-size: 11.5px; background: rgba(240, 193, 75, .15); color: var(--gold); border-radius: 8px; padding: 1px 7px; margin-left: 6px; }
+.drgrid { display: grid; grid-template-columns: repeat(13, 1fr); gap: 1px; margin: 10px 0 4px; max-width: 420px; }
+.drgrid div { font-size: 9.5px; text-align: center; padding: 4px 0; border-radius: 2px; background: #22332c; color: #7f938a; }
+.drgrid div.in { background: rgba(240, 193, 75, .8); color: #1d1a10; }
+.drgrid div.me { outline: 2px solid #fff; outline-offset: -1px; font-weight: 800; color: #fff; background: #2f6a4c; }
+.drgrid div.in.me { background: #b8912a; }
+.drlegend { font-size: 11.5px; color: var(--muted); display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.drlegend span { width: 11px; height: 11px; border-radius: 2px; background: #22332c; display: inline-block; margin-left: 6px; }
+.drlegend span.in { background: rgba(240, 193, 75, .8); margin-left: 0; }
+.drlegend span.me { outline: 2px solid #fff; outline-offset: -2px; }
+.drnote { font-size: 11px !important; margin: 8px 0 0; }
+@media (max-width: 520px) { .drspot { flex-direction: column; align-items: flex-start; } .drgrid div { font-size: 8px; padding: 3px 0; } }
+
 /* Learn mode: hand review strip (right sidebar; inside the learner panel on narrow screens) */
 .rvpanel { padding: 8px 12px; }
 .rvpanel h3 { margin-bottom: 4px; }

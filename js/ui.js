@@ -789,7 +789,7 @@
       modeCard('advanced', 'Advanced', 3, 'Near-optimal players.') +
       modeCard('elite', 'Elite', 4, 'Real-time solver players. They beat every other tier heads-up.') +
       modeCard('mixed', 'Mixed', 0, 'A realistic table that seats different skill levels together.') +
-      '</div>' + optionsHTML(o, fmtSel) + '<p style="font-size:12px">Each bot gets a different hidden personality and emotional state. They are revealed at the end of the day.</p>' +
+      '</div>' + optionsHTML(o, fmtSel) + (P.Trainer && P.Features.pushFold ? '<button class="optlink" id="btnDrill">&#9824; Push/fold drill: practise short-stack shoves &#9656;</button>' : '') + '<p style="font-size:12px">Each bot gets a different hidden personality and emotional state. They are revealed at the end of the day.</p>' +
       '<p class="privacy">Finished days are shared anonymously (no names or personal data) to help improve the bots. You can turn this off in Settings.</p>';
     openModal(h);
     Array.prototype.forEach.call(document.querySelectorAll('.modecard'), function (b) { b.onclick = function () { startDay(b.getAttribute('data-mode'), fmtSel, fmtSel === 'day' && db.settings.risingBlinds, tableOpts()); }; });
@@ -798,6 +798,7 @@
     var keepScroll = function () { var sc = $('modalBox').scrollTop; showStart(note); $('modalBox').scrollTop = sc; };
     $('optToggle').onclick = function () { optsOpen = !optsOpen; keepScroll(); };
     if ($('optReset')) $('optReset').onclick = function (e) { e.preventDefault(); db.settings.table = {}; S.save(db); keepScroll(); };
+    if ($('btnDrill')) $('btnDrill').onclick = function () { P.Trainer.open(function () { showStart(note); }); };
     Array.prototype.forEach.call(document.querySelectorAll('.seg button'), function (b) {
       b.onclick = function () {
         var t = db.settings.table = tableOpts(), k = b.getAttribute('data-opt'), v = b.getAttribute('data-v');
