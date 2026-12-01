@@ -148,6 +148,7 @@
     renderChips(st, h);
     $('btnLearn').classList.toggle('on', !!db.settings.learn);
     if (P.Learn) P.Learn.render();
+    if (P.Rating) P.Rating.render(game, ui);
     traceRender();
   }
 
@@ -562,6 +563,7 @@
           thinkMs = Math.max(0, Date.now() - t0 - (pausedTotal() - p0));
         }
         if (P.Learn && P.Learn.noteAction) P.Learn.noteAction(game, action); // Learn mode hand review: graded / recorded before the action is applied
+        if (P.Rating) P.Rating.noteAction(game, action); // decision rating (js/rating.js): graded before the action is applied
         var snap = betSnapshot();
         // Elite observation solves of this action run off the main thread first (js/ai/compute.js)
         if (CP) { await CP.prefetchApply(game, action, { alive: function () { return myRun === runId; } }); if (myRun !== runId) return; }
@@ -793,7 +795,7 @@
       modeCard('advanced', 'Advanced', 3, 'Near-optimal players.') +
       modeCard('elite', 'Elite', 4, 'Real-time solver players. They beat every other tier heads-up.') +
       modeCard('mixed', 'Mixed', 0, 'A realistic table that seats different skill levels together.') +
-      '</div>' + optionsHTML(o, fmtSel) + '<p style="font-size:12px">Each bot gets a different hidden personality and emotional state. They are revealed at the end of the day.</p>' +
+      '</div>' + optionsHTML(o, fmtSel) + (P.Trainer && P.Features.pushFold ? '<button class="optlink" id="btnDrill">&#9824; Push/fold drill: practise short-stack shoves &#9656;</button>' : '') + '<p style="font-size:12px">Each bot gets a different hidden personality and emotional state. They are revealed at the end of the day.</p>' +
       '<p class="privacy">Finished days are shared anonymously (no names or personal data) to help improve the bots. You can turn this off in Settings.</p>';
     openModal(h);
     Array.prototype.forEach.call(document.querySelectorAll('.modecard'), function (b) { b.onclick = function () { startDay(b.getAttribute('data-mode'), fmtSel, fmtSel === 'day' && db.settings.risingBlinds, tableOpts()); }; });
@@ -802,6 +804,7 @@
     var keepScroll = function () { var sc = $('modalBox').scrollTop; showStart(note); $('modalBox').scrollTop = sc; };
     $('optToggle').onclick = function () { optsOpen = !optsOpen; keepScroll(); };
     if ($('optReset')) $('optReset').onclick = function (e) { e.preventDefault(); db.settings.table = {}; S.save(db); keepScroll(); };
+    if ($('btnDrill')) $('btnDrill').onclick = function () { P.Trainer.open(function () { showStart(note); }); };
     Array.prototype.forEach.call(document.querySelectorAll('.seg button'), function (b) {
       b.onclick = function () {
         var t = db.settings.table = tableOpts(), k = b.getAttribute('data-opt'), v = b.getAttribute('data-v');
@@ -889,6 +892,7 @@
   /* compact "Previous hands" list in the side panel: only hands whose result has been presented */
   function renderPrevHands() {
     if (!game || !$('prevHands')) return;
+    if (P.HandTools && P.Features.historyTools) return P.HandTools.renderPanel(); // star / filter / sort (js/handtools.js)
     var cur = game.state.hand, hide = cur && ui.hideResult;
     var hands = game.dayLog.filter(function (r) { return !(hide && r.hand === cur.id); }).slice(-8).reverse();
     $('prevCount').textContent = game.dayLog.length ? '(' + game.dayLog.length + ')' : '';
@@ -942,6 +946,14 @@
     S.downloadJSON({ format: 'practice-table-history-v1', netTotal: db.netTotal, days: db.history, logs: S.archivedLogs() }, 'poker-history-' + S.today() + '.json');
   }
 
+  /* Settings → New features: one switch per optional feature (js/features.js) */
+  function featureRows() {
+    var list = P.FeatureFlags ? P.FeatureFlags.list() : [];
+    if (!list.length) return '';
+    return '<h3 class="sethead">New features</h3>' + list.map(function (f) {
+      return '<div class="setrow"><span>' + esc(f.label) + '</span><input type="checkbox" data-feature="' + f.id + '"' + (P.Features[f.id] ? ' checked' : '') + '></div>';
+    }).join('');
+  }
   function showSettings() {
     var sp = speed();
     var h = '<h2>Settings</h2>' +
@@ -950,14 +962,20 @@
       '<div class="setrow"><span>Training: show folded/mucked bot hands after each hand</span><input type="checkbox" id="setMucked"' + (db.settings.showMucked ? ' checked' : '') + '></div>' +
       '<div class="setrow"><span>Share anonymous hand histories to help improve the bots (no names or personal data)</span><input type="checkbox" id="setShare"' + (db.settings.shareLogs !== false ? ' checked' : '') + '></div>' +
       '<div class="setrow"><span>Erase all history and all-time net</span><button id="setReset" class="warn">Reset</button></div>' +
+      featureRows() +
       '<div class="row-btns"><button id="btnClose">Done</button></div>';
     openModal(h);
     $('setSpeed').onchange = function () { db.settings.speed = parseFloat(this.value); S.save(db); };
     $('setMucked').onchange = function () { db.settings.showMucked = this.checked; S.save(db); render(); };
     $('setShare').onchange = function () { db.settings.shareLogs = this.checked; S.save(db); };
+    Array.prototype.forEach.call(document.querySelectorAll('[data-feature]'), function (el) {
+      el.onchange = function () { P.FeatureFlags.set(db.settings, el.getAttribute('data-feature'), el.checked); S.save(db); render(); renderPrevHands(); };
+    });
     $('setReset').onclick = function () {
       if (!confirm('Erase all history, the all-time net and the current day?')) return;
-      runId++; humanResolve = null; thinkingSeat = -1; localStorage.removeItem(S.KEY); db = S.load(); game = null; showStart();
+      runId++; humanResolve = null; thinkingSeat = -1; localStorage.removeItem(S.KEY); db = S.load(); game = null;
+      if (P.FeatureFlags) P.FeatureFlags.apply(db.settings);
+      showStart();
     };
     $('btnClose').onclick = function () {
       closeModal();
@@ -1113,6 +1131,7 @@
   function init() {
     db = S.load();
     if (!db.settings) db.settings = { speed: 1, showMucked: false };
+    if (P.FeatureFlags) P.FeatureFlags.apply(db.settings);
     bind(); buildSeats();
     if (window.ResizeObserver) new ResizeObserver(function () { fitSeats(); }).observe($('table'));
     window.onerror = function (msg, src, line) { console.log('JSERROR ' + msg + ' @' + src + ':' + line); };
@@ -1145,6 +1164,11 @@
     if (cur && cur.settled && cur.game) { game = P.Game.fromJSON(cur.game); resetUi(game.state.hand); render(); }
     showStart();
   }
+
+  /* for the optional feature modules (js/features.js): shared helpers and read-only access to the current game */
+  P.UI = { esc: esc, fmt: fmt, fmtSigned: fmtSigned, cardHTML: cardHTML, prettyCard: prettyCard, handDetail: handDetail,
+    openModal: openModal, closeModal: closeModal, showHands: showHands,
+    game: function () { return game; }, ui: function () { return ui; }, settings: function () { return db.settings; }, save: function () { S.save(db); } };
 
   document.addEventListener('DOMContentLoaded', init);
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));
