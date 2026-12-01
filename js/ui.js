@@ -888,6 +888,7 @@
   /* compact "Previous hands" list in the side panel: only hands whose result has been presented */
   function renderPrevHands() {
     if (!game || !$('prevHands')) return;
+    if (P.HandTools && P.Features.historyTools) return P.HandTools.renderPanel(); // star / filter / sort (js/handtools.js)
     var cur = game.state.hand, hide = cur && ui.hideResult;
     var hands = game.dayLog.filter(function (r) { return !(hide && r.hand === cur.id); }).slice(-8).reverse();
     $('prevCount').textContent = game.dayLog.length ? '(' + game.dayLog.length + ')' : '';
