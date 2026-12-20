@@ -22,6 +22,8 @@ The data also needs its upstream origin acknowledged: HandHQ's 2009 anonymised l
 
 > Hand-history statistics derived from: J. Kim, *A Dataset of Poker Hand Histories*, Zenodo, 2025, doi:10.5281/zenodo.17136841 (CC BY 4.0). Pluribus hands originally from N. Brown and T. Sandholm, "Superhuman AI for multiplayer poker," *Science* 365(6456), 2019 (supplementary materials). HandHQ hands: anonymised July 2009 online logs.
 
+Docs that carry this credit so far: `phase1_pluribus_targets.md`, `phase2_priors.md` and `h2-human-deviations.md`. The last is built from the Pluribus games and HandHQ 600/1000NL; its aggregates are in `sim/priors/h2_deviations.json`, with no hands or ids.
+
 The dataset README asks users to cite the PHH format paper (`uoftcprg/phh-std` README):
 
 - Kim, J. (2024). Recording and Describing Poker Hands. *2024 IEEE Conference on Games (CoG)*, pp. 1–8. doi:10.1109/CoG60054.2024.10645611.
