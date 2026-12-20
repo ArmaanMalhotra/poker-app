@@ -98,3 +98,6 @@ Turn-only version of bb-belief's bbGadPg: the turn safe gadget's entering decisi
 likelihood ^ bbTurnTau) with weight bbTurnPg; the beliefs themselves are not tempered (bb-belief's arm T, which tempered all
 beliefs, failed its gates). Replays of the 80 turn spots (pg 1 tau 1; pg 1 tau 0.5; pg 0.5 tau 0.5) and a river control are
 queued at the start of wave 2 (wave2.sh rewritten; LBR ARM gets the remaining time of that slot).
+
+## 23:40 bbTurnPg smoke (6 turn spots, pg 1 tau 0.5 vs base, same spots): range fold 0.512 -> 0.414 (per spot: .625->.723,
+.567->.426, .654->.518, .361->.205, .408->.353, .457->.258). The switch works; full 80-spot replays queued in wave 2.
