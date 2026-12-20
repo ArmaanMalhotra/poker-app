@@ -59,8 +59,9 @@ var HUMANBOTS = (function () {
   function bucketOf(fx) { return fx < 0.4 ? 0 : fx < 0.7 ? 1 : fx < 1.0 ? 2 : fx < 1.6 ? 3 : 4; }
   function logit(p) { p = Math.max(1e-4, Math.min(1 - 1e-4, p)); return Math.log(p / (1 - p)); }
   function sig(x) { return 1 / (1 + Math.exp(-x)); }
-  function quant(key, q) { // e at quantile q of the calibration distribution (falls back to the street's pooled cell)
-    var row = CAL && (CAL[key] || CAL[key.replace(/\|\d\|/, '|*|')]);
+  function quant(pool, key, q) { // e at quantile q of the calibration distribution: pool cell -> pool street -> all cell -> all street
+    var sk = key.replace(/\|\d\|/, '|*|'), Cp = CAL && CAL[pool], Ca = CAL && CAL._all;
+    var row = CAL && ((Cp && (Cp[key] || Cp[sk])) || (Ca && (Ca[key] || Ca[sk])) || CAL[key] || CAL[sk]);
     if (!row) return q; // placeholder: e ~ uniform
     var x = Math.max(0, Math.min(1, q)) * (row.length - 1), i = Math.min(row.length - 2, Math.floor(x)), t = x - i;
     return row[i] * (1 - t) + row[i + 1] * t;
@@ -95,7 +96,7 @@ var HUMANBOTS = (function () {
       var f = sig(lf), r = PL.raise[street][b] * (mw ? 0.6 : 1);
       var allInCall = L.toCall >= L.stack, canR = L.canRaise && !allInCall;
       if (!canR) r = 0;
-      var qe = 1 - r, th = quant(cell, f), tr = quant(cell, Math.max(f, qe));
+      var qe = 1 - r, th = quant(pool, cell, f), tr = quant(pool, cell, Math.max(f, qe));
       bump('face.' + cell); bump('faceAll.' + street);
       if (e < th) { bump('fold.' + cell); bump('foldAll.' + street); return { type: 'fold' }; }
       if (canR && r > 0 && e >= tr) { bump('raise.' + cell); return raiseTo(L, L.currentBet * 3); }

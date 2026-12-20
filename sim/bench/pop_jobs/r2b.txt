@@ -1,0 +1,8 @@
+r2_pros_off h:pros 3001 100 fcal=1
+r2_pros_on h:pros 3001 100 fcal=1 tgtconf=popBench:on=1
+r2_adv_off advanced 3005 50 fcal=1
+r2_adv_on advanced 3005 50 fcal=1 tgtconf=popBench:on=1
+r2_ref_off ref 3006 20 fcal=1 ref=elite-ref
+r2_ref_on ref 3006 20 fcal=1 ref=elite-ref tgtconf=popBench:on=1
+r2_sticky_off h:sticky 3004 50 fcal=1
+r2_sticky_on h:sticky 3004 50 fcal=1 tgtconf=popBench:on=1
