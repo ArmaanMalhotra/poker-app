@@ -495,6 +495,22 @@
     three: true, threeLeaf: 'k4', threeHands: 100, threeResid: 10, threeRunouts: 10, threeRivers: 12, threeMsMul: 1.9, threeMinIters: 12,
     iterCap: { decide: { 1: 180, 2: 220, 3: 260 }, obs: { 1: 110, 2: 140, 3: 150 }, decide3: { 1: 30, 2: 60, 3: 260 } }
   };
+  /* ------------------------------------------------------------------ overnight ov-multi: n-way postflop solves
+     (research/overnight/multi.md). The postflop pots that fell back to brain.js: 4+ live players, and 3 live with
+     someone all-in (Solver3 equalises stacks, so it cannot take a short all-in). decideN solves them with
+     Solver.SolverN: exact layered side pots, real stacks, check-down leaves at the street end, rooted at the street
+     start with the street's actions replayed, the bot's own combo forced in; through P.Solver.solve3 (spec.nway) so the
+     browser runs it in the solve worker like a 3-way solve. Top-level flag (bench: tgtconf=mwnOn:true):
+       mwnOn    false = the brain.js fallback as before
+     CONFIG.mwn (read at every call):
+       maxN     most live players solved (more: fallback); hands, maxRaises (bets+raises per street), jamRaise (one more
+                raise level, all-in only) and maxRunouts (flop (turn, river) samples kept) are indexed by live players
+       resid    residual buckets per hand list; runouts: flop samples (min 49); rivers (by live players): river cards on the turn
+       msMul    browser budget = CONFIG.msBudget x msMul x trialScale (as decide3)
+       iterCap  det-mode caps per street (x iterMul by live players); minIters: fewer -> fallback */
+  CONFIG.mwnOn = false;
+  CONFIG.mwn = { maxN: 6, hands: [0, 0, 0, 80, 50, 40, 30], maxRaises: [0, 0, 0, 2, 1, 1, 1], jamRaise: [0, 0, 0, 0, 1, 0, 0], maxRunouts: [0, 0, 0, 20, 12, 12, 12],
+    resid: 8, runouts: 10, rivers: [0, 0, 0, 12, 8, 8, 8], msMul: 1.9, iterCap: { 1: 30, 2: 60, 3: 200 }, iterMul: [0, 0, 0, 1, 1, 0.67, 0.5], minIters: 8 };
   /* ------------------------------------------------------------------ Phase 2: postflop safe exploitation
      (research/phase2_research.md recommendations 2, 3, 4, 6; the per-opponent model is P.OppModel in opponentModel.js,
      kept in this bot's own profile of each opponent). With no data every piece is exactly the Stage 2 behaviour.
@@ -2042,6 +2058,7 @@
     var st = game.state, h = st.hand, L = En.legal(st), two = hu(h);
     if (!two) {
       var nLive = liveIn(h).length;
+      if (mwnWants(h, nLive)) return decideN(bot, game, rng, notes); // (overnight ov-multi, CONFIG.mwnOn)
       if (nLive === 3 && SEARCH.three) return decide3(bot, game, rng, notes);
       tag(nLive >= 4 ? 'post:fallback:multiway4' : 'post:fallback:multiway'); return null;
     }
@@ -2174,6 +2191,75 @@
     else out.action = { type: 'raise', to: legalTo(L, A.to) };
     out.frac = A.to ? (A.to - L.myBet) / Math.max(1, L.pot) : 0;
     out.solverInfo = { raw: rawProbs.map(function (p) { return +p.toFixed(3); }), it: sol.t, ms: sol.ms, hands: sol.H.map(function (x) { return x.n; }), forced: true, three: true };
+    return out;
+  }
+
+  /* overnight ov-multi: n-way postflop solve (CONFIG.mwnOn; see CONFIG.mwn) */
+  function mwnWants(h, nLive) {
+    var M = CONFIG.mwn;
+    if (!CONFIG.mwnOn || !M || nLive < 3 || nLive > M.maxN) return false;
+    if (nLive >= 4) return true;
+    for (var i = 0; i < h.p.length; i++) if (h.p[i].inHand && !h.p[i].folded && h.p[i].allIn) return true;
+    return false;
+  }
+  function mwnBudget(game, street, n) {
+    var M = CONFIG.mwn, B = game.bench || P.EliteBench, nf = M.iterMul[n] || 0.5;
+    if (B && B.iterCap) {
+      var c = (B.iterCap !== true && B.iterCap.decideN && B.iterCap.decideN[street]) || M.iterCap[street];
+      return { iters: Math.max(1, Math.round(c * nf * (B.capScale || 1) * (CONFIG.capMul || 1) * (CONFIG.capMulDec || 1))), ms: 0 };
+    }
+    var sc = scale(game);
+    return { iters: Math.round(CONFIG.iters * 2 * sc), ms: CONFIG.msBudget * M.msMul * sc };
+  }
+  function decideN(bot, game, rng, notes) {
+    var st = game.state, h = st.hand, L = En.legal(st), N = h.p.length, live = liveIn(h), M = CONFIG.mwn, i, k;
+    var hb = handBeliefs(game);
+    if (!hb.b) { tag('post:fallback:no-beliefs'); return null; }
+    streetSnap(hb, h);
+    var order = live.slice().sort(function (a, b) { return ((a - h.btn + N - 1) % N) - ((b - h.btn + N - 1) % N); });
+    var ranges = order.map(function (s) { return hb.snap && hb.snap[s] ? hb.snap[s] : hb.b[s]; });
+    if (ranges.some(function (r) { return !r; })) { tag('post:fallback:no-beliefs'); return null; }
+    for (k = h.actions.length - 1; k >= 0 && h.actions[k].type !== 'deal'; k--);
+    var path = [], off = false;
+    for (i = k + 1; i < h.actions.length; i++) {
+      var a = h.actions[i];
+      if (a.seat < 0 || a.type === 'return') continue;
+      if (order.indexOf(a.seat) < 0) { if (a.type === 'bet' || a.type === 'raise') off = true; continue; } // folded since: dead money
+      path.push({ kind: a.type === 'bet' || a.type === 'raise' ? 'raise' : a.type, to: a.to });
+    }
+    if (off) { tag('post:fallback:nway-offpath'); return null; }
+    var n = order.length, stacks = [], contrib = [], bets = [], dead = [], sumC = 0, sumD = 0, sumB = 0;
+    order.forEach(function (s) { var p = h.p[s]; stacks.push(st.seats[s].stack + p.bet); contrib.push(p.total - p.bet); bets.push(0); sumC += p.total - p.bet; sumB += p.bet; });
+    for (i = 0; i < N; i++) if (order.indexOf(i) < 0 && h.p[i].total > 0) { dead.push(h.p[i].total); sumD += h.p[i].total; }
+    var pc = L.pot - sumB, extra = pc - sumC - sumD;
+    if (extra < -1e-6 || extra > 0.5 * pc) { tag('post:fallback:nway-pot'); return null; }
+    var me = order.indexOf(bot.seat), must = order.map(function () { return -1; }), hole = h.holes[bot.seat], combo = C.comboIndex(hole[0], hole[1]);
+    must[me] = combo;
+    var bd = mwnBudget(game, h.street, n);
+    var spec = { nway: true, board: h.board.slice(), pot: pc, bets: bets, stacks: stacks, contrib: contrib, dead: dead, extraDead: extra, toAct: 0, ranges: ranges, must: must, path: path,
+      maxHands: M.hands[n] || 30, resid: M.resid, flopRunouts: M.runouts, rivers: M.rivers[n] || 8, maxRaises: M.maxRaises[n] || 1, jamRaise: !!M.jamRaise[n], maxRunouts: M.maxRunouts[n] || 12, bb: st.bb,
+      iters: bd.iters, msBudget: bd.ms, rng: new P.RNG((game.botSeed ^ (h.id * 2654435761) ^ (h.actions.length * 193)) >>> 0) };
+    if (P.EliteDiag) { P.EliteDiag.kind = 'decideN'; P.EliteDiag.combo = combo; }
+    var sol = P.Solver.solve3(spec), cur = sol.tree.cur;
+    if (!cur || cur.p !== me) { tag('post:fallback:nway-offpath'); return null; }
+    var probs = sol.curProbs(combo);
+    if (!probs || sol.t < Math.min(M.minIters, bd.iters)) { tag('post:fallback:nway-budget'); return null; }
+    tag('post:solverN');
+    var rawProbs = probs.slice(), acts = cur.acts, mods = gearMods(bot), lean = (bot.p.aggTilt || 0) + (mods.aggr - 1);
+    if (lean) {
+      probs = probs.map(function (p, j) { var kd = acts[j].kind; return (kd === 'bet' || kd === 'raise' || kd === 'allin') ? p * (1 + lean) : p; });
+      var t = probs.reduce(function (x, y) { return x + y; }, 0); probs = probs.map(function (p) { return p / t; });
+    }
+    var A = acts[sample(probs, rng)];
+    notes.push(n + '-way solved ' + sol.t + ' it/' + sol.ms + 'ms, ' + sol.H.map(function (x) { return x.n; }).join('v') + ' hands');
+    var out = { probs: {}, cls: A.kind === 'fold' ? 'fold' : (A.kind === 'check' || A.kind === 'call') ? (L.toCall > 0 ? 'call' : 'check') : 'raise', solver: true };
+    acts.forEach(function (x, j) { var nm = x.kind + (x.to && x.kind !== 'call' && x.kind !== 'check' ? ' ' + x.to : ''); out.probs[nm] = +(probs[j]).toFixed(3); });
+    if (A.kind === 'fold') out.action = L.toCall > 0 ? { type: 'fold' } : { type: 'check' };
+    else if (A.kind === 'check' || A.kind === 'call') out.action = { type: L.toCall > 0 ? 'call' : 'check' };
+    else if (!L.canRaise) out.action = { type: L.toCall > 0 ? 'call' : 'check' };
+    else out.action = { type: 'raise', to: legalTo(L, A.to) };
+    out.frac = A.to ? (A.to - L.myBet) / Math.max(1, L.pot) : 0;
+    out.solverInfo = { raw: rawProbs.map(function (p) { return +p.toFixed(3); }), it: sol.t, ms: sol.ms, hands: sol.H.map(function (x) { return x.n; }), forced: true, nway: n };
     return out;
   }
 

@@ -1043,6 +1043,7 @@
   }
 
   function Solver3(spec) {
+    if (spec.nway) return new SolverN(spec); // (overnight ov-multi: n players / side pots, see SolverN below)
     var dead = new Uint8Array(52), q, j, h, self = this;
     spec.board.forEach(function (c) { dead[c] = 1; });
     var must = spec.must || [-1, -1, -1], str = spec.resid ? P.Equity.comboStrengths(spec.board).str : null;
@@ -1296,6 +1297,221 @@
     return s;
   }
 
+  /* ================================================================== n players with side pots (SolverN)
+     Overnight ov-multi (research/overnight/multi.md). The multiway pots Solver3 cannot take: 4+ live players, and
+     3-way pots where a player is all-in (Solver3 equalises stacks, so a short all-in made every stack 0). Same design
+     as Solver3 (vector CFR with DCFR updates, average strategy played, rooted at the START of the betting round with
+     the street's actions replayed as spec.path, factorised showdown over opponents: card removal between the traverser
+     and each opponent exact, between opponents ignored), plus:
+     - real stacks per player (no equalising); a player with no chips behind (all-in) never acts but stays in every
+       showdown it is eligible for;
+     - exact layered side pots at every showdown: spec.contrib[q] = player q's chips in the pot before this street,
+       spec.dead = hand totals of players already out (dead money), spec.pot = the common pot at the street start;
+       each pot layer goes to the best hand among the live players who reach it (P = product over the eligible
+       opponents of W/C, the others contribute C);
+     - check-down leaves at the end of the street (the river is exact); no k4 continuation leaves.
+     Built through Solver3 (new P.Solver.Solver3(spec) with spec.nway returns a SolverN), so the browser's compute layer
+     (js/ai/compute.js, solve3 provider: worker / time slices) runs it unchanged. Interface as Solver3: tree.cur, H, t,
+     ms, run, curProbs. */
+  function buildTreeN(spec) {
+    var N = spec.ranges.length, street = streetOf(spec.board.length), bb = spec.bb || 50, nodes = 0, path = spec.path || [];
+    var pc = spec.pot, sz = spec.sizes || SIZES3[street], cur = null, bad = false, maxR = spec.maxRaises || 2;
+    var contrib = spec.contrib || [], dead = spec.dead || [], extra = spec.extraDead || 0, counts = { f: 0, s: 0 };
+    function seg(x, a, b) { return Math.max(0, Math.min(x, b) - a); }
+    function layers(b, fo) { // [{amt, mask}] pot layers at a showdown with bets b, folded mask fo
+      var tot = [], lv = [], q, j, out = [], prev = 0;
+      for (q = 0; q < N; q++) tot.push((contrib[q] || 0) + b[q]);
+      for (q = 0; q < N; q++) if (!(fo & (1 << q)) && lv.indexOf(tot[q]) < 0) lv.push(tot[q]);
+      lv.sort(function (x, y) { return x - y; });
+      for (var k = 0; k < lv.length; k++) {
+        var Lv = lv[k], amt = k === 0 ? extra : 0, mask = 0;
+        for (q = 0; q < N; q++) { amt += seg(tot[q], prev, Lv); if (!(fo & (1 << q)) && tot[q] >= Lv) mask |= 1 << q; }
+        for (j = 0; j < dead.length; j++) amt += seg(dead[j], prev, Lv);
+        out.push({ amt: amt, mask: mask }); prev = Lv;
+      }
+      var rem = 0; for (q = 0; q < N; q++) rem += Math.max(0, tot[q] - prev); for (j = 0; j < dead.length; j++) rem += Math.max(0, dead[j] - prev);
+      if (out.length) out[out.length - 1].amt += rem;
+      return out;
+    }
+    function term(t, w, b, s, fo) { var n = new TN(t, -1, b, s, pc, null); n.fo = fo; n.w = w; if (t === 's') { counts.s++; n.live = layers(b, fo); } else counts.f++; return n; }
+    function liveList(fo) { var L = []; for (var q = 0; q < N; q++) if (!(fo & (1 << q))) L.push(q); return L; }
+    function next(p, b, s, fo, pend, lastRaise, raises, pi) {
+      if (pend === 0) { if (pi >= 0 && pi === path.length && !cur) bad = true; return term('s', -1, b, s, fo); }
+      for (var k = 1; k <= N; k++) { var q = (p + k) % N; if (pend & (1 << q)) return mk(q, b, s, fo, pend, lastRaise, raises, pi); }
+      return term('s', -1, b, s, fo);
+    }
+    function mk(p, b, s, fo, pend, lastRaise, raises, pi) {
+      nodes++;
+      if (nodes > (spec.maxNodes || 20000)) { bad = true; return term('s', -1, b, s, fo); }
+      var node = new TN('a', p, b, s, pc, null); node.fo = fo; node.acts = []; node.kids = [];
+      if (pi >= 0 && pi === path.length) { cur = node; node.cur = true; }
+      var want = pi >= 0 && pi < path.length ? path[pi] : null, matched = !want, q;
+      var mx = 0; for (q = 0; q < N; q++) if (b[q] > mx) mx = b[q];
+      var toCall = mx - b[p], potNow = pc, oppMax = 0, others = false;
+      for (q = 0; q < N; q++) potNow += b[q];
+      for (q = 0; q < N; q++) if (q !== p && !(fo & (1 << q))) { oppMax = Math.max(oppMax, b[q] + s[q]); if (s[q] > 0) others = true; }
+      var myMax = b[p] + s[p], capTo = Math.min(myMax, Math.max(oppMax, mx));
+      var wantR = want && (want.kind === 'bet' || want.kind === 'raise' || want.kind === 'allin');
+      var jamOnly = spec.jamRaise && raises === maxR; // spec.jamRaise: one more raise level, all-in only
+      var canRaise = s[p] > toCall && others && (raises < maxR || jamOnly || wantR);
+      function add(kind, to, child) { node.acts.push({ kind: kind, to: to }); node.kids.push(child); }
+      function sub(isWant) { return isWant ? pi + 1 : -1; }
+      if (toCall > 0) {
+        var fo2 = fo | (1 << p), L2 = liveList(fo2);
+        add('fold', 0, L2.length === 1 ? term('f', L2[0], b, s, fo2) : next(p, b, s, fo2, pend & ~(1 << p), lastRaise, raises, want && want.kind === 'fold' ? (matched = true, pi + 1) : -1));
+        var callAmt = Math.min(toCall, s[p]), nb = b.slice(), ns = s.slice(); nb[p] += callAmt; ns[p] -= callAmt;
+        var wc = want && (want.kind === 'call' || want.kind === 'check'); if (wc) matched = true;
+        add('call', nb[p], next(p, nb, ns, fo, pend & ~(1 << p), lastRaise, raises, sub(wc)));
+      } else {
+        var wk = want && (want.kind === 'check' || want.kind === 'call'); if (wk) matched = true;
+        add('check', b[p], next(p, b, s, fo, pend & ~(1 << p), lastRaise, raises, sub(wk)));
+      }
+      if (canRaise) {
+        var tos = [], minTo = mx === 0 ? Math.max(bb, ROUND) : mx + Math.max(lastRaise, bb);
+        if (raises < maxR) (mx === 0 ? sz.bet : sz.raise).forEach(function (f) {
+          var to = mx === 0 ? rnd(f * potNow) : rnd(f * mx);
+          to = Math.max(to, minTo); if (to >= 0.67 * capTo) to = capTo; tos.push(to);
+        });
+        if ((raises < maxR || jamOnly) && capTo - mx <= (spec.jamMax !== undefined ? spec.jamMax : JAM_MAX) * (potNow + toCall)) tos.push(capTo);
+        var wTo = -1;
+        if (wantR) { wTo = Math.min(want.to, capTo); if (wTo > mx) tos.push(wTo); }
+        var seen = {};
+        tos.forEach(function (to) {
+          to = Math.min(to, capTo);
+          if (to <= mx || seen[to]) return; seen[to] = 1;
+          if (to < minTo && to < capTo && to !== wTo) return;
+          var nb2 = b.slice(), ns2 = s.slice(); nb2[p] = to; ns2[p] -= to - b[p];
+          var pend2 = 0; for (var r = 0; r < N; r++) if (r !== p && !(fo & (1 << r)) && ns2[r] > 0) pend2 |= 1 << r;
+          var isW = to === wTo; if (isW) matched = true;
+          add(to >= myMax ? 'allin' : (mx === 0 ? 'bet' : 'raise'), to, next(p, nb2, ns2, fo, pend2, Math.max(lastRaise, to - mx), raises + 1, sub(isW)));
+        });
+      }
+      if (!matched) bad = true;
+      return node;
+    }
+    var s0 = spec.stacks.slice(), b0 = spec.bets ? spec.bets.slice() : s0.map(function () { return 0; }), pend0 = 0;
+    for (var q0 = 0; q0 < N; q0++) if (s0[q0] > 0) pend0 |= 1 << q0;
+    var first = -1; // the first player in order (from spec.toAct) who has chips behind
+    for (var k0 = 0; k0 < N && first < 0; k0++) { var q1 = ((spec.toAct || 0) + k0) % N; if (pend0 & (1 << q1)) first = q1; }
+    var root = first >= 0 ? mk(first, b0, s0, 0, pend0, spec.lastRaise || 0, spec.raises || 0, 0) : term('s', -1, b0, s0, 0);
+    return { root: root, cur: bad ? null : cur, nodes: nodes, potCommon: pc, street: street, counts: counts, n: N };
+  }
+
+  function SolverN(spec) {
+    var N = spec.ranges.length, dead = new Uint8Array(52), k, i;
+    spec.board.forEach(function (c) { dead[c] = 1; });
+    var must = spec.must || [], str = spec.resid ? P.Equity.comboStrengths(spec.board).str : null;
+    this.N = N; this.nway = true;
+    var H = this.H = [];
+    for (k = 0; k < N; k++) H.push(buildHands(spec.ranges[k], dead, must[k] >= 0 ? must[k] : -1, spec.maxHands, spec.resid, str));
+    this.same = [];
+    for (i = 0; i < N; i++) { var row = []; for (k = 0; k < N; k++) { if (k === i) { row.push(null); continue; } var sm = new Int16Array(H[i].n); for (var hh = 0; hh < H[i].n; hh++) sm[hh] = H[k].pos[H[i].combo[hh]]; row.push(sm); } this.same.push(row); }
+    this.tree = buildTreeN(spec);
+    this.potCommon = this.tree.potCommon;
+    this.s0 = spec.stacks.slice();
+    this.spec = spec; this.t = 0; this.ms = 0; this.cancelled = false; this.stage = 0;
+    this.ro = this.tree.cur ? buildRunouts(spec.board, H, spec.flopRunouts || 25, spec.rng, spec.rivers) : { list: [] };
+    if (spec.maxRunouts && this.ro.list.length > spec.maxRunouts) { // flop: an evenly spaced subset of the (turn, river) samples
+      var L0 = this.ro.list, stp = L0.length / spec.maxRunouts, sub = [];
+      for (k = 0; k < spec.maxRunouts; k++) sub.push(L0[Math.floor(k * stp)]);
+      this.ro = { list: sub, cnt: null, pol: false };
+    }
+    this.Sc = new Float64Array(52);
+    var W = this.Wb = [], Cm = this.Cb = [];
+    for (k = 0; k < N; k++) { W.push(null); Cm.push(null); }
+    (function alloc(node) {
+      if (node.t !== 'a') return;
+      var n = H[node.p].n, A = node.acts.length;
+      node.reg = new Float32Array(n * A); node.sum = new Float32Array(n * A);
+      node.kids.forEach(alloc);
+    })(this.tree.root);
+  }
+  SolverN.prototype.compat = Solver3.prototype.compat;
+  SolverN.prototype.prodCm = function (i, R) {
+    var out = null;
+    for (var k = 0; k < this.N; k++) { if (k === i) continue; var c = this.compat(i, k, R[k]); if (!out) out = c; else for (var h = 0; h < out.length; h++) out[h] *= c[h]; }
+    return out || new Float64Array(this.H[i].n).fill(1);
+  };
+  SolverN.prototype.terminal = function (node, i, R) {
+    var N = this.N, T = node.pc, q, h, k, z;
+    for (q = 0; q < N; q++) T += node.b[q];
+    var base = node.s[i] - this.s0[i], pm = this.prodCm(i, R), n = pm.length, out = new Float64Array(n);
+    if (node.t === 'f' || (node.fo & (1 << i))) { var v = base + (node.t === 'f' && node.w === i ? T : 0); for (h = 0; h < n; h++) out[h] = v * pm[h]; return out; }
+    // the pot layers i is eligible for: amount and the eligible opponents (bit mask)
+    var lay = node.live, amt = [], om = [];
+    for (z = 0; z < lay.length; z++) if (lay[z].mask & (1 << i)) { amt.push(lay[z].amt); om.push(lay[z].mask & ~(1 << i)); }
+    var nl = amt.length, ot = [];
+    for (k = 0; k < N; k++) if (k !== i) ot.push(k);
+    var no = ot.length, Hi = this.H[i], list = this.ro.list, Sc = this.Sc, den = new Float64Array(n), num = [];
+    for (z = 0; z < nl; z++) num.push(new Float64Array(n));
+    var W = [], Cm = [];
+    for (z = 0; z < no; z++) { W.push(new Float64Array(n)); Cm.push(new Float64Array(n)); }
+    for (var r = 0; r < list.length; r++) {
+      var ro = list[r], A = ro.p[i];
+      for (z = 0; z < no; z++) { k = ot[z]; sweep1(A, ro.p[k], R[k], Hi.c1, Hi.c2, this.H[k].c1, this.H[k].c2, this.same[i][k], W[z], Cm[z], Sc); }
+      for (var x = 0; x < A.h.length; x++) {
+        h = A.h[x];
+        var d = 1; for (z = 0; z < no; z++) d *= Cm[z][h];
+        den[h] += d;
+        for (var l = 0; l < nl; l++) { var p = 1, m = om[l]; for (z = 0; z < no; z++) p *= (m & (1 << ot[z])) ? W[z][h] : Cm[z][h]; num[l][h] += p; }
+      }
+    }
+    for (h = 0; h < n; h++) {
+      var win = 0;
+      for (z = 0; z < nl; z++) { var eq = den[h] > 0 ? num[z][h] / den[h] : 1 / (1 + popc(om[z])); win += amt[z] * eq; }
+      out[h] = pm[h] * (base + win);
+    }
+    return out;
+  };
+  function popc(m) { var c = 0; while (m) { c += m & 1; m >>= 1; } return c; }
+  /* mode 0 = CFR (current strategies, updates), 1 = best response for i (average opponents), 2 = average profile */
+  SolverN.prototype.walk = function (node, i, rI, R, mode) {
+    var tt = node.t, h, a;
+    if (tt === 'f' || tt === 's') return this.terminal(node, i, R);
+    var p = node.p, A = node.acts.length, n = this.H[p].n, st = regMatch(mode === 0 ? node.reg : node.sum, n, A);
+    if (p === i) {
+      var vals = [], v = new Float64Array(n);
+      for (a = 0; a < A; a++) {
+        var ri = null;
+        if (mode === 0) { ri = new Float64Array(n); for (h = 0; h < n; h++) ri[h] = rI[h] * st[h * A + a]; }
+        vals.push(this.walk(node.kids[a], i, ri, R, mode));
+      }
+      if (mode === 1) { for (h = 0; h < n; h++) { var bv = vals[0][h]; for (a = 1; a < A; a++) if (vals[a][h] > bv) bv = vals[a][h]; v[h] = bv; } return v; }
+      for (h = 0; h < n; h++) { var s = 0; for (a = 0; a < A; a++) s += st[h * A + a] * vals[a][h]; v[h] = s; }
+      if (mode === 0) Solver.prototype.update.call(this, node.reg, node.sum, st, vals, v, rI, n, A);
+      return v;
+    }
+    var out = null, ni = this.H[i].n;
+    for (a = 0; a < A; a++) {
+      var rp = new Float64Array(n), any = false;
+      for (h = 0; h < n; h++) { rp[h] = R[p][h] * st[h * A + a]; if (rp[h] > 0) any = true; }
+      if (!any) continue;
+      var R2 = R.slice(); R2[p] = rp;
+      var c = this.walk(node.kids[a], i, rI, R2, mode);
+      if (!out) out = c; else for (h = 0; h < ni; h++) out[h] += c[h];
+    }
+    return out || new Float64Array(ni);
+  };
+  SolverN.prototype.run = function (iters, msBudget, cancel) {
+    var t0 = Date.now(), H = this.H, N = this.N, W = H.map(function (x) { return x.w; }), stop = cancel || this.spec.cancel;
+    if (!this.tree.cur) return this;
+    for (var it = 0; it < iters; it++) {
+      this.t++;
+      for (var i = 0; i < N; i++) if (this.s0[i] > 0) this.walk(this.tree.root, i, H[i].w, W, 0); // (all-in players never act)
+      if (msBudget && it >= 4 && Date.now() - t0 > msBudget) { it++; break; }
+      if (stop && stop()) { it++; this.cancelled = true; break; }
+    }
+    this.ms = (this.ms || 0) + Date.now() - t0;
+    return this;
+  };
+  SolverN.prototype.mass = function (i) { var W = this.H.map(function (x) { return x.w; }), pm = this.prodCm(i, W), m = 0; for (var h = 0; h < pm.length; h++) m += this.H[i].w[h] * pm[h]; return m; };
+  SolverN.prototype.value = function (i, mode) { var W = this.H.map(function (x) { return x.w; }), v = this.walk(this.tree.root, i, null, W, mode), s = 0; for (var h = 0; h < v.length; h++) s += this.H[i].w[h] * v[h]; return s / this.mass(i); };
+  SolverN.prototype.pot = function () { var t = this.potCommon; (this.spec.bets || []).forEach(function (x) { t += x; }); return t; };
+  /* local best-response gain of each player (fraction of the root pot) and the zero-sum check (values sum to the pot) */
+  SolverN.prototype.gains = function () { var o = []; for (var i = 0; i < this.N; i++) o.push((this.value(i, 1) - this.value(i, 2)) / this.pot()); return o; };
+  SolverN.prototype.zeroSumErr = function () { var s = 0; for (var i = 0; i < this.N; i++) s += this.value(i, 2); return Math.abs(s - this.pot()) / this.pot(); };
+  SolverN.prototype.curProbs = Solver3.prototype.curProbs;
+
   /* ------------------------------------------------------------------ anytime / cancellable search (Web Worker ready)
      search(spec, stages) runs a list of solves of increasing depth (iterative deepening). Each stage = spec overrides plus
        iters   iteration cap of the stage (deterministic bench mode uses only caps),
@@ -1344,5 +1560,6 @@
   }
 
   P.Solver = { solve: solve, Solver: Solver, regMatch: regMatch, SIZES: SIZES, CONT: CONT, JAM_MAX: JAM_MAX, buildTree: buildTree, buildRunouts: buildRunouts, eachNode: eachNode, search: search,
-    solve3: solve3, Solver3: Solver3, SIZES3: SIZES3, CONT3: CONT3, buildTree3: buildTree3 };
+    solve3: solve3, Solver3: Solver3, SIZES3: SIZES3, CONT3: CONT3, buildTree3: buildTree3,
+    SolverN: SolverN, buildTreeN: buildTreeN };
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));

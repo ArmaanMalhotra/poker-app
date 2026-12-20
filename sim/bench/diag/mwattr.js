@@ -9,9 +9,12 @@
 load('sim/bench/lib.js');
 load('sim/bench/scripted.js');
 load('sim/bench/lbr.js');
-var __AT = { rows: [], cur: null };
-function __atDec(g, seat, d) {
+var __AT = { rows: [], cur: null, ms: {} };
+function __atDec(g, seat, d, ms) {
   var h = g.state.hand, pth = (d && d.meta && d.meta.path) || '?';
+  var live = 0; for (var q = 0; q < h.p.length; q++) if (h.p[q].inHand && !h.p[q].folded) live++;
+  var tk = pth + (h.street ? '|s' + h.street + '|n' + live : ''), tm = __AT.ms[tk] || (__AT.ms[tk] = { n: 0, s: 0, mx: 0 });
+  tm.n++; tm.s += ms; if (ms > tm.mx) tm.mx = ms;
   if (!__AT.cur || __AT.cur.id !== h.id) __AT.cur = { id: h.id, cls: 'pre', pre: null, npd: 0 };
   var c = __AT.cur;
   if (h.street === 0) { if (!c.pre) c.pre = pth; return; }
@@ -35,7 +38,7 @@ function __atHand(h, r, aiv) {
   __AT.cur = null;
 }
 var __src = read('sim/bench/dup.js').replace(/^load\('sim\/bench\/(lib|scripted|lbr)\.js'\);\s*$/mg, '');
-__src = __src.replace("var pth = (d.meta && d.meta.path) || '?';", "var pth = (d.meta && d.meta.path) || '?'; __atDec(g, seat, d);");
+__src = __src.replace("var pth = (d.meta && d.meta.path) || '?';", "var pth = (d.meta && d.meta.path) || '?'; __atDec(g, seat, d, ms);");
 __src = __src.replace('naive.push(net); naiveAiv.push(net + cAiv);', 'naive.push(net); naiveAiv.push(net + cAiv); __atHand(h, r, net + cAiv);');
 __src = __src.replace('var line = JSON.stringify(res);', 'res.attr = __AT.rows; var line = JSON.stringify(res);');
 // opp=mix:t1,t2,... -> opponent seat k plays tier t[(k-1) % len] (a mixed table; archetypes still rotate per block)
@@ -46,6 +49,7 @@ if (__src.indexOf('__atDec') < 0 || __src.indexOf('__atHand') < 0) throw new Err
   var R = __AT.rows, tot = R.length, by = {};
   function add(k, v) { var o = by[k] || (by[k] = { n: 0, s: 0, s2: 0 }); o.n++; o.s += v; o.s2 += v * v; }
   R.forEach(function (x) { add('cat:' + x[0], x[4]); add('flop:' + (x[2] ? x[1] : 'out'), x[4]); add('pos:' + x[3], x[4]); add('pre:' + x[5].split(':').slice(0, 2).join(':'), x[4]); });
+  Object.keys(__AT.ms).sort().forEach(function (k) { var o = __AT.ms[k]; if (/^post/.test(k)) print('PATHMS ' + k + ' n=' + o.n + ' avg=' + (o.s / o.n).toFixed(0) + 'ms max=' + o.mx + 'ms'); });
   Object.keys(by).sort().forEach(function (k) {
     var o = by[k], m = o.s / o.n, sd = Math.sqrt(Math.max(0, o.s2 / o.n - m * m)), se = sd / Math.sqrt(o.n);
     print('ATTR ' + k + ' n=' + o.n + ' freq=' + (100 * o.n / tot).toFixed(1) + '% mean=' + m.toFixed(3) + 'bb +-' + (1.96 * se).toFixed(3) + ' contrib=' + (100 * o.s / tot).toFixed(2) + 'bb/100');
