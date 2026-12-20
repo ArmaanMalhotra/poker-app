@@ -113,7 +113,12 @@
     // turn-fix prototype (Reach gadget, Brown & Sandholm 2017): the in-position opponent's earlier actions this hand
     // that its observation solve rated below its best root action leave per-combo gifts (chips); the safe gadget facing
     // its bet on streets bbGiftSt lowers each combo's alt by bbGift x gift (capped at bbGiftCap x pot). 0 = off.
-    bbGift: 0, bbGiftCap: 0.5, bbGiftSt: [2]
+    bbGift: 0, bbGiftCap: 0.5, bbGiftSt: [2],
+    // deepCapOrder (HU200 AKo push/fold cap bug): facing an off-chart jam (open-jam, jam over a limp) with the effective stack
+    // above deepBB, the push/fold cap keeps the top `share` (4.3bb / depth) of hands, ranked by equity vs random, so at 200bb
+    // TT/JJ called while AK folded (+67bb call-off EV). true = rank by equity vs the top `share` of hands (the tight range a
+    // deep jam actually is): AK ranks above JJ. false = the old ranking. At or below deepBB nothing changes.
+    deepCapOrder: true
   };
 
   /* ------------------------------------------------------------------ preflop chart lookup */
@@ -1365,6 +1370,21 @@
   }
 
   /* facing an all-in preflop: exact equity vs the jammer's range (equilibrium + what this player really does) */
+  /* ov-hu (deepCapOrder): percentile of a class (0 = best) when the 169 classes are ranked by equity vs the top `share` of
+     hands (HU order), cached per share in 0.1% steps */
+  var capPctCache = {};
+  function deepCapPct(cls, share) {
+    var key = Math.round(share * 1000), pct = capPctCache[key];
+    if (!pct) {
+      var vs = R.topOf(R.uniform169(), key / 1000, true), sc = new Float32Array(169), order = [], c, k, cum = 0;
+      for (c = 0; c < 169; c++) { sc[c] = R.eqVsClassWeights(c, vs); order.push(c); }
+      order.sort(function (a, b) { return sc[b] - sc[a] || a - b; });
+      pct = new Float32Array(169);
+      for (k = 0; k < 169; k++) { c = order[k]; pct[c] = (cum + C.CLASS_COMBOS[c] / 2) / 1326; cum += C.CLASS_COMBOS[c]; }
+      capPctCache[key] = pct;
+    }
+    return pct[cls];
+  }
   function allInCall(bot, game, cls, notes) {
     var st = game.state, h = st.hand, L = En.legal(st), seat = bot.seat, ante = st.ante > 0;
     var ranges = [];
@@ -1403,6 +1423,7 @@
     // hands by HU equity): that caller faces the widest jam range that is ever right, so any real jammer is tighter
     if (CONFIG.pfJamChart !== false && ranges.length === 1 && h.raises <= 1 && R.huPercentile) {
       var effB = effStackStart(st, seat) / st.bb, share = clamp(4.3 / Math.max(1, effB), 0.02, 1), pc = R.huPercentile[cls];
+      if (CONFIG.deepCapOrder && effB > CONFIG.deepBB) pc = deepCapPct(cls, share); // (ov-hu) AK above JJ vs a deep jam
       if (pc > share) { var capP = clamp(1 - (pc - share) / 0.02, 0, 1); if (capP < pCall) { pCall = capP; notes.push('off-chart jam: push/fold cap ' + Math.round(share * 100) + '%'); } }
     }
     notes.push('call-off EV ' + evBB.toFixed(1) + 'bb (eq ' + Math.round(eq * 100) + '%)');
