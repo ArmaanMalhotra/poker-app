@@ -9,12 +9,17 @@
 load('sim/bench/lib.js');
 load('sim/bench/scripted.js');
 load('sim/bench/lbr.js');
-var __AT = { rows: [], cur: null, ms: {} };
+var __AT = { rows: [], cur: null, ms: {} }, __SHOW = null;
 function __atDec(g, seat, d, ms) {
   var h = g.state.hand, pth = (d && d.meta && d.meta.path) || '?';
   var live = 0; for (var q = 0; q < h.p.length; q++) if (h.p[q].inHand && !h.p[q].folded) live++;
   var tk = pth + (h.street ? '|s' + h.street + '|n' + live : ''), tm = __AT.ms[tk] || (__AT.ms[tk] = { n: 0, s: 0, mx: 0 });
   tm.n++; tm.s += ms; if (ms > tm.mx) tm.mx = ms;
+  if (__SHOW && __SHOW.test(pth)) { // show=<regex>: print the target's decisions on matching paths
+    var C = Poker.Cards, hole = h.holes[seat], L = Poker.Engine.legal(g.state);
+    print('SHOW ' + pth + ' hand ' + h.id + ' st' + h.street + ' live ' + live + ' ' + C.cardStr(hole[0]) + C.cardStr(hole[1]) + ' | ' + h.board.map(C.cardStr).join(' ') +
+      ' pot ' + (L.pot / g.state.bb).toFixed(1) + 'bb toCall ' + (L.toCall / g.state.bb).toFixed(1) + 'bb stack ' + (g.state.seats[seat].stack / g.state.bb).toFixed(1) + 'bb -> ' + d.action.type + (d.action.to ? ' ' + (d.action.to / g.state.bb).toFixed(1) : '') + ' ' + JSON.stringify(d.meta.probs));
+  }
   if (!__AT.cur || __AT.cur.id !== h.id) __AT.cur = { id: h.id, cls: 'pre', pre: null, npd: 0 };
   var c = __AT.cur;
   if (h.street === 0) { if (!c.pre) c.pre = pth; return; }
@@ -37,6 +42,7 @@ function __atHand(h, r, aiv) {
   __AT.rows.push([c.cls, flopN, tIn, pos, +aiv.toFixed(3), c.pre || '-', c.npd]);
   __AT.cur = null;
 }
+(function () { for (var i = 0; i < arguments.length; i++) { var m = /^show=(.*)$/.exec(arguments[i]); if (m) __SHOW = new RegExp(m[1]); } }).apply(null, typeof arguments !== 'undefined' ? arguments : []);
 var __src = read('sim/bench/dup.js').replace(/^load\('sim\/bench\/(lib|scripted|lbr)\.js'\);\s*$/mg, '');
 __src = __src.replace("var pth = (d.meta && d.meta.path) || '?';", "var pth = (d.meta && d.meta.path) || '?'; __atDec(g, seat, d, ms);");
 __src = __src.replace('naive.push(net); naiveAiv.push(net + cAiv);', 'naive.push(net); naiveAiv.push(net + cAiv); __atHand(h, r, net + cAiv);');

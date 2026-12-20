@@ -46,3 +46,8 @@ Reading:
   flop ~520 ms on the same run), N=4 turn ~1.1 s before cutting turn rivers to 8.
 - sim/test_nway.js (new): equal-stack N=3 tree identical in size to Solver3 eq-leaf tree; zero-sum within 2% (N=3) / 8% (N=5,
   opponent-opponent card removal ignored); exact side-pot payoffs with single-combo ranges; layers sum to the pot; convergence.
+- Browser check (headless Chrome, `index.html?autotest=elite&players=6&stack=20&days=5` with a scratch copy of index.html that
+  sets mwnOn=true and seats 2 Elites among Beginners; not committed): `COMPUTE mode=worker`; 3 `post:solverN` decisions ran in
+  the solve worker through the solve3 provider (132-920 iterations in ~790 ms each), no JS errors, other paths unchanged.
+- Sample decisions (`mwattr.js ... show=solverN`): folds TT on Ac6c4s 4-way facing 8bb into 40bb, folds air to shoves, calls a
+  flush draw cheaply and folds it to a turn shove; one questionable 4-way flop jam with A6o on 8s8c2c (15bb into 20bb).

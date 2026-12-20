@@ -509,6 +509,8 @@
        msMul    browser budget = CONFIG.msBudget x msMul x trialScale (as decide3)
        iterCap  det-mode caps per street (x iterMul by live players); minIters: fewer -> fallback */
   CONFIG.mwnOn = false;
+  CONFIG.mwnAll3 = false; // (experiment) every 3-way pot through decideN instead of decide3 / Solver3
+  CONFIG.mwnCapMul = 1;   // (bench experiment) multiplier on decideN's det-mode iteration caps
   CONFIG.mwn = { maxN: 6, hands: [0, 0, 0, 80, 50, 40, 30], maxRaises: [0, 0, 0, 2, 1, 1, 1], jamRaise: [0, 0, 0, 0, 1, 0, 0], maxRunouts: [0, 0, 0, 20, 12, 12, 12],
     resid: 8, runouts: 10, rivers: [0, 0, 0, 12, 8, 8, 8], msMul: 1.9, iterCap: { 1: 30, 2: 60, 3: 200 }, iterMul: [0, 0, 0, 1, 1, 0.67, 0.5], minIters: 8 };
   /* ------------------------------------------------------------------ Phase 2: postflop safe exploitation
@@ -2198,7 +2200,7 @@
   function mwnWants(h, nLive) {
     var M = CONFIG.mwn;
     if (!CONFIG.mwnOn || !M || nLive < 3 || nLive > M.maxN) return false;
-    if (nLive >= 4) return true;
+    if (nLive >= 4 || CONFIG.mwnAll3) return true;
     for (var i = 0; i < h.p.length; i++) if (h.p[i].inHand && !h.p[i].folded && h.p[i].allIn) return true;
     return false;
   }
@@ -2206,7 +2208,7 @@
     var M = CONFIG.mwn, B = game.bench || P.EliteBench, nf = M.iterMul[n] || 0.5;
     if (B && B.iterCap) {
       var c = (B.iterCap !== true && B.iterCap.decideN && B.iterCap.decideN[street]) || M.iterCap[street];
-      return { iters: Math.max(1, Math.round(c * nf * (B.capScale || 1) * (CONFIG.capMul || 1) * (CONFIG.capMulDec || 1))), ms: 0 };
+      return { iters: Math.max(1, Math.round(c * nf * (B.capScale || 1) * (CONFIG.capMul || 1) * (CONFIG.capMulDec || 1) * (CONFIG.mwnCapMul || 1))), ms: 0 };
     }
     var sc = scale(game);
     return { iters: Math.round(CONFIG.iters * 2 * sc), ms: CONFIG.msBudget * M.msMul * sc };

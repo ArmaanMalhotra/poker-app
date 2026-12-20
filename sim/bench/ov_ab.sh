@@ -13,5 +13,5 @@ for s in $(seq $S0 $S1); do
     [ -s $f ] && grep -q '^{' $f && continue
     echo "nice -n 10 $J sim/bench/diag/mwattr.js -- $ARGS seed=$s perdeal=1 tgtconf=$c > $f 2>&1"
   done
-done | xargs -P $PAR -I CMD bash -c CMD
+done | tr "\n" "\0" | xargs -0 -n 1 -P $PAR bash -c
 python3 sim/bench/diag/ov_pair.py sim/bench/out/ov $PRE
