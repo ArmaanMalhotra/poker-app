@@ -371,10 +371,11 @@
     // facing-size bucket, null = none]}: at such a node the opponent's reach-weighted fold frequency f is moved to
     // logistic(logit(f) + offset) (one weak-weighted shift found by bisection); other nodes keep the global shift.
     // Key street*10 (+0) = [offset]: the same for its check frequency at nodes where it is not facing a bet
-    if (spec.lock && (spec.lock.shift || spec.lock.sh || spec.lock.fq)) {
+    if (spec.lock && (spec.lock.shift || spec.lock.sh || spec.lock.fq || spec.lock.pq)) {
       var lp = spec.lock.player, Hl = H[lp], made = P.Equity.comboStrengths(spec.board).made, weak = new Float64Array(Hl.n);
       for (var hl = 0; hl < Hl.n; hl++) weak[hl] = Math.max(0, Math.min(1, 1.25 - 1.25 * made[Hl.combo[hl]]));
-      this.lock = { p: lp, shift: Math.max(-0.6, Math.min(0.6, spec.lock.shift || 0)), weak: weak, sh: spec.lock.sh || null, fq: spec.lock.fq || null };
+      this.lock = { p: lp, shift: Math.max(-0.6, Math.min(0.6, spec.lock.shift || 0)), weak: weak, sh: spec.lock.sh || null, fq: spec.lock.fq || null,
+        pq: spec.lock.pq || null }; // (ov-pop H4-lite: population fold offsets, see lockedPop)
     }
     // run-out sets of boards dealt inside the tree (depth > 0); root-board leaves use this.ro (node.ro = null)
     var rootKey = boardKey(spec.board), cache = {};
@@ -503,8 +504,18 @@
   };
   Solver.prototype.leafStrat = function (node, q, avg) { return regMatch(avg ? node.lsum[q] : node.lreg[q], this.H[q].n, KL); };
 
-  /* apply the exploit lock to an opponent strategy at a node where it faces a bet (fold is action 0) */
+  /* ov-pop H4-lite: spec.lock.pq = population fold-frequency offsets {street*10 + 1: [log-odds offset per facing-size
+     bucket]} for the human seat, applied on top of the other locks at nodes where the locked player faces a single bet
+     (nb = 1): the reach-weighted fold frequency f -> logistic(logit(f) + offset), via fqLocked */
   Solver.prototype.locked = function (node, st, rO) {
+    var L = this.lock, out = this.locked0(node, st, rO);
+    if (!L || !L.pq || !rO || node.p !== L.p || node.fixed || node.acts[0].kind !== 'fold') return out;
+    var row = L.pq[node.st * 10 + Math.min(2, Math.max(1, node.nb))], fx = node.fx, bk = fx < 0.4 ? 0 : fx < 0.7 ? 1 : fx < 1.0 ? 2 : fx < 1.6 ? 3 : 4;
+    var lor = row ? row[bk] : 0;
+    return lor ? this.fqLocked(node, out, rO, lor) : out;
+  };
+  /* apply the exploit lock to an opponent strategy at a node where it faces a bet (fold is action 0) */
+  Solver.prototype.locked0 = function (node, st, rO) {
     var L = this.lock;
     if (!L || node.p !== L.p || node.fixed) return st;
     if (node.acts[0].kind === 'check' && L.fq) { // Phase 3 check-frequency target where it is not facing a bet (key street*10)

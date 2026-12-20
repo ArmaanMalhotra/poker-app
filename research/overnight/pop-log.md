@@ -1,0 +1,35 @@
+# ov-pop overnight log (H4-lite: bounded population exploit vs the human seat, 6-max 20bb)
+
+Running log, appended after every experiment. Final report: research/overnight/pop.md.
+Conventions: jsc dup.js, n=6 depth=20 det=1 caps=0.35 rs=1 perdeal=1 unless stated. Paired = same seed, deal-by-deal
+difference of perDealAivat (on - off), bb/100 with 95% CI over deals (sim/bench/pop_pair.py).
+
+## 2026-12-20 22:57 start
+- Merged `h2-deviations` (2ad3a37) into ov-pop.
+- How Elite knows the human seat: `state.seats[s].isHuman` is already in every seat view (engine.js newGame sets it
+  for game.humanSeat; Game.seatView shallow-copies state). It is the public "You" label, so no new information is
+  exposed; test_stage1's "no humanSeat in the view" rule is untouched. Bench: dup.js `hum=1` sets it on every
+  opponent seat (the bench has no real human; humanSeat = -1).
+- User's own 190 logged hands (5-max tourney, aggregates only): VPIP 36%, PFR 25%, folds 9/13 facing flop bets,
+  raised 0/13 facing flop bets, folded 3/3 to postflop jams, own flop bets ~1.05 pot. Tiny sample, but same direction
+  as the H2 pros (over-folding, under-raising), not a calling station.
+
+## Human-model bots (sim/bench/humanbots.js, opp=h:<pool>)
+- Scripted 'baseline' regular + a frequency model when facing a single postflop bet: fold the weakest f, raise the
+  strongest r of the hands reaching the spot, per (street, size bucket, HU/MW), from the pool's measured raw rates;
+  e-cuts from calibration quantiles (sim/bench/humanbots_cal.py -> sim/bench/humanbots_cal.json).
+- Pools: pros (H2 Pluribus pros; FIT pool), hhq (HandHQ 2009 600/1000NL regs; held-out), low (HandHQ 2009 25/50NL;
+  held-out, sticky turn/river, size-sensitive), sticky (synthetic station-lite stress test).
+- Calibration 1: target=advanced table, h:pros sopt=cal:1 (baseline responses, logging e), 10k deals ->
+  per-street pooled quantiles. Check vs Advanced (4k deals each): achieved flop HU fold pros .44 (target ~.40-.42),
+  hhq .475, low .568, sticky .283; turn pros .38, hhq .47, low .46, sticky .26; river pros .47, hhq .41, low .36,
+  sticky .22. River small-bet cells under-fold (pooled quantile vs that cell's stronger range); re-calibrating with
+  Elite as the bettor next.
+
+## Elite side (CONFIG.pop, default off)
+- js/ai/elite.js: CONFIG.pop block + popPlan(); solveFor adds spec.lock.pq when the opponent seat isHuman.
+- js/ai/solver.js: lock.pq applied after the other locks (locked() wraps the old body, renamed locked0) via fqLocked.
+- Offsets fq (log-odds, pros vs Pluribus, strength-adjusted per size cell + street SPR<=5 correction):
+  flop [.335, .02, -.205, 0, 0], turn [.185, .255, -.11, .40, .40], river [.32, .55, .40, .17, .17];
+  x w, fading with nK/(nK + n faced bets), nK = 30.
+- Smoke test (20 deals): pop applied in 24 decision solves, decisions change only in those hands.

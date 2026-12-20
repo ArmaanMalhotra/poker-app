@@ -41,12 +41,15 @@
             replays, Elite's per-opponent hand counts grow 1 per hand and restart with each replay, scripted state fresh)
    ediag    1: install P.EliteDiag and aggregate every field Elite logs there (and unknown decision-meta fields) on the
             target's decisions: numbers -> mean/min/max, strings -> counts, arrays drained in place (tolerant reader)
+   opp=h:<pool>  human-model bots (sim/bench/humanbots.js: pros | hhq | low | sticky); hum=1 flags every opponent seat as a
+            human seat (state.seats[s].isHuman, which the app sets for the player's seat), so Elite's human-only layers apply
    tiltthr  thresholds for the tilt-detection precision/recall (default 0.15,0.25,0.4); tiltkey = profile field to read.
             Tilt metrics are produced automatically when the opponent is s:tilter.
    Reports bb/100 for the target with 95% CIs: naive (seat-hands as iid), duplicate, duplicate + all-in EV,
    duplicate + AIVAT-lite chance correction (lib.js: aivatCorrections). */
 load('sim/bench/lib.js');
 load('sim/bench/scripted.js');
+load('sim/bench/humanbots.js');
 load('sim/bench/lbr.js');
 (function () {
   var P = BENCH.loadAll(), A = BENCH.args;
@@ -64,6 +67,7 @@ load('sim/bench/lbr.js');
   var SOPT = BENCH.parseKV(A.sopt), TGTCONF = A.tgtconf ? BENCH.parseKV(A.tgtconf) : null, OPPCONF = A.oppconf ? BENCH.parseKV(A.oppconf) : null;
   if (OPP === 'eq') { OPP = 'elite'; OPPCONF = OPPCONF || {}; if (OPPCONF.noExploit === undefined) OPPCONF.noExploit = true; }
   if (TGTCONF || OPPCONF) BENCH.installSeatConf();
+  var HUM = A.hum === '1'; // (ov-pop) flag the opponent seats as human seats (state.seats[s].isHuman, public in the app)
   var CURVE = +(A.curve || 0), MEMCHECK = A.memcheck === '1', EDIAG = A.ediag === '1';
   var TILT_THR = (A.tiltthr || '0.15,0.25,0.4').split(',').map(Number), TILTKEY = A.tiltkey || null;
   var ediagAgg = {}, ediagN = 0, KNOWN_D = { path: 1, pfx: 1, kind: 1, combo: 1, pfK: 1, pfMapped: 1, pfmap: 1, onDecision: 1 };
@@ -123,6 +127,7 @@ load('sim/bench/lbr.js');
   }
   function withConf(pol, conf) { if (conf) pol.conf = conf; return pol; }
   function oppPolicy(b, k) {
+    if (OPP.indexOf('h:') === 0) { var hp = OPP.slice(2); return { factory: function (P, seat, g) { return HUMANBOTS.make(hp, P, seat, g, BENCH.mix(SEED, b * 41 + k), SOPT); }, name: 'h:' + hp, label: 'h:' + hp }; } // (ov-pop human-model bots)
     if (OPP.indexOf('s:') === 0) { var kind = OPP.slice(2); return { factory: function (P, seat, g) { return SCRIPTED.make(kind, P, seat, g, BENCH.mix(SEED, b * 31 + k), SOPT); }, name: 's:' + kind, label: 's:' + kind }; }
     if (OPP.indexOf('lbr:') === 0) { var set = OPP.slice(4); return { factory: function (P, seat, g) { return LBR.make(set, P, seat, g, BENCH.mix(SEED, b * 37 + k)); }, name: 'lbr:' + set, label: 'lbr:' + set }; }
     return withConf(tierPolicy(OPP, b, k), OPPCONF);
@@ -232,6 +237,7 @@ load('sim/bench/lbr.js');
       var g = BENCH.makeGame({ seats: seats, seed: gseed, depth: DEPTH, scale: SCALE, eliteBench: EB, reseed: RS });
       curGame = g; tgtSeat = r;
       seats.forEach(function (pol, s) { if (pol.conf) g.bots[s].eliteConf = pol.conf; });
+      if (HUM) for (var hs = 0; hs < N; hs++) if (hs !== r) g.state.seats[hs].isHuman = true; // (ov-pop) hum=1: every opponent seat is flagged as the human (public "You" flag)
       if (MEMCHECK) memCheckSeats(g, seats, r, pols);
       var tilters = []; for (var ts in g.bots) if (g.bots[ts].bench && g.bots[ts].bench.kind === 'tilter') tilters.push(+ts);
       for (var k = 0; k < H; k++) {

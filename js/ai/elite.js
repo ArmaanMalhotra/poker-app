@@ -559,6 +559,44 @@
    gain over the pre-Phase-2 layer at 1-2k deals (station -4 +- 14, stabber +8.5 +- 13, over-folder and tiers within +-5 of 0), and
    lik / gadget / chk each measured negative. The defaults below are the best (neutral, safe) variant: on = locks only. */
   var P3 = CONFIG.p3 = { on: false, lik: false, locks: true, gadget: false, zGate: 1, minN: 1, lorCap: 3, hudK: 0, minConf: 0.02, spread: 0, pool: true, chk: false, N0: 4, gK: 1, gpg: null, poolSt: true, dDef: 0 };
+  /* ---- H4-lite: population prior against the human seat (overnight branch ov-pop; research/overnight/pop.md) ----
+     An "unknown human" prior. In a heads-up postflop decision solve against the seat the table marks as the human
+     (state.seats[s].isHuman: the player's own "You" seat in the app, public information; bots are never targeted),
+     the opponent's reach-weighted fold frequency facing a single bet is moved by a log-odds offset per street and
+     facing-size bucket (solver lock pq, applied on top of the shipped HUD fold shift; js/ai/solver.js locked()).
+     The offsets fq[street] (buckets bet/pot < 0.4, 0.4-0.7, 0.7-1.0, 1.0-1.6, >= 1.6) are the H2 study's pros-vs-Pluribus
+     fold differences (research/h2-human-deviations.md; strength-adjusted per size cell, plus each street's SPR <= 5
+     correction, since every 20bb pot is low-SPR): pros fold more to small flop bets and less to big ones, more to turn
+     and river bets. They are scaled by w (the epsilon knob: 0 = off, 1 = the full pros estimate) and fade as the
+     per-opponent read takes over: x nK / (nK + n), n = bets this seat has faced in this bot's own HUD.
+     sets: which streets are used ('flop', 'tr' = turn + river, 'all'). Bench: tgtconf=popBench:on=1;w=0.5;sets=flop. Shipped OFF unless research/overnight/pop.md says otherwise. */
+  var POP = CONFIG.pop = { on: false, w: 1, nK: 30, sets: 'all',
+    fq: { 1: [0.335, 0.02, -0.205, 0, 0], 2: [0.185, 0.255, -0.11, 0.40, 0.40], 3: [0.32, 0.55, 0.40, 0.17, 0.17] } };
+  function popCfg() { // CONFIG.pop, with bench-only overrides CONFIG.popBench = 'on=1;w=0.5;sets=flop' (dup.js tgtconf=popBench:...)
+    var c = CONFIG.pop || POP, o = CONFIG.popBench;
+    if (!o || typeof o !== 'string') return c;
+    if (popCfg.k === o) return popCfg.v;
+    var v = {}, k; for (k in c) v[k] = c[k];
+    o.split(';').forEach(function (kv) { var q = kv.split('='); if (q.length < 2) return; var x = q[1]; v[q[0]] = x === 'true' || x === 'on' ? true : x === 'false' || x === 'off' ? false : isNaN(+x) ? x : +x; });
+    popCfg.k = o; popCfg.v = v;
+    return v;
+  }
+  function popPlan(game, opp) { // {street*10 + 1: [offset per bucket]} for this decision's solve, or null
+    var POP = popCfg();
+    if (!POP.on || CONFIG.noExploit || !(POP.w > 0)) return null;
+    var st = game.state, h = st.hand, seat = st.seats && st.seats[opp];
+    if (!seat || !seat.isHuman || !h || h.street < 1) return null;
+    var W = game.world(), S = W && W.stats && W.stats.s && W.stats.s[opp], n = S ? S.facedBet || 0 : 0;
+    var k = POP.w * POP.nK / (POP.nK + n), out = {}, any = false, str, b;
+    for (str = h.street; str <= 3; str++) {
+      if (POP.sets === 'flop' && str !== 1) continue;
+      if (POP.sets === 'tr' && str === 1) continue;
+      var row = POP.fq[str], r2 = [];
+      for (b = 0; b < 5; b++) { var v = row ? Math.round(k * (row[b] || 0) * 1e4) / 1e4 : 0; r2.push(v); if (v) any = true; }
+      out[str * 10 + 1] = r2;
+    }
+    return any ? out : null;
+  }
   function p3on() { return P3.on && !CONFIG.noExploit && !!P.OppModel; }
   function p2on() { return P2.on && !CONFIG.noExploit && !!P.OppModel; }
   // the model itself (counts, equilibrium EWMAs, showdowns, timing, leak sheet) is kept whenever p2.model is set, even with
@@ -987,7 +1025,9 @@
     if (CONFIG.benchNoLead && h.street === 1 && me === 0 && L.toCall === 0 && !spec.checked && pfLastRaiser(h) === opp) spec.noRaise = true; // (experiment 4, bench only)
     if (lockFor && (!p2on() || P2.legacy)) spec.lock = { player: 1 - me, shift: foldShift(game.world(), lockFor, opp) }; // (p2.legacy: keep the global fold shift)
     var x3 = x2 && x2.p3;
-    if (lockFor && x3 && x3.fq && spec.lock) spec.lock.fq = x3.fq; // Phase 3 per-spot fold-frequency targets (other nodes: the global shift)
+    if (lockFor && x3 && x3.fq && spec.lock) spec.lock.fq = x3.fq;
+    var pq = lockFor ? popPlan(game, opp) : null; // (ov-pop H4-lite: population fold offsets vs the human seat)
+    if (pq) { spec.lock = spec.lock || { player: 1 - me, shift: 0 }; spec.lock.pq = pq; if (P.EliteDiag) P.EliteDiag.pop = (P.EliteDiag.pop || 0) + 1; } // Phase 3 per-spot fold-frequency targets (other nodes: the global shift)
     var xp = x2 && x2.xp;
     if (xp && xp.sh) spec.lock = { player: 1 - me, shift: 0, sh: xp.sh }; // Phase 2 budgeted spot locks (exploit solve only)
     if (x2 && x2.br) spec.wantBR = 1 - me;   // one BR pass of the opponent (budget); the worker returns it with the result
