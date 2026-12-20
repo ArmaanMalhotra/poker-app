@@ -56,3 +56,14 @@ common: `dup.js target=elite:machine opp=ref:machine ref=elite-ref n=2 caps=0.35
 - 200bb seed 601: base (`tgtconf=deepCapOrder:false` = main) and ARM (`tgtconf=sbV5F:0.03,sbFlopSizes:0.33,bbGift:1`)
 - 100bb seed 602: base. (ARM at 100bb + LBR next wave.)
 ARM's SB-hand difference measures sbV5F + sbFlopSizes; BB-hand difference measures bbGift (expected ~0) + session memory.
+
+## 23:20 extra switch + tests; wave 2 chained
+- `sbFlopAll` (default off): sbFlopSizes also on limped / 3-bet (SB = caller) / 4-bet flops where the SB is checked to.
+  Motive: Elite's IP SB uses 0.75 pot where GTO Wizard uses 0.33 in every pot type (3BP stab 27.7% at 0.75 vs GTOW 26.3% at 0.33;
+  4BP c-bet 0.75 53% vs GTOW 0.5 50%; limped 0.75 40% vs GTOW 0.5 39%).
+- `sim/test_ovhu.js` (in ci.sh): deepCapOrder, sbV5F, sbFlopSizes / sbFlopAll scope checks, 20bb identical.
+- Wave 2 chained (scratch dup/wave2.sh, runs from a frozen copy dup/snap1 = commit 2e9fb51 code): 100bb ARM seed 602,
+  LBR 100bb (`opp=lbr:fcpa+j seed=11`) base and ARM, maxsecs 9600.
+- Other findings parked (cost estimates small or no principled fix tonight): BB vs 4-bet folds 64% (GTOW 28%) via pfx read
+  (~0.5 bb/100); BB vs open folds 29.5% (2.25bb) / 36% (2.75bb) = the chart's equilibrium vs a 52% opener while GTOW opens 82%
+  (pfx moves it only for marginal classes; ~0.8 bb/100); SB calls flop check-raises too often (fold 20% vs GTOW 35-63%, n small).
