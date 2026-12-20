@@ -25,6 +25,7 @@ for (fe, re_), (fb, rb) in zip(E, B):
         d = x[4] - y[4]; tot += 1
         add('all', d)
         add('cat:' + x[0], d)
+        add('catB:' + y[0], d)
         add('flopE:' + (str(x[1]) if x[2] else 'out') + ' flopB:' + (str(y[1]) if y[2] else 'out'), d)
         add('pos:' + str(x[3]), d)
         add('preE:' + ':'.join(x[5].split(':')[:2]), d)

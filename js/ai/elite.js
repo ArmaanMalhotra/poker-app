@@ -511,6 +511,11 @@
   CONFIG.mwnOn = false;
   CONFIG.mwnAll3 = false; // (experiment) every 3-way pot through decideN instead of decide3 / Solver3
   CONFIG.mwnCapMul = 1;   // (bench experiment) multiplier on decideN's det-mode iteration caps
+  /* overnight ov-multi, preflop limped pots: facing open-limpers (treated as dead money, see pfHistory) Elite never
+     over-limps: the chart's call mass is folded. For the small blind the chart's "call" at its first-in node is its
+     complete (about half of all hands at 15-30bb 6-max), so with limpers in front the SB folded every hand it would
+     have limped, for 0.5bb into a bigger pot. sbOverLimp true = the SB keeps its chart completes (raises unchanged). */
+  CONFIG.sbOverLimp = false;
   CONFIG.mwn = { maxN: 6, hands: [0, 0, 0, 80, 50, 40, 30], maxRaises: [0, 0, 0, 2, 1, 1, 1], jamRaise: [0, 0, 0, 0, 1, 0, 0], maxRunouts: [0, 0, 0, 20, 12, 12, 12],
     resid: 8, runouts: 10, rivers: [0, 0, 0, 12, 8, 8, 8], msMul: 1.9, iterCap: { 1: 30, 2: 60, 3: 200 }, iterMul: [0, 0, 0, 1, 1, 0.67, 0.5], minIters: 8 };
   /* ------------------------------------------------------------------ Phase 2: postflop safe exploitation
@@ -1229,7 +1234,7 @@
     var limpers = toks.filter(function (t) { return t.limp; }).length;
     if (!pr && seat === h.bbSeat && L.toCall === 0 && limpers) { pr = (chart(ante, effBB, bbVsLimpKey(toks.K), toks.K) || { probs: function () { return null; } }).probs(cls); tag('pre:chart:bb-vs-limp'); }
     if (!pr) { tag('pre:fallback:off-tree'); return null; } // off the solved tree (odd lines): caller falls back to the reads engine
-    if (limpers && L.toCall > 0 && h.raises === 0) { pr.f += pr.c; pr.c = 0; } // never over-limp
+    if (limpers && L.toCall > 0 && h.raises === 0 && !(CONFIG.sbOverLimp && seat === h.sbSeat)) { pr.f += pr.c; pr.c = 0; } // never over-limp (CONFIG.sbOverLimp: the SB keeps its chart completes)
     if (limpers) notes.push(limpers + ' limper' + (limpers > 1 ? 's' : '') + ' treated as dead money');
     // archetype lean (small): pressure players widen raises a touch, balanced by keeping value hands
     var lean = bot.p.aggTilt || 0;
@@ -2369,7 +2374,7 @@
     if (!pr && seat === h.bbSeat && L.toCall === 0 && limpers) pr = (chart(ante, effBB, bbVsLimpKey(toks.K), toks.K) || { probs: function () { return null; } }).probs(cls);
     if (!pr) return null;
     pr = { f: pr.f || 0, c: pr.c || 0, r: pr.r || 0, a: pr.a || 0 };
-    if (limpers && L.toCall > 0 && h.raises === 0) { pr.f += pr.c; pr.c = 0; } // never over-limp
+    if (limpers && L.toCall > 0 && h.raises === 0 && !(CONFIG.sbOverLimp && seat === h.sbSeat)) { pr.f += pr.c; pr.c = 0; } // never over-limp (CONFIG.sbOverLimp: the SB keeps its chart completes)
     if (!L.canRaise) { pr.c += pr.r + pr.a; pr.r = pr.a = 0; }
     if (L.toCall === 0) { pr.c += pr.f; pr.f = 0; }
     var myTo = L.canRaise ? legalTo(L, raiseSize(st, h, seat, toks, effBB, ante, game, bot)) : 0;

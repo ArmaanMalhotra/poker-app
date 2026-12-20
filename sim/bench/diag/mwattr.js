@@ -24,8 +24,8 @@ function __atDec(g, seat, d, ms) {
   var c = __AT.cur;
   if (h.street === 0) { if (!c.pre) c.pre = pth; return; }
   c.npd++;
-  var rank = { pre: 0, hu: 1, s3: 2, fb3b: 3, fb3o: 4, fb3a: 5, fbo: 6, fb4: 7 };
-  var k = /^post:solver3/.test(pth) ? 's3' : /^post:solver/.test(pth) ? 'hu' : /multiway4/.test(pth) ? 'fb4' : /multiway-allin/.test(pth) ? 'fb3a'
+  var rank = { pre: 0, hu: 1, s3: 2, sN: 3, fb3b: 4, fb3o: 5, fb3a: 6, fbo: 7, fb4: 8 };
+  var k = /^post:solver3/.test(pth) ? 's3' : /^post:solverN/.test(pth) ? 'sN' : /^post:solver/.test(pth) ? 'hu' : /multiway4/.test(pth) ? 'fb4' : /multiway-allin/.test(pth) ? 'fb3a'
     : /3way-offpath/.test(pth) ? 'fb3o' : /3way-budget/.test(pth) ? 'fb3b' : 'fbo';
   if (rank[k] > rank[c.cls]) c.cls = k;
 }
