@@ -104,6 +104,10 @@ function rspot(depth, line, elite, conf) { // root spec sizes of Elite's decisio
   ok(b.roots.every(function (r) { return r === null; }), '... switch off: the tree sizes');
   var c20 = rspot(20, [R1(2.5), C1, K1], 'sb', { sbFlopSizes: [0.33] }), d20 = rspot(20, [R1(2.5), C1, K1], 'sb', { sbFlopSizes: null });
   ok(JSON.stringify(c20.roots) === JSON.stringify(d20.roots) && JSON.stringify(c20.d.action) === JSON.stringify(d20.d.action), '20bb: identical with the switch on');
+  var t3a = rspot(200, [R1(2.5), R1(10), C1, K1], 'sb', { sbFlopSizes: [0.33], sbFlopAll: true }), t3b = rspot(200, [R1(2.5), R1(10), C1, K1], 'sb', { sbFlopSizes: [0.33] });
+  ok(t3a.roots.length && t3a.roots.every(function (r) { return r === '[0.33]'; }) && t3b.roots.every(function (r) { return r === null; }), '200bb 3-bet pot, Elite SB (caller) checked to: [0.33] only with sbFlopAll');
+  var lpa = rspot(200, [C1, K1, K1], 'sb', { sbFlopSizes: [0.33], sbFlopAll: true });
+  ok(lpa.roots.length && lpa.roots.every(function (r) { return r === '[0.33]'; }), '200bb limped pot, Elite SB checked to: [0.33] with sbFlopAll');
   var bbA = rspot(200, [R1(2.5), C1], 'bb', { sbFlopSizes: [0.33] }), bbB = rspot(200, [R1(2.5), C1], 'bb', { sbFlopSizes: null });
   ok(JSON.stringify(bbA.roots) === JSON.stringify(bbB.roots) && JSON.stringify(bbA.d.action) === JSON.stringify(bbB.d.action), '200bb Elite BB first on the flop: identical');
 })();

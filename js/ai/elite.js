@@ -109,7 +109,8 @@
     //   sbFlopSizes  SRP flop, Elite the preflop raiser, in position after a check: root bet sizes (null = tree 0.33/0.75)
     //   sbTurnSizes  SRP turn, Elite the preflop raiser, in position after a check: root bet sizes (null = tree 0.5/1.0)
     //   sbRivSizes   SRP river, the same (null = tree 0.33/0.75/1.5)
-    sbV5F: 0, sbV5Real: 0.9, sbV5T: 1.0, sbFlopSizes: null, sbTurnSizes: null, sbRivSizes: null,
+    //   sbFlopAll    (ov-hu) sbFlopSizes on every flop Elite (SB) is checked to: also limped, 3-bet (as the caller) and 4-bet pots
+    sbV5F: 0, sbV5Real: 0.9, sbV5T: 1.0, sbFlopSizes: null, sbTurnSizes: null, sbRivSizes: null, sbFlopAll: false,
     // turn-fix prototype (Reach gadget, Brown & Sandholm 2017): the in-position opponent's earlier actions this hand
     // that its observation solve rated below its best root action leave per-combo gifts (chips); the safe gadget facing
     // its bet on streets bbGiftSt lowers each combo's alt by bbGift x gift (capped at bbGiftCap x pot). 0 = off.
@@ -915,7 +916,7 @@
     if (actor !== game.seat || me !== 1 || L.toCall !== 0 || !sbDeep(game)) return;
     var pr = [], i, a;
     for (i = 0; i < h.actions.length; i++) { a = h.actions[i]; if (a.street === 0 && (a.type === 'raise' || a.type === 'bet')) pr.push(a.seat); }
-    if (pr.length !== 1 || pr[0] !== actor) return;
+    if ((pr.length !== 1 || pr[0] !== actor) && !(CONFIG.sbFlopAll && h.street === 1)) return; // (ov-hu) sbFlopAll: any pot type
     var Z = P.Solver.SIZES, sz = h.street === 1 ? CONFIG.sbFlopSizes : h.street === 2 ? CONFIG.sbTurnSizes : CONFIG.sbRivSizes;
     if (sz) spec.rootSizes = { bet: [].concat(sz), raise: Z[h.street].raise };
   }
