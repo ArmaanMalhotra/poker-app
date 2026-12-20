@@ -78,3 +78,23 @@ ARM's SB-hand difference measures sbV5F + sbFlopSizes; BB-hand difference measur
 ## 23:35 wave 3 chained (scratch dup/wave3.sh, frozen copy dup/snap2 = sbFlopAll commit): ARM2 = ARM + sbFlopAll + sbTurnSizes [0.75,1.5]
 on the SAME seeds (200bb 601, 100bb 602, LBR seed 11), so it pairs with the wave 1/2 base runs and with ARM; ends by 07:00.
 sbTurnSizes [0.75,1.5] = GTO Wizard's main SB turn sizes (0.75 26%, overbets 16%) in place of the tree's 0.5/1.0, same cost.
+
+## 23:45 KEY EVIDENCE: the BB turn folds are -EV against GTO Wizard's real hands (scratch foldev.py + ev7.py)
+For every logged BB decision facing a first bet in a single-raised pot, Elite's equity vs GTO Wizard's ACTUAL hole cards
+(logged after each hand, never seen by Elite) and the call-down EV of calling (eq x (pot + call) - call; ignores later betting):
+| street, bet size | Elite folds: n, eq, pot odds, call-down EV per fold | Elite calls: n, call-down EV |
+|---|---|---|
+| turn 0.33 pot | 89, 0.326, 0.199, **+1.56 +- 0.87 bb** | 76, +5.41 |
+| turn 0.6-0.85 pot | 134, 0.385, 0.300, **+2.12 +- 1.27 bb** | 82, +3.76 |
+| turn 1.2-2x | 63, 0.412, 0.369, +0.46 +- 3.09 | 25, +5.78 |
+| river 0.6-0.85 | 98, 0.240, 0.286, -0.54 +- 2.95 | 83, +3.76 |
+| river pot | 59, 0.254, 0.333, -0.50 +- 5.12 | 30, +9.43 |
+River folds are calibrated (~0); turn folds give up ~+1.5-2 bb each (an upper bound: river betting is ignored, but the
+river folds show Elite does not lose that back later). ~290 turn folds per 12k hands -> on the order of 2-4 bb/100 overall.
+This is the largest single fixable leak found tonight, and bbGift does not touch it.
+
+## 23:50 bbTurnPg / bbTurnTau (default off), commit after this entry
+Turn-only version of bb-belief's bbGadPg: the turn safe gadget's entering decision is the Bayesian model (observation
+likelihood ^ bbTurnTau) with weight bbTurnPg; the beliefs themselves are not tempered (bb-belief's arm T, which tempered all
+beliefs, failed its gates). Replays of the 80 turn spots (pg 1 tau 1; pg 1 tau 0.5; pg 0.5 tau 0.5) and a river control are
+queued at the start of wave 2 (wave2.sh rewritten; LBR ARM gets the remaining time of that slot).
