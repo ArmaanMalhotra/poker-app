@@ -33,3 +33,10 @@ difference of perDealAivat (on - off), bb/100 with 95% CI over deals (sim/bench/
   flop [.335, .02, -.205, 0, 0], turn [.185, .255, -.11, .40, .40], river [.32, .55, .40, .17, .17];
   x w, fading with nK/(nK + n faced bets), nK = 30.
 - Smoke test (20 deals): pop applied in 24 decision solves, decisions change only in those hands.
+
+## 23:15-23:35 pilot (600 deals, seeds 1001 pros / 1002 hhq; `sim/bench/pop_run.sh`, on = tgtconf=popBench:on=1, w=1, sets=all)
+- Bot frequencies vs Elite (off arm, HU facing a single bet, all sizes): pros flop fold .41 raise .06, turn .32, river .43;
+  hhq flop .47 raise .15, turn .50, river .43 raise .10. Elite's flop bets seen are mostly 0.75 pot and jams (0.33 rare).
+- pros (fit pool): on - off **+2.17 +- 3.25** bb/100 (600 deals, 73 deals changed). Elite vs the off arm only +1.3.
+- Added (not yet tested) pop.rm: raise-share multiplier at nb=1 nodes (pros' under-raising, X6/X7); off by default (rm 1).
+- Started LBR HU 20bb hum=1 on/off (seed 2001, 1000 deals each, ~1h).

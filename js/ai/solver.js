@@ -506,13 +506,23 @@
 
   /* ov-pop H4-lite: spec.lock.pq = population fold-frequency offsets {street*10 + 1: [log-odds offset per facing-size
      bucket]} for the human seat, applied on top of the other locks at nodes where the locked player faces a single bet
-     (nb = 1): the reach-weighted fold frequency f -> logistic(logit(f) + offset), via fqLocked */
+     (nb = 1): the reach-weighted fold frequency f -> logistic(logit(f) + offset), via fqLocked. pq.r (optional, < 1):
+     every hand's raise share there x r, the removed share calls (the pool under-raises) */
   Solver.prototype.locked = function (node, st, rO) {
     var L = this.lock, out = this.locked0(node, st, rO);
     if (!L || !L.pq || !rO || node.p !== L.p || node.fixed || node.acts[0].kind !== 'fold') return out;
     var row = L.pq[node.st * 10 + Math.min(2, Math.max(1, node.nb))], fx = node.fx, bk = fx < 0.4 ? 0 : fx < 0.7 ? 1 : fx < 1.0 ? 2 : fx < 1.6 ? 3 : 4;
     var lor = row ? row[bk] : 0;
-    return lor ? this.fqLocked(node, out, rO, lor) : out;
+    if (lor) out = this.fqLocked(node, out, rO, lor);
+    var m = L.pq.r, A = node.acts.length; // pq.r < 1: the raise share of every hand x r, the rest goes to call (under-raising)
+    if (m === undefined || !(m < 1) || A < 3 || node.nb !== 1) return out;
+    var n = this.H[node.p].n, o2 = out === st ? new Float64Array(st.length) : out;
+    for (var h = 0; h < n; h++) {
+      var rs = 0, a; for (a = 2; a < A; a++) rs += out[h * A + a];
+      o2[h * A] = out[h * A]; o2[h * A + 1] = out[h * A + 1] + rs * (1 - m);
+      for (a = 2; a < A; a++) o2[h * A + a] = out[h * A + a] * m;
+    }
+    return o2;
   };
   /* apply the exploit lock to an opponent strategy at a node where it faces a bet (fold is action 0) */
   Solver.prototype.locked0 = function (node, st, rO) {

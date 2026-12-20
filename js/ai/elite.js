@@ -570,7 +570,8 @@
      and river bets. They are scaled by w (the epsilon knob: 0 = off, 1 = the full pros estimate) and fade as the
      per-opponent read takes over: x nK / (nK + n), n = bets this seat has faced in this bot's own HUD.
      sets: which streets are used ('flop', 'tr' = turn + river, 'all'). Bench: tgtconf=popBench:on=1;w=0.5;sets=flop. Shipped OFF unless research/overnight/pop.md says otherwise. */
-  var POP = CONFIG.pop = { on: false, w: 1, nK: 30, sets: 'all',
+  // rm: raise multiplier facing a single bet (1 = none; e.g. 0.5 = the pros' under-raising at SPR <= 5, X6/X7), same w / fade
+  var POP = CONFIG.pop = { on: false, w: 1, nK: 30, sets: 'all', rm: 1,
     fq: { 1: [0.335, 0.02, -0.205, 0, 0], 2: [0.185, 0.255, -0.11, 0.40, 0.40], 3: [0.32, 0.55, 0.40, 0.17, 0.17] } };
   function popCfg() { // CONFIG.pop, with bench-only overrides CONFIG.popBench = 'on=1;w=0.5;sets=flop' (dup.js tgtconf=popBench:...)
     var c = CONFIG.pop || POP, o = CONFIG.popBench;
@@ -595,6 +596,7 @@
       for (b = 0; b < 5; b++) { var v = row ? Math.round(k * (row[b] || 0) * 1e4) / 1e4 : 0; r2.push(v); if (v) any = true; }
       out[str * 10 + 1] = r2;
     }
+    if (POP.rm !== undefined && POP.rm < 1 && (POP.sets === 'all' || POP.sets === 'flop' ? true : h.street > 1)) { out.r = Math.round((1 - k * (1 - POP.rm)) * 1e4) / 1e4; any = true; }
     return any ? out : null;
   }
   function p3on() { return P3.on && !CONFIG.noExploit && !!P.OppModel; }
