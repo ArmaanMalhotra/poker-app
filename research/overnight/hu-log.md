@@ -101,3 +101,9 @@ queued at the start of wave 2 (wave2.sh rewritten; LBR ARM gets the remaining ti
 
 ## 23:40 bbTurnPg smoke (6 turn spots, pg 1 tau 0.5 vs base, same spots): range fold 0.512 -> 0.414 (per spot: .625->.723,
 .567->.426, .654->.518, .361->.205, .408->.353, .457->.258). The switch works; full 80-spot replays queued in wave 2.
+
+## 23:45 same call-down test, replication and the SB side
+- Older build (main.jsonl, 12.7k hands), BB turn folds: vs 0.33 pot +2.12 +- 1.06 bb (n 80), vs 0.75 pot +1.27 +- 1.28 (n 113),
+  vs 1.2-2x +1.28 +- 3.06 (n 77). Replicates.
+- Elite SB facing BB turn bets (bbfix): folds vs 0.33 +2.04 +- 1.85 (n 42), vs 0.75 +0.98 +- 1.69 (n 57): same sign, n.s.
+- SB river folds: -1.7 to -4.4 bb (correct folds). The turn is where both seats over-fold.
