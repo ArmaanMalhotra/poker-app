@@ -51,3 +51,23 @@ Reading:
   the solve worker through the solve3 provider (132-920 iterations in ~790 ms each), no JS errors, other paths unchanged.
 - Sample decisions (`mwattr.js ... show=solverN`): folds TT on Ac6c4s 4-way facing 8bb into 40bb, folds air to shoves, calls a
   flush draw cheaply and folds it to a turn shove; one questionable 4-way flop jam with A6o on 8s8c2c (15bb into 20bb).
+
+## E3 A/B: mwnOn vs off, 6-max 20bb vs Beginner (the table where the fallback is common)
+`sim/bench/ov_ab.sh mwn_beg "opp=beginner n=6 depth=20 blocks=4 hands=25 det=1 rs=1" mwnOn:true mwnOn:false 101 115 3`
+(each seed = dup.js via mwattr.js, perdeal=1; paired per deal; `python3 sim/bench/diag/ov_pair.py sim/bench/out/ov mwn_beg`)
+
+| opp | deals | on | off | on - off (bb/100, 95% CI) | deals differing |
+|---|---|---|---|---|---|
+| beginner | 1500 | +38.2 +- 8.3 | +37.8 +- 8.2 | **+0.38 +- 3.63** | 12.9% |
+
+Per-category (ov_seatdiff.py, off-arm category): fb4 hands (3.6% of seat-hands) +0.17 +- 0.68 bb/hand, fb3-allin hands (2.4%)
++0.01 +- 0.99 bb/hand. Neutral at this power; the per-hand SD of a changed multiway hand is ~6 bb, so +-1 bb/100 overall would
+need ~15k deals. Decision so far: mwnOn stays OFF (no CI-excluding gain); queued no-loss checks were cancelled in favour of
+a higher-frequency multiway leak (E4).
+
+## E4 preflop limped pots: the SB folds its completes behind limpers (flag CONFIG.sbOverLimp, default off)
+Found while reading preflopDecide: `if (limpers && toCall > 0 && raises === 0) { pr.f += pr.c; pr.c = 0; } // never over-limp`.
+At the SB's first-in node of the 6-max chart the call mass is its complete: class-average f/c/r/a at 20bb = 0.23/0.49/0.15/0.13
+(15bb 0.23/0.43/0.06/0.29, 30bb 0.27/0.46/0.28/0). So behind one or more limpers the SB folds every hand it would have limped,
+for 0.5bb into a pot of 2.5bb+. Non-SB first-in nodes have c = 0, so only the SB changes. 42% of Elite's preflop decisions vs
+Beginners are `pre:chart:limpers`. Fix: sbOverLimp keeps the SB's chart completes (also in the Learn-mode coach mirror).
