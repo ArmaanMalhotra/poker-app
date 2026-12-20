@@ -119,7 +119,15 @@
     // above deepBB, the push/fold cap keeps the top `share` (4.3bb / depth) of hands, ranked by equity vs random, so at 200bb
     // TT/JJ called while AK folded (+67bb call-off EV). true = rank by equity vs the top `share` of hands (the tight range a
     // deep jam actually is): AK ranks above JJ. false = the old ranking. At or below deepBB nothing changes.
-    deepCapOrder: true
+    deepCapOrder: true,
+    // bbTurnPg / bbTurnTau (ov-hu, the BB turn fold pin): Elite as the heads-up big blind deeper than deepBB facing the in-position
+    // opponent's TURN bet or raise. Against GTO Wizard's real hands the turn folds had call-down EV +2.1 +- 1.3 bb (vs 0.75 pot)
+    // and +1.6 +- 0.9 (vs 0.33 pot) per fold, while river folds were ~0 (-0.5): the safe gadget pins the turn fold at the
+    // observation solve's equilibrium (the bettor's weakest hands opt out at a high check-back value). bbTurnPg = weight of the
+    // Bayesian entering model in the turn gadget (the solver's pg/e mixing; 1 - pg stays the free Resolve choice), the model
+    // being the observation likelihood ^ bbTurnTau (flatter = more bluffs believed). Beliefs themselves are not changed.
+    // 0 = off. Flop, river, the SB and every other format are untouched.
+    bbTurnPg: 0, bbTurnTau: 1
   };
 
   /* ------------------------------------------------------------------ preflop chart lookup */
@@ -1046,6 +1054,7 @@
       spec.gadget = { p: 1 - me, alt: alt };
       if (xp && xp.pg > 0 && xp.e) { spec.gadget.pg = xp.pg; spec.gadget.e = xp.e; } // Phase 2 confidence-weighted gadget
       else if (x3 && x3.pg > 0 && x3.e) { spec.gadget.pg = x3.pg; spec.gadget.e = x3.e; } // (Phase 3: the same gadget)
+      else if (CONFIG.bbTurnPg > 0 && sf.ltT && h.street === 2 && bbDeepOpp(game, opp)) { spec.gadget.pg = +CONFIG.bbTurnPg; spec.gadget.e = sf.ltT; } // (ov-hu)
       else if (CONFIG.bbGadPg > 0 && sf.lt && bbDeepOpp(game, opp)) { spec.gadget.pg = +CONFIG.bbGadPg; spec.gadget.e = sf.lt; } // (bb-belief)
     }
     var sol;
@@ -1217,13 +1226,16 @@
       var tau = 1, lv = null; // bb-belief (CONFIG.bbLikTemper): tempered likelihood of the in-position bettor's bet/raise
       if (pend.agg && (CONFIG.bbLikTemper !== 1 || CONFIG.bbLikTremble > 0 || CONFIG.bbGadPg > 0) && bbDeepOpp(game, s)) { tau = +CONFIG.bbLikTemper; eps = CONFIG.bbLikTremble > 0 ? +CONFIG.bbLikTremble : eps; lv = new Float32Array(NC); }
       else if (!pend.agg && CONFIG.bbLikPassive !== 1 && bbDeepOpp(game, s)) { tau = +CONFIG.bbLikPassive; lv = new Float32Array(NC); }
+      var lgT = pend.agg && CONFIG.bbTurnPg > 0 && game.state.hand.street === 2 && bbDeepOpp(game, s) ? new Float32Array(NC) : null, tauT = +CONFIG.bbTurnTau; // (ov-hu)
       for (k = 0; k < NC; k++) {
         var le = eps > 0 ? (1 - eps) * pend.lik[k] + eps * ag : pend.lik[k], lt;
+        if (lgT) lgT[k] = tauT === 1 ? le : Math.pow(Math.max(le, 0), tauT);
         if (lv) { le = tau === 1 ? le : Math.pow(Math.max(le, 0), tau); lv[k] = le; }
         lt = trLik ? trLik[k] : le;
         w[k] *= (1 - alpha) * le + alpha * lt;
       }
       if (lv && hb.safe && hb.safe === pend.safe) hb.safe.lt = normMax(lv); // the gadget's entering model (bbGadPg)
+      if (lgT && hb.safe && hb.safe === pend.safe) hb.safe.ltT = normMax(lgT); // (ov-hu) the turn gadget's entering model (bbTurnPg)
     } else if (trLik) for (k = 0; k < NC; k++) w[k] *= trLik[k];
     normMax(w); floorU(w, CONFIG.uniformFloor * 0.5);
   }
