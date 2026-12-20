@@ -67,3 +67,14 @@ ARM's SB-hand difference measures sbV5F + sbFlopSizes; BB-hand difference measur
 - Other findings parked (cost estimates small or no principled fix tonight): BB vs 4-bet folds 64% (GTOW 28%) via pfx read
   (~0.5 bb/100); BB vs open folds 29.5% (2.25bb) / 36% (2.75bb) = the chart's equilibrium vs a 52% opener while GTOW opens 82%
   (pfx moves it only for marginal classes; ~0.8 bb/100); SB calls flop check-raises too often (fold 20% vs GTOW 35-63%, n small).
+
+## 23:35 scope check by det hashes (scratch ehash.js: per-table Elite action hash, det caps 40/50/60, 30 hands each)
+| build / switches | HU20 e/e | HU20 e/adv | 6max20 | HU100 e/adv | HU200 e/e | 6max200 |
+|---|---|---|---|---|---|---|
+| main c85d91d | 51f790ab | b33aa9e8 | 208c057 | 29d5b493 | 7474d2f2 | ec863598 |
+| ov-hu, deepCapOrder off (= all new switches off) | same | same | same | same | same | same |
+| ov-hu, everything on (sbV5F, sbFlopSizes 0.33, sbFlopAll, sbTurnSizes 0.75/1.5, bbGift 1) | same | same | same | 7606bf3f | 47f33b15 | same |
+20bb (HU and 6-max) and 6-max 200bb are bit-identical with every switch on; only heads-up deep play changes, as intended.
+## 23:35 wave 3 chained (scratch dup/wave3.sh, frozen copy dup/snap2 = sbFlopAll commit): ARM2 = ARM + sbFlopAll + sbTurnSizes [0.75,1.5]
+on the SAME seeds (200bb 601, 100bb 602, LBR seed 11), so it pairs with the wave 1/2 base runs and with ARM; ends by 07:00.
+sbTurnSizes [0.75,1.5] = GTO Wizard's main SB turn sizes (0.75 26%, overbets 16%) in place of the tree's 0.5/1.0, same cost.
