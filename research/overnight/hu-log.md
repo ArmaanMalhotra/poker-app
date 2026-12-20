@@ -28,3 +28,31 @@ Findings, ranked by my estimate of fixable EV:
    Target of sbFlopSizes / sbTurnSizes.
 4. BB facing a 4-bet (after its 3-bet): Elite folds 64% (n 66) vs GTOW-as-BB 28%; the pfx "preflop read" moves AT/KQ/AJ from
    ~40-60% fold to 99% fold. Calls score -4.75 +- 4.8 (n 16).
+
+## 23:05 bbGift (turn-proto, Reach gadget) replay - INERT
+`sim/bench/diag/gtowspots.js in=bbfix.jsonl snap=bbfix.snap.json caps=1 pos=BB srp=1 st=2 every=3 off=2001 max=80` with and
+without `econf=bbGift:1`: 80 logged BB turn facing-bet spots (single-raised pots), range-level fold of the decision solve:
+base 0.518, bbGift 1 0.515, paired -0.4 +- 0.2 pp (36 of 80 spots change at all); mean toCall/pot 0.39.
+GTO Wizard's earlier actions are almost always (near-)best in Elite's observation solve, so the gifts are tiny.
+Decision: bbGift stays 0. The turn fold pin is not in the gifts; see later entries.
+
+## 23:15 sbV5F replay (SB facing a re-raise after its own 4-bet / limp-raise), scratch prespots.js
+All 9 logged "SB 4-bet, faces non-all-in 5-bet" spots + 14 limp-raise/4-bet spots replayed through the bridge (bbfix snapshot):
+- off: AKs fold 77%, AQs/KQs/99 fold 100%, TT fold 83% facing a 5-bet to 49.5bb (pot 99bb, 150bb behind; MDF ~72%).
+- sbV5F 0.03: AK, AQs x2, KQs, TT call 99-100%; 99 x2 still fold (eq 0.26 vs top 3%, EV -3.9bb). AA unchanged (call).
+- sbV5F 0.06: 99 calls too. Chose 0.03 (conservative).
+The limp-raise lines are already handled by the pfx read with the final snapshot (they folded in the log with earlier stats).
+
+## 23:20 HU200 AKo push/fold cap bug - FOUND and fixed (deepCapOrder, default ON)
+Probe (scratch ako.js, test_tinyallin's spot() helper, fresh HU cash game): facing a 200bb OPEN-JAM or LIMP-JAM, Elite folded
+AKo/AKs 100% ("off-chart jam: push/fold cap 2%") with call-off EV +67bb, while JJ and TT called 100%. allInCall's cap keeps
+the top share = 4.3bb/depth of hands ranked by equity vs RANDOM (R.huPercentile), where 99/88 rank above AK; at 200bb the share
+is 2.15%, so AK was cut and TT kept. Fix: above deepBB, rank by equity vs the top `share` of hands (what a deep jam is).
+After: 200bb AA-JJ call, AK 64%, TT/AQs 0; 100bb TT+ and AK call, AQs 36% (before: AK 81%, AQs 21%). <= 25bb unchanged by scope.
+Commit 2e9fb51.
+
+## 23:25 wave 1 launched (paired dup vs elite-ref; js snapshot in scratch dup/js_w1)
+common: `dup.js target=elite:machine opp=ref:machine ref=elite-ref n=2 caps=0.35 det=1 rs=1 hands=25 blocks=400 perdeal=1 perseat=1 maxsecs=10800`
+- 200bb seed 601: base (`tgtconf=deepCapOrder:false` = main) and ARM (`tgtconf=sbV5F:0.03,sbFlopSizes:0.33,bbGift:1`)
+- 100bb seed 602: base. (ARM at 100bb + LBR next wave.)
+ARM's SB-hand difference measures sbV5F + sbFlopSizes; BB-hand difference measures bbGift (expected ~0) + session memory.
