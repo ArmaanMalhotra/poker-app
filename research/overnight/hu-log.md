@@ -107,3 +107,13 @@ queued at the start of wave 2 (wave2.sh rewritten; LBR ARM gets the remaining ti
   vs 1.2-2x +1.28 +- 3.06 (n 77). Replicates.
 - Elite SB facing BB turn bets (bbfix): folds vs 0.33 +2.04 +- 1.85 (n 42), vs 0.75 +0.98 +- 1.69 (n 57): same sign, n.s.
 - SB river folds: -1.7 to -4.4 bb (correct folds). The turn is where both seats over-fold.
+
+## 23:46 PLAN B (the turn evidence outranks the SB sizing arm)
+Killed the 200bb ARM run (33 min in) and the chained wave scripts. New single arm ALL, so one run measures both seats:
+`ALL = sbV5F:0.03, sbFlopSizes:0.33, sbFlopAll:true, sbTurnSizes:0.75;1.5, bbTurnPg:1, bbTurnTau:0.5` (+ deepCapOrder, default on).
+Its BB-hand difference vs base is the turn fix (the only BB-side change); its SB-hand difference is the SB set.
+Scratch dup/plan.sh (frozen code copy dup/snap4 = bbTurnPg commit):
+- now: 200bb ALL seed 601 (pairs with the running w1_200_base), maxsecs 10800; then LBR 100bb ALL until 06:45.
+- when w1_200_base ends: turn replays (pg1 tau1, pg1 tau0.5, pg0.5 tau1; river control), then LBR 100bb base until 06:45.
+- when w1_100_base ends: 100bb ALL seed 602, maxsecs 10800.
+pg 1 / tau 0.5 chosen from the 6-spot smoke (-10 pp), aiming at the turn fold reaching about alpha + 3 pp.
