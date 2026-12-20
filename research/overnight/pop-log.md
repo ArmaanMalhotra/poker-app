@@ -40,3 +40,15 @@ difference of perDealAivat (on - off), bb/100 with 95% CI over deals (sim/bench/
 - pros (fit pool): on - off **+2.17 +- 3.25** bb/100 (600 deals, 73 deals changed). Elite vs the off arm only +1.3.
 - Added (not yet tested) pop.rm: raise-share multiplier at nb=1 nodes (pros' under-raising, X6/X7); off by default (rm 1).
 - Started LBR HU 20bb hum=1 on/off (seed 2001, 1000 deals each, ~1h).
+- hhq (held-out) pilot: on - off **-1.12 +- 3.47** (600 deals, 64 changed). Both pilots are noise-level: |effect| <~ 3.
+- Calibration check vs Elite showed per-cell misses up to ~10pp (e.g. pros bot vs Elite's 0.75 flop c-bet folded 38%
+  vs target 48%; river 1/3-pot 29% vs 49%), because the street-pooled e-quantiles ignore the line. -> CAL v2: per-pool,
+  per-cell quantiles from the pilots' own Elite runs (+300-deal low/sticky runs c2_*), street-pooled fallback.
+  The pilot used CAL v1, so it is not pooled with later runs.
+- New diagnostic dup.js fcal=1: after each HU postflop bet of the target from a solve, the solve's predicted opponent
+  fold frequency at that node (after its own locks) vs the actual fold. Lower-variance mechanism check than bb/100:
+  does the population lock move Elite's predictions toward what these opponents really do?
+
+## 23:45 round 2 (CAL v2, V1 = pop on, w=1, sets=all; fcal=1)
+- queue r2a (1 slot while LBR runs): hhq 3000 deals on/off (seed 3002), low 3000 on/off (seed 3003)
+- queue r2b (2 slots after LBR): pros 2000 (3001), advanced 1000 (3005), elite-ref 400 (3006), sticky 1000 (3004)
