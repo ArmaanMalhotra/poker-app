@@ -2,6 +2,7 @@
 *.pptx
 dist/
 logs/*.json
+logs/*.jsonl
 sim/pf_out/
 sim/bench/.venv/
 sim/bench/rules/hands.jsonl
@@ -22,3 +23,6 @@ sim/blueprint/data/
 sim/blueprint/tmp/
 sim/blueprint/runs/
 .claude/worktrees/
+
+# Archived experiment data from old worktrees (local only)
+sim/archive/

@@ -500,7 +500,11 @@
 
   /* ---------------------------------------------------------------- loop */
   function persist() { if (db.current && game) { db.current.game = game.toJSON(); S.save(db); } }
-  function persistDayLog() { if (game && db.current) S.saveDayLog(game.seed, game.dayLog); }
+  function persistDayLog() {
+    if (!game || !db.current) return;
+    S.saveDayLog(game.seed, game.dayLog);
+    if (P.Tracker) P.Tracker.syncHands(game); // hand tracker: finished hands go to the owner's sheet (js/tracker.js)
+  }
   /* end of day: archive the full training log (all hole cards, every decision) and download it as a file */
   var lastDayRecord = null;
   function exportDay(entry) {
@@ -509,25 +513,8 @@
     lastDayRecord = rec;
     S.archiveDayLog(rec);
     S.clearDayLog();
-    shareDayLog(rec);
+    if (P.Tracker) P.Tracker.noteDay(game, rec); // hand tracker: one Sessions row (js/tracker.js)
   }
-  /* Anonymous research log: when the site is served over http(s), each finished day is sent to the site's own
-     endpoint: /api/log on Cloudflare (functions/api/log.js, KV "DAYLOGS") or the Netlify Function on *.netlify.app
-     (netlify/functions/log.mjs). Not sent from localhost (python http.server has no endpoint). No names or personal
-     data: players are "You" and bots, plus a random install id. Opt out in Settings. Nothing is ever written to the
-     visitor's computer. */
-  function shareDayLog(rec) {
-    if (db.settings.shareLogs === false || !/^https?:$/.test(location.protocol) || /humantest|autotest/.test(location.search)) return;
-    if (/^(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)$/.test(location.hostname)) return;
-    if (!db.settings.installId) { db.settings.installId = Math.random().toString(36).slice(2, 12); S.save(db); }
-    var payload = P.Game.compactDayRecord(rec, 1400000); // under the endpoint's 1.5 MB limit (functions/api/log.js, netlify/functions/log.mjs)
-    payload.client = { id: db.settings.installId, v: 1, screen: window.innerWidth + 'x' + window.innerHeight };
-    try {
-      var url = /\.netlify\.app$/.test(location.hostname) ? '/.netlify/functions/log' : '/api/log';
-      fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), keepalive: payload.hands.length < 120 }).catch(function () {});
-    } catch (e) { /* offline or file:// - fine */ }
-  }
-
   async function loop(myRun) {
     while (myRun === runId) {
       await gate(); if (myRun !== runId) return;
@@ -821,7 +808,7 @@
       modeCard('elite', 'Elite', 4, 'Real-time solver players. They beat every other tier heads-up.') +
       modeCard('mixed', 'Mixed', 0, 'A realistic table that seats different skill levels together.') +
       '</div>' + optionsHTML(o, fmtSel) + (P.Trainer && P.Features.pushFold ? '<button class="optlink" id="btnDrill">&#9824; Push/fold drill: practise short-stack shoves &#9656;</button>' : '') + '<p style="font-size:12px">Each bot gets a different hidden personality and emotional state. They are revealed at the end of the day.</p>' +
-      '<p class="privacy">Finished days are shared anonymously (no names or personal data) to help improve the bots. You can turn this off in Settings.</p>';
+      (P.Tracker && P.Tracker.ENDPOINT() ? '<p class="privacy">Hands you play are shared anonymously (no names or personal data) to help improve the bots. You can turn this off in Settings.</p>' : '');
     openModal(h);
     Array.prototype.forEach.call(document.querySelectorAll('.modecard'), function (b) { b.onclick = function () { startDay(b.getAttribute('data-mode'), fmtSel, fmtSel === 'day' && db.settings.risingBlinds, tableOpts()); }; });
     if ($('optRising')) $('optRising').onchange = function () { db.settings.risingBlinds = this.checked; S.save(db); showStart(note); };
@@ -987,7 +974,8 @@
       '<div class="setrow"><span>Bot speed</span><select id="setSpeed">' +
       [[1.4, 'Relaxed'], [1, 'Normal'], [0.45, 'Fast'], [0.12, 'Turbo']].map(function (o) { return '<option value="' + o[0] + '"' + (Math.abs(o[0] - sp) < 0.01 ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>' +
       '<div class="setrow"><span>Training: show folded/mucked bot hands after each hand</span><input type="checkbox" id="setMucked"' + (db.settings.showMucked ? ' checked' : '') + '></div>' +
-      '<div class="setrow"><span>Share anonymous hand histories to help improve the bots (no names or personal data)</span><input type="checkbox" id="setShare"' + (db.settings.shareLogs !== false ? ' checked' : '') + '></div>' +
+      '<div class="setrow"><span>Share hand histories to help improve the bots (anonymous unless you add a name below)</span><input type="checkbox" id="setShare"' + (db.settings.shareLogs !== false ? ' checked' : '') + '></div>' +
+      '<div class="setrow"><span>Name on shared hands (optional)</span><input type="text" id="setTrackName" maxlength="40" placeholder="anonymous" value="' + esc(db.settings.trackerName || '') + '"></div>' +
       '<div class="setrow"><span>Erase all history and all-time net</span><button id="setReset" class="warn">Reset</button></div>' +
       featureRows() +
       '<div class="row-btns"><button id="btnClose">Done</button></div>';
@@ -995,6 +983,7 @@
     $('setSpeed').onchange = function () { db.settings.speed = parseFloat(this.value); S.save(db); };
     $('setMucked').onchange = function () { db.settings.showMucked = this.checked; S.save(db); render(); };
     $('setShare').onchange = function () { db.settings.shareLogs = this.checked; S.save(db); };
+    $('setTrackName').onchange = function () { db.settings.trackerName = this.value.trim().slice(0, 40); S.save(db); };
     Array.prototype.forEach.call(document.querySelectorAll('[data-feature]'), function (el) {
       el.onchange = function () { P.FeatureFlags.set(db.settings, el.getAttribute('data-feature'), el.checked); S.save(db); render(); renderPrevHands(); };
     });
@@ -1159,6 +1148,7 @@
     db = S.load();
     if (!db.settings) db.settings = { speed: 1, showMucked: false };
     if (P.FeatureFlags) P.FeatureFlags.apply(db.settings);
+    if (P.Tracker) P.Tracker.init({ settings: function () { return db.settings; }, save: function () { S.save(db); } });
     bind(); buildSeats();
     if (window.ResizeObserver) new ResizeObserver(function () { fitSeats(); }).observe($('table'));
     window.onerror = function (msg, src, line) { console.log('JSERROR ' + msg + ' @' + src + ':' + line); };

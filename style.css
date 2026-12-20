@@ -224,6 +224,7 @@ body.learning .layout { grid-template-columns: 340px 1fr 300px; }
 .hist th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; }
 .row-btns { display: flex; gap: 10px; justify-content: flex-end; margin-top: 14px; flex-wrap: wrap; }
 .setrow { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.setrow input[type=text] { background: var(--panel2); color: var(--text, #e8ecef); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; width: 150px; font: inherit; font-size: 13px; }
 .mystats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 10px 0; }
 .mystats div { background: var(--panel2); border-radius: 8px; padding: 8px; text-align: center; }
 .mystats b { display: block; font-size: 18px; }

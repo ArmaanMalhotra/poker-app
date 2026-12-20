@@ -349,7 +349,7 @@
     };
   };
 
-  /* Fit a day record under maxBytes (the Netlify log function rejects bodies over 1.5 MB): first drop the Brain
+  /* Fit a day record under maxBytes (kept for size-limited exports): first drop the Brain
      option lists, then the free-text notes, then the oldest hands (handNets always keeps every hand). Returns a copy
      with `trimmed` describing what was removed; the original (downloaded / archived) record is untouched. */
   Game.compactDayRecord = function (rec, maxBytes) {
