@@ -117,3 +117,10 @@ Scratch dup/plan.sh (frozen code copy dup/snap4 = bbTurnPg commit):
 - when w1_200_base ends: turn replays (pg1 tau1, pg1 tau0.5, pg0.5 tau1; river control), then LBR 100bb base until 06:45.
 - when w1_100_base ends: 100bb ALL seed 602, maxsecs 10800.
 pg 1 / tau 0.5 chosen from the 6-spot smoke (-10 pp), aiming at the turn fold reaching about alpha + 3 pp.
+
+## 00:00 calibration of the call-down test: GTO Wizard's OWN BB folds (scratch foldev_g.py)
+The call-down EV overstates folds when streets remain (no realisation discount): Elite's BB flop folds show +0.93 +- 0.22 (0.33 c-bet)
+and +0.75 +- 0.58 (0.75). The fair yardstick is a near-equilibrium folder in the same seat: GTO Wizard as the BB facing Elite's turn bets:
+- bbfix: vs 0.5 pot -0.00 +- 0.89 bb (n 108), vs pot -0.24 +- 1.62 (n 94); older log: +0.80 +- 1.23, -0.12 +- 1.72.
+- GTOW river folds: -1.5 to -6 (correct).
+So a near-GTO BB's turn folds sit at ~0, Elite's at +1.6 / +2.1 bb: the BB turn over-fold is real, not an artefact of the metric.
