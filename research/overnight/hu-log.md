@@ -153,3 +153,11 @@ bbTurnPg 1 / tau 0.5): 0 of 30 spots change, fold 0.578 both: the switch is turn
 | SB hands (sbV5F, sizes) | 2,200 | -6.3 +- 35.0 | 1,900 |
 Base +39.7 +- 33.7, ALL +37.5 +- 34.4. No detectable change. elite-ref reaches the BB turn-facing-bet node in only ~96 of 2,200
 deals (it barrels the turn rarely), so this gate can only say "no large regression" for the turn fix.
+
+## 05:15 RESULT 100bb ALL vs base (seed 602, paired on the 1,950 common deals)
+| | ALL - base | identical deals |
+|---|---|---|
+| all | +18.1 +- 26.6 | 1,554 / 1,950 |
+| BB hands (turn fix) | +18.0 +- 30.4 | 1,868 |
+| SB hands (sbV5F, sizes) | +18.2 +- 40.2 | 1,607 |
+Positive point estimates on both seats, not significant. Queued rep2.sh (more turn replays, 2 x 160 new spots) now runs in this slot.
