@@ -129,3 +129,6 @@ A = limpSBTight:0.3,limpBBTight:0.3 vs B = limpBBTight:0.3 (B = E7's A arm), Beg
 - E7 no-loss checks: mixed 201-215 **+1.06 +- 1.24** (1,500 deals, 2.6% differ); Advanced 401-410 identical (0.0% of deals
   differ: Advanced never open-limps); Intermediate 501-510 identical (0.0%).
 - E4 extra checks: Intermediate 501-510 identical (0.0%); **calling station 601-610 +7.80 +- 4.95** (1,000 deals, 17.3% differ).
+- E7 station 601-610: +1.86 +- 2.19 (1,000 deals, 3.6% differ). **Decision: limpBBTight = 0.3 ON by default** (Beginner CI
+  excludes 0; mixed and station positive n.s.; Advanced, Intermediate and HU bit-identical). The flip was made at 04:20, after
+  every queued run had been given an explicit limpBBTight in its tgtconf or a symlinked arm, so no running comparison is affected.

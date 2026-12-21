@@ -527,7 +527,9 @@
   /* limpBBTight (0 = off): the big blind, unraised pot, open-limpers in front: keep the chart's raises / jams only for
      classes in the top limpBBTight / (live opponents) by playability (Ranges.PLAY), check the rest (a multiway iso from
      out of position needs a stronger hand than the heads-up BB-vs-SB-complete node the chart reads). */
-  CONFIG.limpBBTight = 0;
+  // ON (overnight): vs Beginner +3.18 +- 1.91 bb/100 (3,000 paired deals), mixed +1.06 +- 1.24, station +1.86 +- 2.19,
+  // Advanced / Intermediate / heads-up bit-identical (no open-limpers)
+  CONFIG.limpBBTight = 0.3;
   CONFIG.limpSBTight = 0; // the same for the small blind facing open-limpers (its excess raise mass goes to its complete)
   CONFIG.mwn = { maxN: 6, hands: [0, 0, 0, 80, 50, 40, 30], maxRaises: [0, 0, 0, 2, 1, 1, 1], jamRaise: [0, 0, 0, 0, 1, 0, 0], maxRunouts: [0, 0, 0, 20, 12, 12, 12],
     resid: 8, runouts: 10, rivers: [0, 0, 0, 12, 8, 8, 8], msMul: 1.9, iterCap: { 1: 30, 2: 60, 3: 200 }, iterMul: [0, 0, 0, 1, 1, 0.67, 0.5], minIters: 8 };
