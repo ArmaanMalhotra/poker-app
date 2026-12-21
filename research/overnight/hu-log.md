@@ -124,3 +124,7 @@ and +0.75 +- 0.58 (0.75). The fair yardstick is a near-equilibrium folder in the
 - bbfix: vs 0.5 pot -0.00 +- 0.89 bb (n 108), vs pot -0.24 +- 1.62 (n 94); older log: +0.80 +- 1.23, -0.12 +- 1.72.
 - GTOW river folds: -1.5 to -6 (correct).
 So a near-GTO BB's turn folds sit at ~0, Elite's at +1.6 / +2.1 bb: the BB turn over-fold is real, not an artefact of the metric.
+
+## 01:52 resumed after the usage-limit pause
+Checked: w1_200_base, w1_100_base (since 23:12) and b_200_all (since 23:46) still running; plan.sh chain alive and waiting.
+Also added (00:00, committed): `turnPgSB` (default off, the turn gadget for the SB seat) and bbTurnPg scope tests in test_ovhu.js.
