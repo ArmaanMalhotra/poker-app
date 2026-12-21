@@ -105,3 +105,5 @@ difference of perDealAivat (on - off), bb/100 with 95% CI over deals (sim/bench/
 - 03:49 **low, V3 w=.5 on - off: +0.78 +- 1.03** (3000 deals, 161 changed); the low bot keeps folding .76 to turn pot bets
   even as Elite bets them 208 -> 362 times. Held-out V3 pooled (hhq + low): **+0.03 +- 0.77** (6000 deals).
   Note: the low pool is slightly positive under all three variants (+0.72 / +0.88 / +0.78, all n.s., same off arm).
+- 04:02 **LBR HU 20bb hum=1, V3 w=.5 on - off: -0.51 +- 8.39** (1000 deals, 105 changed; Elite +1.2 on vs +1.7 off).
+  No sign that LBR gains against V3.
