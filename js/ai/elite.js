@@ -514,8 +514,10 @@
   /* overnight ov-multi, preflop limped pots: facing open-limpers (treated as dead money, see pfHistory) Elite never
      over-limps: the chart's call mass is folded. For the small blind the chart's "call" at its first-in node is its
      complete (about half of all hands at 15-30bb 6-max), so with limpers in front the SB folded every hand it would
-     have limped, for 0.5bb into a bigger pot. sbOverLimp true = the SB keeps its chart completes (raises unchanged). */
-  CONFIG.sbOverLimp = false;
+     have limped, for 0.5bb into a bigger pot. sbOverLimp true = the SB keeps its chart completes (raises unchanged);
+     false = the old behaviour. */
+  // ON (overnight): vs Beginner +5.18 +- 3.00 bb/100 (3,000 paired deals), mixed table +1.4 +- 1.7, Advanced -0.35 +- 0.49
+  CONFIG.sbOverLimp = true;
   /* limpBB: the big blind in an unraised pot with at least limpBB open-limpers in front (not counting the SB) decides with
      the reads engine (brain.js as Advanced, leaks off, Elite's own reads), like other off-tree preflop spots; 0 = off.
      The chart answers that spot with its BB-vs-SB-complete node (limpers = dead money), so it iso-raises ~37% of classes

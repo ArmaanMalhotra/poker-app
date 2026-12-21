@@ -92,3 +92,15 @@ all-in fallback hands -1.7 +- 1.2 (2.4%, conditioned on Elite's own line, so not
 negative cell: the chart answers it with the BB-vs-SB-complete node (limpers = dead money) and iso-raises ~37% of classes at
 20bb out of position into several live limpers.
 -> E6: CONFIG.limpBB (default 0): BB, unraised pot, >= limpBB open-limpers in front -> reads engine (like other off-tree spots).
+
+## 01:52 resumed after the usage-limit pause (queue had finished)
+### E4 final (sbOverLimp on - off, paired, 20bb 6-max)
+| opp | seeds | deals | on | off | on - off | deals differing |
+|---|---|---|---|---|---|---|
+| beginner | 101-130 | 3000 | +43.2 +- 6.0 | +38.0 +- 5.7 | **+5.18 +- 3.00** | 31.6% |
+| mix adv/int/beg | 201-215 | 1500 | +18.8 +- 5.4 | +17.5 +- 5.3 | +1.36 +- 1.70 | 10.2% |
+| advanced | 401-410 | 1000 | +3.7 +- 4.3 | +4.0 +- 4.3 | -0.35 +- 0.49 | 0.7% |
+Decision: **sbOverLimp ON by default** (CI excludes 0 vs Beginners, mixed positive n.s., Advanced no measurable loss;
+HU / LBR / all-Elite tournaments cannot reach it).
+
+### E6 limpBB=1 vs off, Beginner seeds 101-115 (off arm shared): +1.56 +- 2.83 bb/100 (1500 deals, 16.5% differ). n.s. -> OFF.
