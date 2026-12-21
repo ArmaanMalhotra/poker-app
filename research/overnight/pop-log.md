@@ -107,3 +107,5 @@ difference of perDealAivat (on - off), bb/100 with 95% CI over deals (sim/bench/
   Note: the low pool is slightly positive under all three variants (+0.72 / +0.88 / +0.78, all n.s., same off arm).
 - 04:02 **LBR HU 20bb hum=1, V3 w=.5 on - off: -0.51 +- 8.39** (1000 deals, 105 changed; Elite +1.2 on vs +1.7 off).
   No sign that LBR gains against V3.
+- 04:06 **sticky (stress), V3 w=.5 on - off: +0.08 +- 1.94** (1000 deals, 63 changed). Elite bets turn pot-size 50 -> 107
+  times; the station-lite folds .44 there (pred .51), and the extra bets break even. Off-arm level: Elite +8.9.
