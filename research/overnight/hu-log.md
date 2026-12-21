@@ -188,3 +188,12 @@ Base +46.1 +- 38.1, ALL +2.5 +- 40.5. The BB loss is what bb-belief's tempered a
 call LBR's value-heavy turn bets. => bbTurnPg FAILS the LBR gate: stays OFF.
 Because deepCapOrder can also act on BB hands vs LBR (LBR open-jams), two 21-minute LBR runs on the same seed were started at
 06:49 to attribute it: shipped defaults (deepCapOrder + sbV5F) and turn-only (bbTurnPg 1 / tau 0.5 alone).
+
+## 07:12 LBR attribution (21-minute runs, same seed 11, paired with b_lbr_base on the first 400 deals)
+| arm | all | BB hands | SB hands | identical deals |
+|---|---|---|---|---|
+| shipped defaults (deepCapOrder + sbV5F 0.03) | -4.1 +- 6.0 | -9.1 +- 11.7 | +0.9 +- 2.8 | 393 / 400 |
+| turn fix only (bbTurnPg 1, tau 0.5) | -56.6 +- 82.5 | -109.1 +- 131.3 | -4.0 +- 99.9 | 338 / 400 |
+| ALL (from the 4 h run, same 400 deals) | -58.4 +- 101.3 | -134.7 +- 133.2 | +17.9 +- 149.4 | |
+The LBR BB loss is the turn fix; the shipped bug fixes change 7 of 400 LBR deals, no measurable loss.
+07:13: no new experiments after this point. Final report: research/overnight/hu.md.
