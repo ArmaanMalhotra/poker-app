@@ -128,3 +128,8 @@ So a near-GTO BB's turn folds sit at ~0, Elite's at +1.6 / +2.1 bb: the BB turn 
 ## 01:52 resumed after the usage-limit pause
 Checked: w1_200_base, w1_100_base (since 23:12) and b_200_all (since 23:46) still running; plan.sh chain alive and waiting.
 Also added (00:00, committed): `turnPgSB` (default off, the turn gadget for the SB seat) and bbTurnPg scope tests in test_ovhu.js.
+
+## 02:13 base runs done
+- w1_200_base (200bb seed 601, = main): 2,200 deals, Elite vs elite-ref +39.7 +- 33.7 bb/100 (dup+AIVAT), 285 ms/decision.
+- w1_100_base (100bb seed 602): 2,175 deals, +26.0 +- 25.0.
+plan.sh moved on: turn replays then LBR base (slot 2); 100bb ALL (slot 3).
