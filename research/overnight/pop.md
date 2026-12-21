@@ -67,8 +67,8 @@ seeds, Elite bb/100, 95% CI over deals. "Changed" = deals where any decision dif
 | h:low (held-out) | +0.72 ± 1.37 (3000) | +0.88 ± 0.93 (3000) | +0.78 ± 1.03 (3000) |
 | held-out pooled | +0.25 ± 1.00 (6000) | +0.25 (hhq+low) / all three +0.10 ± 0.59 (8000) | +0.03 ± 0.77 (6000) |
 | h:sticky (stress) | — | — | +0.08 ± 1.94 (1000) |
-| Advanced (hum=1) | — | — | PENDING_ADV |
-| elite-ref (hum=1) | — | — | PENDING_REF |
+| Advanced (hum=1) | — | — | +0.61 ± 1.31 (1000) |
+| elite-ref (hum=1) | — | — | +2.30 ± 3.73 (400; seed 3006) |
 | LBR fcpa, HU 20bb (hum=1) | +5.5 ± 13.3 (1000) | — | −0.5 ± 8.4 (1000) |
 | V3 at w=1 | | | PENDING_W1 |
 

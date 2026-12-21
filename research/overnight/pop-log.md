@@ -113,3 +113,9 @@ difference of perDealAivat (on - off), bb/100 with 95% CI over deals (sim/bench/
 ## 04:52 pros V3 (abs=big, w=0.5) vs r2_pros_off
 - paired +0.73 +- 1.22 bb/100 (2000 deals, 102 changed). This is the fit pool, so it is not a held-out test; CI includes 0.
 - fcal: V3 sends more turn bets >= pot (2|3 n 124 -> 217), and the bots fold 0.61 vs 0.65 in off. Same pattern as hhq/low: the extra bets get folded to less often.
+
+## 05:03 guard rails for V3 (abs=big, w=0.5)
+- Advanced (hum=1), seed 3005: paired +0.61 +- 1.31 (1000 deals, 34 changed). Off level +8.46, on +9.08. No loss.
+- elite-ref (hum=1), seed 3006: paired +2.30 +- 3.73 (400 deals, 36 changed). No loss, but the CI is wide.
+- fcal vs Advanced: same under-prediction at turn >= pot (pred .56, act .75) and river (pred .54-.62, act 1.00).
+- Started r6: a second elite-ref pair on seed 3007 (V3 then off, one process in sequence) to tighten the ref CI. ETA ~06:50.
