@@ -98,3 +98,7 @@ difference of perDealAivat (on - off), bb/100 with 95% CI over deals (sim/bench/
   **+0.10 +- 0.59** (8000 deals). V2 is a clean null (tight CI around 0). OFF.
 - 03:38 **hhq, V3 (abs 'big', w=.5) on - off: -0.71 +- 1.14** (3000 deals, 182 changed). Same pattern as V2: Elite
   bets >= pot on the turn 206 -> 351 times, the bot's fold there drops .75 -> .67, river .90 -> .74. Null.
+- 03:40 CI list (jsc, 16 tests) all pass; new sim/test_pop.js passes (pop off by default; on: locks only solves vs the
+  isHuman seat, none at a bot-only table; zero pq table bit-identical; abs table changes the root strategy).
+  Not added to sim/ci.sh (shared one-liner; avoid merge conflicts) - run by hand.
+- Queued round 5 after r4a/r4b: V3 w=.5 on pros (fit pool), V3 at w=1 on hhq (does more strength help?).
