@@ -132,3 +132,6 @@ A = limpSBTight:0.3,limpBBTight:0.3 vs B = limpBBTight:0.3 (B = E7's A arm), Beg
 - E7 station 601-610: +1.86 +- 2.19 (1,000 deals, 3.6% differ). **Decision: limpBBTight = 0.3 ON by default** (Beginner CI
   excludes 0; mixed and station positive n.s.; Advanced, Intermediate and HU bit-identical). The flip was made at 04:20, after
   every queued run had been given an explicit limpBBTight in its tgtconf or a symlinked arm, so no running comparison is affected.
+- **E8 vs Beginner 101-130: +2.44 +- 2.46 bb/100** (3,000 deals, 13.4% differ). The CI just includes 0. Pre-registered
+  follow-up, decided before seeing any more data: 30 more Beginner seeds (131-160, both arms explicit). The decision uses the
+  pooled 6,000 deals whatever they show, plus no-loss checks on mixed 201-215 and station 601-610 (scratchpad queue_e11.sh).
