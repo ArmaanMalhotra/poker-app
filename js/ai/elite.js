@@ -110,7 +110,8 @@
     //   sbTurnSizes  SRP turn, Elite the preflop raiser, in position after a check: root bet sizes (null = tree 0.5/1.0)
     //   sbRivSizes   SRP river, the same (null = tree 0.33/0.75/1.5)
     //   sbFlopAll    (ov-hu) sbFlopSizes on every flop Elite (SB) is checked to: also limped, 3-bet (as the caller) and 4-bet pots
-    sbV5F: 0, sbV5Real: 0.9, sbV5T: 1.0, sbFlopSizes: null, sbTurnSizes: null, sbRivSizes: null, sbFlopAll: false,
+    // ov-hu: sbV5F ON at 0.03 (bug fix: AK/AQs/KQs/TT folded to a 49.5bb 5-bet read as a 200bb jam; no measurable loss in the gates)
+    sbV5F: 0.03, sbV5Real: 0.9, sbV5T: 1.0, sbFlopSizes: null, sbTurnSizes: null, sbRivSizes: null, sbFlopAll: false,
     // turn-fix prototype (Reach gadget, Brown & Sandholm 2017): the in-position opponent's earlier actions this hand
     // that its observation solve rated below its best root action leave per-combo gifts (chips); the safe gadget facing
     // its bet on streets bbGiftSt lowers each combo's alt by bbGift x gift (capped at bbGiftCap x pot). 0 = off.

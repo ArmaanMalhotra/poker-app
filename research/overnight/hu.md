@@ -35,6 +35,33 @@ bit-identical with every switch on; with them off the branch equals main on ever
 
 ## 3. Results
 
+**Paired duplicate vs elite-ref** (`dup.js target=elite:machine opp=ref:machine ref=elite-ref n=2 caps=0.35 det=1 rs=1 hands=25
+perdeal=1 perseat=1 maxsecs=10800`; base = `tgtconf=deepCapOrder:false` = main; ALL = `sbV5F:0.03, sbFlopSizes:0.33,
+sbFlopAll:true, sbTurnSizes:0.75;1.5, bbTurnPg:1, bbTurnTau:0.5` + deepCapOrder). Per-deal paired differences, dup + AIVAT-lite,
+bb/100 +- 95% CI. The BB-hand difference is the turn fix alone (the only BB-side change); the SB-hand difference is the SB set.
+
+| test | deals | ALL - base: all | BB hands | SB hands | identical deals (all / BB / SB) |
+|---|---|---|---|---|---|
+| 200bb, seed 601 | 2,200 | -2.2 +- 19.9 | +1.9 +- 19.2 | -6.3 +- 35.0 | 1,824 / 2,104 / 1,900 |
+| 100bb, seed 602 | 1,950 | +18.1 +- 26.6 | +18.0 +- 30.4 | +18.2 +- 40.2 | 1,554 / 1,868 / 1,607 |
+| LBR 100bb (fcpa+j, seed 11) | LBR_ROW |
+| 20bb (HU and 6-max) | det hashes bit-identical with every switch on (no bench needed) | | | | |
+
+Base levels: 200bb +39.7 +- 33.7, 100bb +26.0 +- 25.0 vs elite-ref.
+
+**Turn fix, offline on GTO Wizard's own spots** (`sim/bench/diag/gtowspots.js`, bbfix snapshot, caps 1, 395 BB turn facing-bet spots
+in single-raised pots from three disjoint hand samples; scratch `spotev.py` scores Elite's actual decision against GTO Wizard's
+actual hand):
+
+| variant | turn range fold (alpha 0.402) | paired change | real-hand folds | call-down value of changed decisions |
+|---|---|---|---|---|
+| base | 0.528 | | 236 | |
+| bbGift 1 (turn-proto) | | -0.4 +- 0.2 pp (80 spots) | | -0.19 +- 0.46 bb/spot |
+| bbTurnPg 1, tau 1 | | +0.7 +- 1.3 pp (80) | | -0.39 +- 0.64 |
+| bbTurnPg 0.5, tau 1 | | +0.0 pp (80) | | |
+| **bbTurnPg 1, tau 0.5** | **0.416** | **-11.2 +- 1.0 pp** | **182** | **+0.74 +- 0.52 bb/spot** |
+River control: 0 of 30 BB river spots change.
+
 ## 4. Switches: on / off and why
 
 ## 5. Next steps

@@ -171,3 +171,9 @@ POOLED, 395 GTO Wizard BB turn facing-bet spots (3 disjoint batches): range fold
 Elite's real-hand folds 236 -> 182; call-down value of the changed decisions vs GTO Wizard's actual hands
 **+0.74 +- 0.52 bb per spot** (62 spots change). An upper bound (river betting ignored), but GTO Wizard's own turn folds score ~0
 on the same metric. Scaled to ~550 such spots per 12k hands: up to ~+3 bb/100 vs GTO Wizard.
+
+## 06:30 defaults set, tests, hashes
+- `sbV5F` default 0 -> 0.03 (bug fix; part of ALL, no measurable loss). `deepCapOrder` stays on. Everything else off.
+- All 17 ci.sh tests + test_bbaggr + test_bbbelief pass under jsc (incl. new test_ovhu).
+- Det hashes with the shipped defaults equal main on all 6 tables (HU20 x2, 6max20, HU100, HU200, 6max200): within 30 hands
+  no 5-bet / off-chart deep jam occurs, so shipped play only differs in those rare spots.
