@@ -70,7 +70,7 @@ seeds, Elite bb/100, 95% CI over deals. "Changed" = deals where any decision dif
 | Advanced (hum=1) | — | — | +0.61 ± 1.31 (1000) |
 | elite-ref (hum=1) | — | — | +2.30 ± 3.73 (400; seed 3006) |
 | LBR fcpa, HU 20bb (hum=1) | +5.5 ± 13.3 (1000) | — | −0.5 ± 8.4 (1000) |
-| V3 at w=1 | | | PENDING_W1 |
+| V3 at w=1: h:low / h:hhq / pooled | | | +1.85 ± 1.29 (3000) / −0.37 ± 1.41 (3000) / +0.74 ± 0.95 (6000) |
 
 Elite's level against the off arms (dup + AIVAT): pros +1.2, hhq +4.0, low +6.0, sticky +8.9.
 

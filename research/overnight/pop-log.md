@@ -131,3 +131,8 @@ difference of perDealAivat (on - off), bb/100 with 95% CI over deals (sim/bench/
 - Stopped the r6 queue after r6_ref_v3 (killed only its xargs; the running job continues), because the w=.5 ref pair is no longer the candidate. r6_ref_v3 will still be paired... it has no off arm, so it is left unpaired.
 - Flag stays OFF unless the replicate and guard rails all pass.
 - 05:36 correction: killed the unpaired r6_ref_v3 (my PIDs only) and started r7c right away instead of waiting for it.
+
+## 05:38 V3 w=1 on h:hhq
+- r5_hhq_v3w1 vs r2_hhq_off (seed 3002): paired -0.37 +- 1.41 (3000 deals, 310 changed).
+- fcal: turn >= pot bets 206 -> 539, but the hhq bot's fold rate there drops .75 -> .68; river >= pot .90 -> .78. The hhq pool is the size-sensitive one, and its fold share falls as Elite's big-bet range widens (the extra spots reach it with stronger bot ranges).
+- Held-out pooled at w=1 (hhq + low): +0.74 +- 0.95 (6000). Not significant. So the low result does not generalise to hhq; the ship rule's held-out gain is not met by the pooled test. Keep running the low replicate and guard rails to finish the picture.
