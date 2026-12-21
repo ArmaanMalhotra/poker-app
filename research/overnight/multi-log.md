@@ -125,3 +125,4 @@ so HU 20bb and LBR (an HU method) are unchanged by construction and in fact.
 
 ## E8 limpSBTight (same tightening for the SB facing open-limpers; its excess raise mass goes to its complete)
 A = limpSBTight:0.3,limpBBTight:0.3 vs B = limpBBTight:0.3 (B = E7's A arm), Beginner 101-130.
+- **E7 vs Beginner final: +3.18 +- 1.91 bb/100** (3,000 deals, seeds 101-130, 13.6% of deals differ). CI excludes 0.
