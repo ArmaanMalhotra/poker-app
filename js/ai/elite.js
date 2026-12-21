@@ -572,13 +572,16 @@
      sets: which streets are used ('flop', 'tr' = turn + river, 'all'). Bench: tgtconf=popBench:on=1;w=0.5;sets=flop. Shipped OFF unless research/overnight/pop.md says otherwise. */
   // rm: raise multiplier facing a single bet (1 = none; e.g. 0.5 = the pros' under-raising at SPR <= 5, X6/X7), same w / fade
   var POP = CONFIG.pop = { on: false, w: 1, nK: 30, sets: 'all', rm: 1,
-    fq: { 1: [0.335, 0.02, -0.205, 0, 0], 2: [0.185, 0.255, -0.11, 0.40, 0.40], 3: [0.32, 0.55, 0.40, 0.17, 0.17] } };
+    fq: { 1: [0.335, 0.02, -0.205, 0, 0], 2: [0.185, 0.255, -0.11, 0.40, 0.40], 3: [0.32, 0.55, 0.40, 0.17, 0.17] },
+    // tab: a named offset table instead of fq. 'big' = only the cross-pool over-fold to big turn / river bets and jams
+    // (bet >= pot: pros 61-75%, HandHQ regs 68-74%, HandHQ 25/50NL 70-77%, GG 2026 68-73% vs Pluribus 56-65%; H2 X4)
+    tab: null, tabs: { big: { 1: [0, 0, 0, 0, 0], 2: [0, 0, 0, 0.40, 0.40], 3: [0, 0, 0, 0.30, 0.30] } } };
   function popCfg() { // CONFIG.pop, with bench-only overrides CONFIG.popBench = 'on=1;w=0.5;sets=flop' (dup.js tgtconf=popBench:...)
     var c = CONFIG.pop || POP, o = CONFIG.popBench;
     if (!o || typeof o !== 'string') return c;
     if (popCfg.k === o) return popCfg.v;
     var v = {}, k; for (k in c) v[k] = c[k];
-    o.split(';').forEach(function (kv) { var q = kv.split('='); if (q.length < 2) return; var x = q[1]; v[q[0]] = x === 'true' || x === 'on' ? true : x === 'false' || x === 'off' ? false : isNaN(+x) ? x : +x; });
+    o.split(/[;/]/).forEach(function (kv) { var q = kv.split('='); if (q.length < 2) return; var x = q[1]; v[q[0]] = x === 'true' || x === 'on' ? true : x === 'false' || x === 'off' ? false : isNaN(+x) ? x : +x; });
     popCfg.k = o; popCfg.v = v;
     return v;
   }
@@ -592,7 +595,7 @@
     for (str = h.street; str <= 3; str++) {
       if (POP.sets === 'flop' && str !== 1) continue;
       if (POP.sets === 'tr' && str === 1) continue;
-      var row = POP.fq[str], r2 = [];
+      var row = (POP.tab && POP.tabs && POP.tabs[POP.tab] || POP.fq)[str], r2 = [];
       for (b = 0; b < 5; b++) { var v = row ? Math.round(k * (row[b] || 0) * 1e4) / 1e4 : 0; r2.push(v); if (v) any = true; }
       out[str * 10 + 1] = r2;
     }

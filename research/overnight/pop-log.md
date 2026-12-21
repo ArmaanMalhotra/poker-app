@@ -52,3 +52,20 @@ difference of perDealAivat (on - off), bb/100 with 95% CI over deals (sim/bench/
 ## 23:45 round 2 (CAL v2, V1 = pop on, w=1, sets=all; fcal=1)
 - queue r2a (1 slot while LBR runs): hhq 3000 deals on/off (seed 3002), low 3000 on/off (seed 3003)
 - queue r2b (2 slots after LBR): pros 2000 (3001), advanced 1000 (3005), elite-ref 400 (3006), sticky 1000 (3004)
+
+## 00:20-01:50 results of round 2 so far (agent paused ~00:20-01:52 by the usage limit; benches kept running)
+- LBR HU 20bb hum=1, V1 on - off: **+5.50 +- 13.29** (1000 deals, 320 changed): LBR does not win more vs V1 (on +7.2, off +1.7 for Elite).
+- **hhq (held-out), V1 on - off: -0.22 +- 1.47** (3000 deals, 338 changed). No gain. Bot rates vs Elite (off): flop HU fold .475
+  raise .12, turn .41, river .48.
+- fcal (hhq): Elite's predicted vs actual fold. Close at flop 0.33 (.25/.29), 0.75 (.48/.43) and flop jam (.71/.71). Big
+  misses where V1 does little: turn pot-size bets b3 pred .53 vs act .75, river b3 pred .62 vs act .90, river jam .76/.90;
+  and facing Elite's raises the bots fold far less than predicted (baseline pot-odds rule = a bot artefact, not targeted).
+  V1 cuts the mean |pred-act| only .140 -> .120.
+- Decision: V1 (full pros table) shows no held-out gain; stop its remaining safety runs (killed queue r2b after the
+  running pros pair). New candidate **V2 = tab 'big'**: only the cross-pool over-fold to bets >= pot on turn/river
+  (turn b3/b4 +0.40, river b3/b4 +0.30 log-odds; pros 61-75%, HandHQ regs 68-74%, HandHQ low 70-77%, GG 2026 68-73%
+  vs Pluribus 56-65%; user 3/3 folds to postflop jams). Caveat: chosen with cross-pool agreement, so hhq/low are not
+  fully held out for V2; sticky (station-lite, folds ~40% to big bets) is the stress test.
+- Bench option: popBench now splits on ';' or '/' (queue-safe), plus tab=<name>.
+- Round 3 queued (chained so I never run > 3 jsc): r3a (P=1, after low_on): hhq_big, lbr_big, sticky off/big, ref_off;
+  r3b (P=2, after the pros pair): low_big, pros_big, adv off/big, ref_big. V2 on arms pair with r2 off arms (same seeds).
