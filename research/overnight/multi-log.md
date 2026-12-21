@@ -104,3 +104,12 @@ Decision: **sbOverLimp ON by default** (CI excludes 0 vs Beginners, mixed positi
 HU / LBR / all-Elite tournaments cannot reach it).
 
 ### E6 limpBB=1 vs off, Beginner seeds 101-115 (off arm shared): +1.56 +- 2.83 bb/100 (1500 deals, 16.5% differ). n.s. -> OFF.
+
+### Tournament check (5-player, all-Elite; shares postflop code with cash)
+`jsc sim/bench/tourney_pair.js -- n=1 seed=1 players=5 tgtconf=mwnOn:true base=mwnOn:false caps=0.3`: 5 paired tournaments,
+222 hands, **0/5 pairs differ** (all-Elite fields almost never reach a 4-way or 3-way-all-in postflop decision). sbOverLimp
+cannot change all-Elite play (no open-limpers). Nothing to measure there.
+
+## E7 limpBBTight (BB in limped pots keeps chart raises only for the top 0.3/(live opponents) by playability)
+A = limpBBTight:0.3, B = limpBBTight:0, both with the new default sbOverLimp on (B arm = E4's on arm, identical config).
+`sim/bench/ov_ab.sh lbt_beg "opp=beginner ..." limpBBTight:0.3 limpBBTight:0 101 130 3`
