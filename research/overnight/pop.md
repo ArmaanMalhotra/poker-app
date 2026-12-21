@@ -1,11 +1,18 @@
 # H4-lite: a bounded population exploit against the human seat (overnight 2026-12-20/21, branch ov-pop)
 
 **Bottom line.** I built the whole pipeline: a human-seat flag, human-model bots fitted to three real pools, a
-population lock in Elite's solver (three variants), and new bench tooling. None of the three variants showed a
-significant gain against the human-model bots. That includes the pool the offsets were fitted on, and two held-out
-pools. Every paired CI includes 0, and the pooled estimates are within about ±1 bb/100 of zero. Nothing was lost
-either: LBR, Advanced, elite-ref and the station-lite stress bot show no significant cost. **Every flag ships OFF.**
-With the flag off, shipped behaviour is bit-identical to main.
+population lock in Elite's solver (three variants plus a w=1 setting), and new bench tooling.
+- V1, V2 and V3 at w=.5 show no significant gain against the human-model bots, on the fit pool or the two held-out
+  pools. Pooled estimates are within ±1 bb/100 of zero.
+- The best candidate is **V3 at w=1**: an absolute fold prior for turn/river bets ≥ pot (turn 65%, river 72%).
+  - h:low: +1.85 ± 1.29 (first seed), +0.81 ± 1.59 on a fresh replicate seed.
+  - h:hhq: −0.37 ± 1.41.
+  - Held-out pooled: +0.75 ± 0.82 over 8000 deals. Not significant.
+  - Advanced: +2.27 ± 1.58. elite-ref: +5.4 ± 4.3 (400 deals, probably noise).
+- Nothing showed a significant cost: LBR, Advanced, elite-ref and the station-lite stress bot.
+
+**Every flag ships OFF.** No variant met the ship rule's held-out gain test. With the flag off, shipped behaviour is
+bit-identical to main.
 
 The live log, with every command and decision, is `research/overnight/pop-log.md`. The agent was paused by the usage
 limit from about 00:20 to 01:52; the benches kept running.
@@ -43,7 +50,7 @@ limit from about 00:20 to 01:52; the benches kept running.
        over-fold every pool agrees on: pros 61–75%, HandHQ regs 68–74%, HandHQ low 70–77%, GG 2026 68–73%, against
        Pluribus 56–65%. The user also folded 3/3 to postflop jams.
      - **V3** `abs=big`: absolute rates (turn 65%, river 72% for bets ≥ pot). The fold frequency moves w of the way
-       toward them in log-odds, upward only. Tested at w = 0.5.
+       toward them in log-odds, upward only. Tested at w = 0.5 and w = 1.
    - `rm` (raise multiplier for the pros' under-raising) is implemented but was not tested.
    - Bench override: `tgtconf=popBench:on=1/tab=big/abs=big/w=0.5`.
 4. **Tooling.**
@@ -60,19 +67,27 @@ limit from about 00:20 to 01:52; the benches kept running.
 6-max 20bb duplicate, det=1, caps=0.35, rs=1, perdeal=1, hum=1, hands=20 per session. Paired on − off on the same
 seeds, Elite bb/100, 95% CI over deals. "Changed" = deals where any decision differed.
 
-| Opponent (role) | V1 full pros table | V2 big bets, relative | V3 big bets, absolute w=.5 |
-|---|---|---|---|
-| h:pros (fit) | +1.04 ± 1.59 (2000; pilot +2.17 ± 3.25 / 600) | −0.35 ± 1.14 (2000) | +0.73 ± 1.22 (2000) |
-| h:hhq (held-out) | −0.22 ± 1.47 (3000) | −0.38 ± 1.01 (3000) | −0.71 ± 1.14 (3000) |
-| h:low (held-out) | +0.72 ± 1.37 (3000) | +0.88 ± 0.93 (3000) | +0.78 ± 1.03 (3000) |
-| held-out pooled | +0.25 ± 1.00 (6000) | +0.25 (hhq+low) / all three +0.10 ± 0.59 (8000) | +0.03 ± 0.77 (6000) |
-| h:sticky (stress) | — | — | +0.08 ± 1.94 (1000) |
-| Advanced (hum=1) | — | — | +0.61 ± 1.31 (1000) |
-| elite-ref (hum=1) | — | — | +2.30 ± 3.73 (400; seed 3006) |
-| LBR fcpa, HU 20bb (hum=1) | +5.5 ± 13.3 (1000) | — | −0.5 ± 8.4 (1000) |
-| V3 at w=1: h:low / h:hhq / pooled | | | +1.85 ± 1.29 (3000) / −0.37 ± 1.41 (3000) / +0.74 ± 0.95 (6000) |
+| Opponent (role) | V1 full pros table | V2 big bets, relative | V3 big bets, absolute w=.5 | V3 w=1 |
+|---|---|---|---|---|
+| h:pros (fit) | +1.04 ± 1.59 (2000; pilot +2.17 ± 3.25 / 600) | −0.35 ± 1.14 (2000) | +0.73 ± 1.22 (2000) | — |
+| h:hhq (held-out) | −0.22 ± 1.47 (3000) | −0.38 ± 1.01 (3000) | −0.71 ± 1.14 (3000) | −0.37 ± 1.41 (3000) |
+| h:low (held-out), seed 3003 | +0.72 ± 1.37 (3000) | +0.88 ± 0.93 (3000) | +0.78 ± 1.03 (3000) | **+1.85 ± 1.29** (3000) |
+| h:low replicate, seed 3013 | — | — | — | +0.81 ± 1.59 (2000) |
+| held-out pooled | +0.25 ± 1.00 (6000) | +0.25 (hhq+low) / all three +0.10 ± 0.59 (8000) | +0.03 ± 0.77 (6000) | +0.75 ± 0.82 (8000) |
+| h:sticky (stress) | — | — | +0.08 ± 1.94 (1000) | — |
+| Advanced (hum=1) | — | — | +0.61 ± 1.31 (1000) | **+2.27 ± 1.58** (1000) |
+| elite-ref (hum=1), seed 3006 | — | — | +2.30 ± 3.73 (400) | +5.36 ± 4.26 (400) |
+| LBR fcpa, HU 20bb (hum=1) | +5.5 ± 13.3 (1000) | — | −0.5 ± 8.4 (1000) | LBR_W1 |
 
-Elite's level against the off arms (dup + AIVAT): pros +1.2, hhq +4.0, low +6.0, sticky +8.9.
+Elite's level against the off arms (dup + AIVAT): pros +1.2, hhq +4.0, low +6.0, sticky +8.9, Advanced +8.5,
+elite-ref −1.5.
+
+How to read the w=1 column:
+- The first low result (+1.85) is the only held-out CI that excludes 0. But it was the 4th variant tried on that pool,
+  and w=1 was picked after seeing w=.5.
+- The fresh-seed replicate has the same sign but is not significant. Low pooled over both seeds: +1.43 ± 1.00 (5000).
+- Against hhq it is slightly negative. The held-out pool as a whole is not significant.
+- The elite-ref gain rests on 49 changed deals. Treat it as noise until it is replicated.
 
 **Why nothing moves (fcal).**
 - Elite's predicted folds are close to the bots' real folds at its flop sizes:
@@ -85,6 +100,11 @@ Elite's level against the off arms (dup + AIVAT): pros +1.2, hhq +4.0, low +6.0,
 - V2 and V3 target exactly that. Elite then bets ≥ pot on the turn 60–75% more often (e.g. hhq 206 → 351 times).
   But in the extra spots the bots hold stronger ranges and fold less (hhq turn .75 → .67, river .90 → .74), so the
   money stays flat.
+- At w=1, Elite bets ≥ pot on the turn about 2.6× as often as with the flag off (low 208 → 537, hhq 206 → 539):
+  - the low bot still folds .77 there, so the extra bets earn;
+  - the size-sensitive hhq bot drops to .68 (river .90 → .78), so they do not.
+  So whether this works depends on whether a player's fold rate holds up when Elite bets big more often. The bots
+  cannot answer that; only real hands can.
 - The relative locks (V1, V2) are weak by construction. The lock is logit(f) + offset on the opponent's current
   strategy, and the unlocked opponent re-adapts inside the solve. In a direct solver check, the post-lock fold rate
   hardly moved, although Elite's root strategy did change (`pop-log.md`, 02:25).
@@ -94,8 +114,12 @@ Elite's level against the off arms (dup + AIVAT): pros +1.2, hhq +4.0, low +6.0,
 
 ## 3. Flags (all OFF) and why
 - `CONFIG.pop.on = false`: no variant passes the ship rule's first condition (a gain whose CI excludes 0 against the
-  human-like held-out pools). The safety conditions look fine (see the table), so it is safe to keep the code. It
-  changes nothing while off; test_pop checks bit-identity at the solver level.
+  human-like held-out pools).
+  - V3 at w=1 came closest, with one significant seed on low, but the replicate and the pooled held-out test do not
+    confirm it.
+  - The safety conditions look fine (see the table), so it is safe to keep the code. It changes nothing while off;
+    test_pop checks bit-identity at the solver level.
+  - Bench string for the candidate: `tgtconf=popBench:on=1/tab=none/abs=big/w=1`.
 - `pop.rm` is untested and stays 1 (off).
 - No other CONFIG was touched. The shared-file edits are one commented CONFIG block plus `popPlan` in elite.js, three
   lines in `solveFor`, the `locked` → `locked0` wrapper in solver.js, and opt-in options in dup.js (`h:` bots,
@@ -109,7 +133,11 @@ Elite's level against the off arms (dup + AIVAT): pros +1.2, hhq +4.0, low +6.0,
 2. **Big-bet over-folding is the one robust signal**: in every pool and in the user's own hands, Elite
    under-predicts folds to turn/river bets ≥ pot by 15–30 pp. Next, try it as a *belief* change (the human's
    continuing range after facing a big bet is stronger than Elite thinks) or as an H5 per-player read, rather than a
-   population lock. Test it with V3 at w=1 (row above) and against real users.
+   population lock.
+   - V3 w=1 is the candidate to carry forward. Next: one more held-out replicate per pool (about 3k deals each),
+     plus an LBR/elite-ref replicate.
+   - If the held-out pool then clears 0, turn it on behind the existing fade (nK = 30), so per-player evidence takes
+     over quickly for users who don't over-fold.
 3. **Bench gaps.**
    - `h:` bots facing a raise use the baseline pot-odds rule, which calls far too much (they fold 10–20% to Elite's
      raises, against a predicted 45%). Give them a pool-fitted facing-raise model.
