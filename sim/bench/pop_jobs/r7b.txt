@@ -1,0 +1,2 @@
+r7_adv_v3w1 advanced 3005 50 fcal=1 tgtconf=popBench:on=1/tab=none/abs=big/w=1
+r7_ref_v3w1 ref 3006 20 fcal=1 ref=elite-ref tgtconf=popBench:on=1/tab=none/abs=big/w=1

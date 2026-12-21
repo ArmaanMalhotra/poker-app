@@ -119,3 +119,14 @@ difference of perDealAivat (on - off), bb/100 with 95% CI over deals (sim/bench/
 - elite-ref (hum=1), seed 3006: paired +2.30 +- 3.73 (400 deals, 36 changed). No loss, but the CI is wide.
 - fcal vs Advanced: same under-prediction at turn >= pot (pred .56, act .75) and river (pred .54-.62, act 1.00).
 - Started r6: a second elite-ref pair on seed 3007 (V3 then off, one process in sequence) to tighten the ref CI. ETA ~06:50.
+
+## 05:33 V3 at w=1 on h:low: first CI that excludes 0
+- r5_low_v3w1 vs r2_low_off (seed 3003): paired **+1.85 +- 1.29** bb/100 (3000 deals, 311 changed). Levels: off +6.02, on +7.87.
+- fcal: Elite bets >= pot on the turn 537 times vs 208 (off), and the bot still folds .77 (same as off). At w=0.5 the extra bets ran into lower fold rates; at w=1 they do not.
+- Caveats: this is the 4th variant tried on the low pool (V1, V2, V3 w.5, V3 w1), and w=1 was picked after seeing w=.5, so it is not a clean confirmatory test. The bot folds a fixed quantile of its own range, regardless of how often Elite bets, which favours this exploit.
+- Decision: run a confirmation and the w=1 guard rails before 07:15:
+  - r7c: a fresh low replicate on a new seed (3013, 2000 deals, off then w1);
+  - r7b: Advanced w1 (seed 3005, pairs with r4_adv_off), then elite-ref w1 (seed 3006, pairs with r4_ref_off);
+  - r7a: LBR w1 (pairs with lbr_off).
+- Stopped the r6 queue after r6_ref_v3 (killed only its xargs; the running job continues), because the w=.5 ref pair is no longer the candidate. r6_ref_v3 will still be paired... it has no off arm, so it is left unpaired.
+- Flag stays OFF unless the replicate and guard rails all pass.
