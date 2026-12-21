@@ -135,3 +135,8 @@ A = limpSBTight:0.3,limpBBTight:0.3 vs B = limpBBTight:0.3 (B = E7's A arm), Beg
 - **E8 vs Beginner 101-130: +2.44 +- 2.46 bb/100** (3,000 deals, 13.4% differ). The CI just includes 0. Pre-registered
   follow-up, decided before seeing any more data: 30 more Beginner seeds (131-160, both arms explicit). The decision uses the
   pooled 6,000 deals whatever they show, plus no-loss checks on mixed 201-215 and station 601-610 (scratchpad queue_e11.sh).
+
+### E3b mwnOn again, on top of sbOverLimp (Beginner 101-130; A explicit mwnOn:true,limpBBTight:0,limpSBTight:0; B = E4 on arm)
+**+1.52 +- 3.02 bb/100** (3,000 deals, 18.4% differ). Seeds 101-115 overlap with E3 (+0.38 +- 3.63), so the two are not
+independent. Still n.s. -> **mwnOn stays OFF**. It is neutral-to-slightly-positive, well tested, and browser-verified; it is
+the candidate to turn on once human data or a bigger run shows a gain.
