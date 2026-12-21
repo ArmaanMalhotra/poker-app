@@ -29,6 +29,8 @@ for (fe, re_), (fb, rb) in zip(E, B):
         add('flopE:' + (str(x[1]) if x[2] else 'out') + ' flopB:' + (str(y[1]) if y[2] else 'out'), d)
         add('pos:' + str(x[3]), d)
         add('preE:' + ':'.join(x[5].split(':')[:2]), d)
+        add('preEfull:' + x[5], d)
+        add('preEfull:' + x[5] + ' pos:' + str(x[3]), d)
 for k in sorted(groups):
     g = groups[k]; n = len(g); m = sum(g) / n; v = sum((z - m) ** 2 for z in g) / max(1, n - 1)
     print('%-34s n=%5d freq=%5.1f%% mean=%+7.3fbb +-%6.3f contrib=%+7.2f bb/100' % (k, n, 100.0 * n / tot, m, 1.96 * math.sqrt(v / n), 100.0 * sum(g) / tot))
