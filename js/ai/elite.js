@@ -530,7 +530,9 @@
   // ON (overnight): vs Beginner +3.18 +- 1.91 bb/100 (3,000 paired deals), mixed +1.06 +- 1.24, station +1.86 +- 2.19,
   // Advanced / Intermediate / heads-up bit-identical (no open-limpers)
   CONFIG.limpBBTight = 0.3;
-  CONFIG.limpSBTight = 0; // the same for the small blind facing open-limpers (its excess raise mass goes to its complete)
+  // limpSBTight: the same for the small blind facing open-limpers (its excess raise mass goes to its complete). ON (overnight):
+  // vs Beginner +2.82 +- 1.67 bb/100 (6,000 paired deals), station +3.14 +- 2.60, mixed -0.18 +- 1.17, Advanced/HU unreachable
+  CONFIG.limpSBTight = 0.3;
   CONFIG.mwn = { maxN: 6, hands: [0, 0, 0, 80, 50, 40, 30], maxRaises: [0, 0, 0, 2, 1, 1, 1], jamRaise: [0, 0, 0, 0, 1, 0, 0], maxRunouts: [0, 0, 0, 20, 12, 12, 12],
     resid: 8, runouts: 10, rivers: [0, 0, 0, 12, 8, 8, 8], msMul: 1.9, iterCap: { 1: 30, 2: 60, 3: 200 }, iterMul: [0, 0, 0, 1, 1, 0.67, 0.5], minIters: 8 };
   /* ------------------------------------------------------------------ Phase 2: postflop safe exploitation

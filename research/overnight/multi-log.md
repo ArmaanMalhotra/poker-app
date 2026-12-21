@@ -146,3 +146,11 @@ All of the sim/ci.sh list pass (engine button eval ranges solver stage1 elite m0
 features tracker), and so do test_nway, test_search, test_coach (25/25 spots) and test_tablesize. No FAIL, BAD or Exception.
 - **E8 pre-registered pooled result, Beginner 101-160: +2.82 +- 1.67 bb/100** (6,000 deals, 13.5% differ). Seeds 131-160 alone
   gave about +3.2. Mixed and station no-loss checks are running.
+
+## E8 final (06:43): limpSBTight 0.3 → ON
+Station no-loss check (seeds 601-610, 1,000 deals): +3.14 ± 2.60 bb/100, 4.4% of deals differ. Every pre-registered criterion is met:
+- Beginner pooled +2.82 ± 1.67 (6,000 deals, CI excludes 0);
+- mixed -0.18 ± 1.17 (no measurable loss);
+- station positive;
+- HU unreachable.
+Set `CONFIG.limpSBTight = 0.3`. test_elite, test_tablesize and test_misc are clean. Final report committed in research/overnight/multi.md. No more experiments.
