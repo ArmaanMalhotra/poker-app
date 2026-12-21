@@ -69,3 +69,6 @@ difference of perDealAivat (on - off), bb/100 with 95% CI over deals (sim/bench/
 - Bench option: popBench now splits on ';' or '/' (queue-safe), plus tab=<name>.
 - Round 3 queued (chained so I never run > 3 jsc): r3a (P=1, after low_on): hhq_big, lbr_big, sticky off/big, ref_off;
   r3b (P=2, after the pros pair): low_big, pros_big, adv off/big, ref_big. V2 on arms pair with r2 off arms (same seeds).
+- 02:14 **low (held-out), V1 on - off: +0.72 +- 1.37** (3000 deals, 309 changed). Pooled held-out V1 (hhq + low):
+  **+0.25 +- 1.00** (6000 deals). fcal (low): V1 makes Elite bet pot-size on the turn more (208 -> 296 times) and the bot
+  still folds 76% there (pred .54); other cells barely move. V1 stays OFF.
