@@ -58,7 +58,7 @@ function pspot(o) {
 var HU = ['elite', 'elite'];
 function rspot(depth, line, elite, conf) { // root spec sizes of Elite's decision solves (from test_bbaggr.js)
   var save = {}, k; for (k in conf) { save[k] = CFG[k]; CFG[k] = conf[k]; }
-  var S0 = P.Solver.solve, roots = [];
+  var S0 = P.Solver.solve, roots = [], pgs = [];
   try {
     var g = new P.Game({ mode: 'sim', seed: 91, humanSeat: -1, tiers: HU, archs: ['machine', 'machine'], trialScale: 0.3, sb: 50, bb: 100, startStack: depth * 100 });
     g.startHand();
@@ -66,9 +66,9 @@ function rspot(depth, line, elite, conf) { // root spec sizes of Elite's decisio
     line.forEach(function (x) { var a = { type: x.type }; if (x.to) a.to = Math.round(x.to * 100); var n0 = h.actions.length; g.apply(a); if (h.actions.length === n0) throw new Error('illegal ' + JSON.stringify(x)); });
     var E = elite === 'bb' ? h.bbSeat : h.sbSeat;
     if (h.toAct !== E) throw new Error('not Elite to act');
-    P.Solver.solve = function (spec) { if (spec.toAct !== undefined) roots.push(spec.rootSizes ? JSON.stringify(spec.rootSizes.bet) : null); return S0.apply(this, arguments); };
+    P.Solver.solve = function (spec) { if (spec.toAct !== undefined) { roots.push(spec.rootSizes ? JSON.stringify(spec.rootSizes.bet) : null); pgs.push(spec.gadget ? spec.gadget.pg || 0 : -1); } return S0.apply(this, arguments); };
     var d = P.Elite.decide(g.bots[E], g.eliteView(E));
-    return { roots: roots, d: d };
+    return { roots: roots, d: d, pgs: pgs };
   } finally { P.Solver.solve = S0; for (k in save) CFG[k] = save[k]; }
 }
 (function () {
@@ -108,6 +108,14 @@ function rspot(depth, line, elite, conf) { // root spec sizes of Elite's decisio
   ok(t3a.roots.length && t3a.roots.every(function (r) { return r === '[0.33]'; }) && t3b.roots.every(function (r) { return r === null; }), '200bb 3-bet pot, Elite SB (caller) checked to: [0.33] only with sbFlopAll');
   var lpa = rspot(200, [C1, K1, K1], 'sb', { sbFlopSizes: [0.33], sbFlopAll: true });
   ok(lpa.roots.length && lpa.roots.every(function (r) { return r === '[0.33]'; }), '200bb limped pot, Elite SB checked to: [0.33] with sbFlopAll');
+  // 4. bbTurnPg: the BB facing a turn bet (SRP, flop bet-call, turn check-bet): gadget pg set; flop / river / 20bb untouched
+  var TL = [R1(2.5), C1, K1, R1(1.65), C1, K1, R1(4)];
+  var tp = rspot(200, TL, 'bb', { bbTurnPg: 1, bbTurnTau: 0.5 }), tp0 = rspot(200, TL, 'bb', { bbTurnPg: 0 });
+  ok(tp.pgs.length && tp.pgs.some(function (x) { return x === 1; }) && tp0.pgs.every(function (x) { return x <= 0; }), '200bb BB facing a turn bet: turn gadget pg 1 with bbTurnPg (' + tp.pgs + ' vs ' + tp0.pgs + ')');
+  var FL = [R1(2.5), C1, K1, R1(1.65)], fp = rspot(200, FL, 'bb', { bbTurnPg: 1 }), fp0 = rspot(200, FL, 'bb', { bbTurnPg: 0 });
+  ok(JSON.stringify(fp.pgs) === JSON.stringify(fp0.pgs) && JSON.stringify(fp.d.action) === JSON.stringify(fp0.d.action), '... facing a FLOP bet: identical');
+  var t20 = rspot(20, [R1(2), C1, K1, R1(1.3), C1, K1, R1(3)], 'bb', { bbTurnPg: 1, bbTurnTau: 0.5 }), t200 = rspot(20, [R1(2), C1, K1, R1(1.3), C1, K1, R1(3)], 'bb', { bbTurnPg: 0 });
+  ok(JSON.stringify(t20.pgs) === JSON.stringify(t200.pgs) && JSON.stringify(t20.d.action) === JSON.stringify(t200.d.action), '20bb BB facing a turn bet: identical');
   var bbA = rspot(200, [R1(2.5), C1], 'bb', { sbFlopSizes: [0.33] }), bbB = rspot(200, [R1(2.5), C1], 'bb', { sbFlopSizes: null });
   ok(JSON.stringify(bbA.roots) === JSON.stringify(bbB.roots) && JSON.stringify(bbA.d.action) === JSON.stringify(bbB.d.action), '200bb Elite BB first on the flop: identical');
 })();

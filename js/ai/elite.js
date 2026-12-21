@@ -127,7 +127,8 @@
     // Bayesian entering model in the turn gadget (the solver's pg/e mixing; 1 - pg stays the free Resolve choice), the model
     // being the observation likelihood ^ bbTurnTau (flatter = more bluffs believed). Beliefs themselves are not changed.
     // 0 = off. Flop, river, the SB and every other format are untouched.
-    bbTurnPg: 0, bbTurnTau: 1
+    // turnPgSB: the same turn gadget when Elite is the SB facing the BB's turn bet (its turn folds: +2.0 +- 1.9 / +1.0 +- 1.7 bb, n.s.)
+    bbTurnPg: 0, bbTurnTau: 1, turnPgSB: false
   };
 
   /* ------------------------------------------------------------------ preflop chart lookup */
@@ -977,6 +978,13 @@
     for (i = 0; i < h.p.length; i++) if (h.p[i].inHand) { n++; e = Math.min(e, h.startStacks[i] / st.bb); }
     return n === 2 && e > CONFIG.deepBB;
   }
+  /* ov-hu (turnPgSB): the mirror of bbDeepOpp for Elite as the small blind of a deep heads-up hand */
+  function sbDeepOpp(game, actor) {
+    var st = game && game.state, h = st && st.hand, n = 0, e = Infinity, i;
+    if (!h || !h.startStacks || game.seat === h.bbSeat || actor === game.seat) return false;
+    for (i = 0; i < h.p.length; i++) if (h.p[i].inHand) { n++; e = Math.min(e, h.startStacks[i] / st.bb); }
+    return n === 2 && e > CONFIG.deepBB;
+  }
   function oopIp(h, two) {
     var N = h.p.length, a = two[0], b = two[1], da = (a - h.btn + N - 1) % N, db = (b - h.btn + N - 1) % N; // seat after button acts first
     return da < db ? [a, b] : [b, a];
@@ -1054,7 +1062,7 @@
       spec.gadget = { p: 1 - me, alt: alt };
       if (xp && xp.pg > 0 && xp.e) { spec.gadget.pg = xp.pg; spec.gadget.e = xp.e; } // Phase 2 confidence-weighted gadget
       else if (x3 && x3.pg > 0 && x3.e) { spec.gadget.pg = x3.pg; spec.gadget.e = x3.e; } // (Phase 3: the same gadget)
-      else if (CONFIG.bbTurnPg > 0 && sf.ltT && h.street === 2 && bbDeepOpp(game, opp)) { spec.gadget.pg = +CONFIG.bbTurnPg; spec.gadget.e = sf.ltT; } // (ov-hu)
+      else if (CONFIG.bbTurnPg > 0 && sf.ltT && h.street === 2 && (bbDeepOpp(game, opp) || (CONFIG.turnPgSB && sbDeepOpp(game, opp)))) { spec.gadget.pg = +CONFIG.bbTurnPg; spec.gadget.e = sf.ltT; } // (ov-hu)
       else if (CONFIG.bbGadPg > 0 && sf.lt && bbDeepOpp(game, opp)) { spec.gadget.pg = +CONFIG.bbGadPg; spec.gadget.e = sf.lt; } // (bb-belief)
     }
     var sol;
@@ -1226,7 +1234,7 @@
       var tau = 1, lv = null; // bb-belief (CONFIG.bbLikTemper): tempered likelihood of the in-position bettor's bet/raise
       if (pend.agg && (CONFIG.bbLikTemper !== 1 || CONFIG.bbLikTremble > 0 || CONFIG.bbGadPg > 0) && bbDeepOpp(game, s)) { tau = +CONFIG.bbLikTemper; eps = CONFIG.bbLikTremble > 0 ? +CONFIG.bbLikTremble : eps; lv = new Float32Array(NC); }
       else if (!pend.agg && CONFIG.bbLikPassive !== 1 && bbDeepOpp(game, s)) { tau = +CONFIG.bbLikPassive; lv = new Float32Array(NC); }
-      var lgT = pend.agg && CONFIG.bbTurnPg > 0 && game.state.hand.street === 2 && bbDeepOpp(game, s) ? new Float32Array(NC) : null, tauT = +CONFIG.bbTurnTau; // (ov-hu)
+      var lgT = pend.agg && CONFIG.bbTurnPg > 0 && game.state.hand.street === 2 && (bbDeepOpp(game, s) || (CONFIG.turnPgSB && sbDeepOpp(game, s))) ? new Float32Array(NC) : null, tauT = +CONFIG.bbTurnTau; // (ov-hu)
       for (k = 0; k < NC; k++) {
         var le = eps > 0 ? (1 - eps) * pend.lik[k] + eps * ag : pend.lik[k], lt;
         if (lgT) lgT[k] = tauT === 1 ? le : Math.pow(Math.max(le, 0), tauT);
