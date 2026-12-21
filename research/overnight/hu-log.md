@@ -133,3 +133,11 @@ Also added (00:00, committed): `turnPgSB` (default off, the turn gadget for the 
 - w1_200_base (200bb seed 601, = main): 2,200 deals, Elite vs elite-ref +39.7 +- 33.7 bb/100 (dup+AIVAT), 285 ms/decision.
 - w1_100_base (100bb seed 602): 2,175 deals, +26.0 +- 25.0.
 plan.sh moved on: turn replays then LBR base (slot 2); 100bb ALL (slot 3).
+
+## 02:30 turn-gadget replays (80 BB turn facing-bet spots, same spots/seeds as the bbGift replay; scratch spotev.py for real hands)
+| variant | range fold (base 0.518, alpha 0.391) | paired diff | Elite's real hand: folds (base 45) | call-down value vs GTOW's real hand, per spot |
+|---|---|---|---|---|
+| bbGift 1 | 0.515 | -0.4 +- 0.2 pp | 45 | -0.19 +- 0.46 bb (2 changed) |
+| bbTurnPg 1, tau 1 (pure Bayes entering) | 0.525 | +0.7 +- 1.3 pp | 46 | -0.39 +- 0.64 (9 changed) |
+| **bbTurnPg 1, tau 0.5** (in ALL) | **0.413** | **-10.6 +- 2.1 pp** | 39 | +0.29 +- 0.86 (8 changed) |
+The tempering is what moves the turn fold (to alpha + 2 pp); dropping the gadget alone does not.
