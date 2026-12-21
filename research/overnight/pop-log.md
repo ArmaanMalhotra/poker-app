@@ -139,3 +139,9 @@ difference of perDealAivat (on - off), bb/100 with 95% CI over deals (sim/bench/
 
 ## 05:51 Advanced, V3 w=1
 - r7_adv_v3w1 vs r4_adv_off (seed 3005): paired **+2.27 +- 1.58** (1000 deals, 75 changed). Off +8.46, on +10.74. A gain, not a loss: the Advanced bot over-folds to big turn/river bets too (fcal: pred .56, act .75-1.00).
+
+## 06:34 low replicate at w=1 (new seed 3013, 2000 deals)
+- r7_low_v3w1 vs r7_low_off: paired +0.81 +- 1.59 (217 changed). Same sign, CI includes 0. Turn >= pot bets 158 -> 383, bot fold .72 both.
+- low pooled (seeds 3003 + 3013): +1.43 +- 1.00 (5000). Includes the seed that prompted the test, so read it as suggestive.
+- All held-out at w=1 (low x2 + hhq): +0.75 +- 0.82 (8000). Not significant.
+- Verdict: V3 w=1 is the best candidate (positive on low, Advanced +2.27), but it fails the held-out gain test on the pooled held-out set and is negative-ish on hhq. Flag stays OFF.
