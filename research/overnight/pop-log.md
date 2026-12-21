@@ -86,3 +86,8 @@ difference of perDealAivat (on - off), bb/100 with 95% CI over deals (sim/bench/
 - Cancelled the rest of r3 (V2 safety runs) - they only matter if V2 shows a gain; V2 hhq/low/pros on-arms still running.
 - Round 4 queued (3 chains, one slot each, starting as each running job ends): V3 w=.5 on hhq / low (pair with r2 offs),
   LBR (pairs with lbr_off), sticky off/on, Advanced off/on, elite-ref off/on.
+- 02:50 **pros, V2 'big' on - off: -0.35 +- 1.14** (2000 deals, 105 changed). Elite bets pot-size on the turn far more
+  (124 -> 216) but the bot then folds a little less there (.65 -> .62; it folds a fixed share of its own range, which the
+  extra bets don't change), so nothing is gained.
+- Queue fix: macOS xargs -I has a 255-byte replacement limit, which silently killed the r4c chain (LBR V3); now
+  `xargs -L 1 sim/bench/pop_job.sh`. lbr_v3 started 02:53.
