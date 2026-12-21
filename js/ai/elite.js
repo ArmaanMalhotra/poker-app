@@ -100,7 +100,36 @@
     // 0 = the plain Resolve gadget). Elite's SB play, other tables and depths are untouched.
     // bbLikPassive: the same tempering for that opponent's checks and calls; bbPfTemper: its preflop belief range ^tau
     // when postflop beliefs start (1 = off).
-    bbLikTemper: 1, bbLikTremble: 0, bbGadPg: 0, bbLikPassive: 1, bbPfTemper: 1
+    bbLikTemper: 1, bbLikTremble: 0, bbGadPg: 0, bbLikPassive: 1, bbPfTemper: 1,
+    // ---- ov-hu (overnight HU deep-stack work, 2026-12-20): every switch below is scoped to heads-up hands deeper than deepBB
+    // sb-proto (scratch): Elite as the small blind/button of a heads-up hand deeper than deepBB (sbDeep).
+    //   sbV5F     preflop, facing a non-all-in re-raise after Elite's own voluntary raise (5-bet over its 4-bet, 4-bet over its
+    //             limp-raise): continue (call) at least as often as the equity vs the top sbV5F of hands pays
+    //             (eq x sbV5Real x final pot - call, logistic); 0 = off (chart)
+    //   sbFlopSizes  SRP flop, Elite the preflop raiser, in position after a check: root bet sizes (null = tree 0.33/0.75)
+    //   sbTurnSizes  SRP turn, Elite the preflop raiser, in position after a check: root bet sizes (null = tree 0.5/1.0)
+    //   sbRivSizes   SRP river, the same (null = tree 0.33/0.75/1.5)
+    //   sbFlopAll    (ov-hu) sbFlopSizes on every flop Elite (SB) is checked to: also limped, 3-bet (as the caller) and 4-bet pots
+    // ov-hu: sbV5F ON at 0.03 (bug fix: AK/AQs/KQs/TT folded to a 49.5bb 5-bet read as a 200bb jam; no measurable loss in the gates)
+    sbV5F: 0.03, sbV5Real: 0.9, sbV5T: 1.0, sbFlopSizes: null, sbTurnSizes: null, sbRivSizes: null, sbFlopAll: false,
+    // turn-fix prototype (Reach gadget, Brown & Sandholm 2017): the in-position opponent's earlier actions this hand
+    // that its observation solve rated below its best root action leave per-combo gifts (chips); the safe gadget facing
+    // its bet on streets bbGiftSt lowers each combo's alt by bbGift x gift (capped at bbGiftCap x pot). 0 = off.
+    bbGift: 0, bbGiftCap: 0.5, bbGiftSt: [2],
+    // deepCapOrder (HU200 AKo push/fold cap bug): facing an off-chart jam (open-jam, jam over a limp) with the effective stack
+    // above deepBB, the push/fold cap keeps the top `share` (4.3bb / depth) of hands, ranked by equity vs random, so at 200bb
+    // TT/JJ called while AK folded (+67bb call-off EV). true = rank by equity vs the top `share` of hands (the tight range a
+    // deep jam actually is): AK ranks above JJ. false = the old ranking. At or below deepBB nothing changes.
+    deepCapOrder: true,
+    // bbTurnPg / bbTurnTau (ov-hu, the BB turn fold pin): Elite as the heads-up big blind deeper than deepBB facing the in-position
+    // opponent's TURN bet or raise. Against GTO Wizard's real hands the turn folds had call-down EV +2.1 +- 1.3 bb (vs 0.75 pot)
+    // and +1.6 +- 0.9 (vs 0.33 pot) per fold, while river folds were ~0 (-0.5): the safe gadget pins the turn fold at the
+    // observation solve's equilibrium (the bettor's weakest hands opt out at a high check-back value). bbTurnPg = weight of the
+    // Bayesian entering model in the turn gadget (the solver's pg/e mixing; 1 - pg stays the free Resolve choice), the model
+    // being the observation likelihood ^ bbTurnTau (flatter = more bluffs believed). Beliefs themselves are not changed.
+    // 0 = off. Flop, river, the SB and every other format are untouched.
+    // turnPgSB: the same turn gadget when Elite is the SB facing the BB's turn bet (its turn folds: +2.0 +- 1.9 / +1.0 +- 1.7 bb, n.s.)
+    bbTurnPg: 0, bbTurnTau: 1, turnPgSB: false
   };
 
   /* ------------------------------------------------------------------ preflop chart lookup */
@@ -925,6 +954,22 @@
     else if (h.street === 1 && CONFIG.bb3bpSizes && pr.length === 2 && last === actor) spec.rootSizes = { bet: [].concat(CONFIG.bb3bpSizes), raise: Z[1].raise };
     else if (h.street === 2 && CONFIG.bbTurnSizes && pr.length === 1 && last !== actor && (CONFIG.bbTurnAll || (fl.length === 2 && fl[0] === 'check' && fl[1] === 'check'))) spec.rootSizes = { bet: [].concat(CONFIG.bbTurnSizes), raise: Z[2].raise };
   }
+  function sbDeep(game) {
+    var st = game && game.state, h = st && st.hand, n = 0, e = Infinity, i;
+    if (!h || !h.startStacks || h.bbSeat === game.seat) return false;
+    for (i = 0; i < h.p.length; i++) if (h.p[i].inHand) { n++; e = Math.min(e, h.startStacks[i] / st.bb); }
+    return n === 2 && e > CONFIG.deepBB;
+  }
+  function sbAggr(spec, game, actor, me, L) {
+    if (!(CONFIG.sbFlopSizes || CONFIG.sbTurnSizes || CONFIG.sbRivSizes)) return;
+    var h = game.state.hand;
+    if (actor !== game.seat || me !== 1 || L.toCall !== 0 || !sbDeep(game)) return;
+    var pr = [], i, a;
+    for (i = 0; i < h.actions.length; i++) { a = h.actions[i]; if (a.street === 0 && (a.type === 'raise' || a.type === 'bet')) pr.push(a.seat); }
+    if ((pr.length !== 1 || pr[0] !== actor) && !(CONFIG.sbFlopAll && h.street === 1)) return; // (ov-hu) sbFlopAll: any pot type
+    var Z = P.Solver.SIZES, sz = h.street === 1 ? CONFIG.sbFlopSizes : h.street === 2 ? CONFIG.sbTurnSizes : CONFIG.sbRivSizes;
+    if (sz) spec.rootSizes = { bet: [].concat(sz), raise: Z[h.street].raise };
+  }
   function setLeaf(mode, spec, game) {
     deepTree(spec, game);
     spec.leaf = leafFor(mode, spec); if (spec.leaf === 'eq' && mode === 'k4' && spec.msBudget) spec.msBudget /= SEARCH.msMul;
@@ -971,6 +1016,13 @@
   function bbDeepOpp(game, actor) {
     var st = game && game.state, h = st && st.hand, n = 0, e = Infinity, i;
     if (!h || !h.startStacks || game.seat !== h.bbSeat || actor === game.seat) return false;
+    for (i = 0; i < h.p.length; i++) if (h.p[i].inHand) { n++; e = Math.min(e, h.startStacks[i] / st.bb); }
+    return n === 2 && e > CONFIG.deepBB;
+  }
+  /* ov-hu (turnPgSB): the mirror of bbDeepOpp for Elite as the small blind of a deep heads-up hand */
+  function sbDeepOpp(game, actor) {
+    var st = game && game.state, h = st && st.hand, n = 0, e = Infinity, i;
+    if (!h || !h.startStacks || game.seat === h.bbSeat || actor === game.seat) return false;
     for (i = 0; i < h.p.length; i++) if (h.p[i].inHand) { n++; e = Math.min(e, h.startStacks[i] / st.bb); }
     return n === 2 && e > CONFIG.deepBB;
   }
@@ -1037,15 +1089,21 @@
     var own = SEARCH.ownSizes && SEARCH.ownSizes[h.street];
     if (own) spec.rootSizes = own;
     bbAggr(spec, game, actor, me, L);
+    sbAggr(spec, game, actor, me, L);
     // safe re-solving: the opponent's last action was a bet/raise we observed; its whole prior range may "enter" (take that
     // action) or opt out at the value of its best in-tree alternative from the observation solve (Resolve gadget)
     var sf = hb.safe;
     if (sf && sf.idx === h.actions.length && sf.seat === opp && SEARCH.safe !== 'off' && (SEARCH.safe === 'all' || sf.off)) {
       var alt = new Float64Array(NC); for (var k = 0; k < NC; k++) alt[k] = sf.alt[k] + sf.added;
+      if (CONFIG.bbGift > 0 && sf.gift && CONFIG.bbGiftSt.indexOf(h.street) >= 0 && bbDeepOpp(game, opp)) { // (turn-fix) Reach gadget
+        var gcap = CONFIG.bbGiftCap * L.pot, gl = +CONFIG.bbGift;
+        for (k = 0; k < NC; k++) if (sf.gift[k] > 0) alt[k] -= Math.min(gcap, gl * sf.gift[k]);
+      }
       spec.ranges = me === 0 ? [ranges[0], sf.prior] : [sf.prior, ranges[1]];
       spec.gadget = { p: 1 - me, alt: alt };
       if (xp && xp.pg > 0 && xp.e) { spec.gadget.pg = xp.pg; spec.gadget.e = xp.e; } // Phase 2 confidence-weighted gadget
       else if (x3 && x3.pg > 0 && x3.e) { spec.gadget.pg = x3.pg; spec.gadget.e = x3.e; } // (Phase 3: the same gadget)
+      else if (CONFIG.bbTurnPg > 0 && sf.ltT && h.street === 2 && (bbDeepOpp(game, opp) || (CONFIG.turnPgSB && sbDeepOpp(game, opp)))) { spec.gadget.pg = +CONFIG.bbTurnPg; spec.gadget.e = sf.ltT; } // (ov-hu)
       else if (CONFIG.bbGadPg > 0 && sf.lt && bbDeepOpp(game, opp)) { spec.gadget.pg = +CONFIG.bbGadPg; spec.gadget.e = sf.lt; } // (bb-belief)
     }
     var sol;
@@ -1097,6 +1155,7 @@
         if (a >= 0) pend.lik = actionLikelihood(sol, a, h.board);
         if (a >= 0 && actor !== game.seat && action.type === 'raise' && SEARCH.safe !== 'off') pend.safe = safeInfo(sol, a, action, L, h, actor);
         if (a >= 0 && actor !== game.seat && p2model() && !sol.empty) pend.p2 = p2Pre(game, sol, a, L, h, actor);
+        if (a >= 0 && CONFIG.bbGift > 0 && !sol.empty && bbDeepOpp(game, actor)) pend.gift = giftOf(sol, a); // (turn-fix)
       }
     }
     var tw = game.tracker && game.tracker.w[actor];
@@ -1145,6 +1204,14 @@
     tos.forEach(function (t) { dmin = Math.min(dmin, Math.abs(t - to)); });
     return { seat: actor, prior: null, alt: alt, added: to - h.p[actor].bet, off: dmin > SEARCH.safeTol * L.pot, dist: dmin / Math.max(1, L.pot) };
   }
+  /* turn-fix: per combo, chips the actor gave up by taking root action a instead of its best root action (>= 0) */
+  function giftOf(sol, a) {
+    var ev = evOf(sol), R = sol.tree.root, Hh = sol.H[R.p], g = new Float64Array(NC), k, x;
+    var gh = new Float64Array(Hh.n);
+    for (x = 0; x < Hh.n; x++) { var best = -1e18; for (k = 0; k < R.acts.length; k++) if (ev[k][x] > best) best = ev[k][x]; gh[x] = Math.max(0, best - ev[a][x]); }
+    for (k = 0; k < NC; k++) g[k] = Hh.map[k] >= 0 ? gh[Hh.map[k]] : 0;
+    return g;
+  }
   function solveForExtra(game, actor, extra) {
     var st = game.state, h = st.hand, L = En.legal(st), two = hu(h), hb = handBeliefs(game);
     if (!two || !hb.b) return null;
@@ -1182,6 +1249,8 @@
     if (!hb.b || !hb.b[s]) return;
     hb.safe = null;
     if (pend.safe && !h.p[s].folded) { pend.safe.prior = Float32Array.from(hb.b[s]); pend.safe.idx = h.actions.length; hb.safe = pend.safe; if (pend.p2) pend.safe.nd = pend.p2.nd; } // prior = belief before this action
+    if (pend.safe && hb.gift && hb.gift[s]) pend.safe.gift = Float64Array.from(hb.gift[s]); // (turn-fix) gifts before this action
+    if (pend.gift) { if (!hb.gift) hb.gift = {}; var G0 = hb.gift[s] || (hb.gift[s] = new Float64Array(NC)); for (var kg = 0; kg < NC; kg++) G0[kg] += pend.gift[kg]; }
     if (pend.p2 && pend.lik) p2Post(game, hb, pend); // Phase 2 model (needs the range before the update)
     if (h.p[s].folded) { hb.b[s] = null; return; }
     var w = hb.b[s], trA = game.tracker && game.tracker.w[s], k;
@@ -1206,13 +1275,16 @@
       var tau = 1, lv = null; // bb-belief (CONFIG.bbLikTemper): tempered likelihood of the in-position bettor's bet/raise
       if (pend.agg && (CONFIG.bbLikTemper !== 1 || CONFIG.bbLikTremble > 0 || CONFIG.bbGadPg > 0) && bbDeepOpp(game, s)) { tau = +CONFIG.bbLikTemper; eps = CONFIG.bbLikTremble > 0 ? +CONFIG.bbLikTremble : eps; lv = new Float32Array(NC); }
       else if (!pend.agg && CONFIG.bbLikPassive !== 1 && bbDeepOpp(game, s)) { tau = +CONFIG.bbLikPassive; lv = new Float32Array(NC); }
+      var lgT = pend.agg && CONFIG.bbTurnPg > 0 && game.state.hand.street === 2 && (bbDeepOpp(game, s) || (CONFIG.turnPgSB && sbDeepOpp(game, s))) ? new Float32Array(NC) : null, tauT = +CONFIG.bbTurnTau; // (ov-hu)
       for (k = 0; k < NC; k++) {
         var le = eps > 0 ? (1 - eps) * pend.lik[k] + eps * ag : pend.lik[k], lt;
+        if (lgT) lgT[k] = tauT === 1 ? le : Math.pow(Math.max(le, 0), tauT);
         if (lv) { le = tau === 1 ? le : Math.pow(Math.max(le, 0), tau); lv[k] = le; }
         lt = trLik ? trLik[k] : le;
         w[k] *= (1 - alpha) * le + alpha * lt;
       }
       if (lv && hb.safe && hb.safe === pend.safe) hb.safe.lt = normMax(lv); // the gadget's entering model (bbGadPg)
+      if (lgT && hb.safe && hb.safe === pend.safe) hb.safe.ltT = normMax(lgT); // (ov-hu) the turn gadget's entering model (bbTurnPg)
     } else if (trLik) for (k = 0; k < NC; k++) w[k] *= trLik[k];
     normMax(w); floorU(w, CONFIG.uniformFloor * 0.5);
   }
@@ -1271,6 +1343,7 @@
     });
     if (pfxOn()) pfxExploit(bot, game, toks, cls, effBB, ante, pr, keys, notes); // Phase 2: exact EVs vs the per-node model
     else exploitPreflop(bot, game, pr, notes);
+    if (CONFIG.sbV5F > 0 && L.toCall > 0 && sbDeep(game)) sbV5(st, h, seat, L, cls, pr, notes);
     var tot = 0; keys.forEach(function (t) { tot += pr[t] || 0; });
     if (tot <= 0) { tag('pre:fallback:no-legal-mass'); return null; }
     if (!curPath) tag(limpers ? 'pre:chart:limpers' : 'pre:chart');
@@ -1285,6 +1358,19 @@
     else if (t === 'a') out.action = { type: 'raise', to: L.maxTo };
     else out.action = { type: 'raise', to: legalTo(L, raiseSize(st, h, seat, toks, effBB, ante, game, bot)) };
     return out;
+  }
+  function sbV5(st, h, seat, L, cls, pr, notes) {
+    var mine = 0, after = 0, i, a;
+    for (i = 0; i < h.actions.length; i++) { a = h.actions[i]; if (a.street !== 0 || !(a.type === 'raise' || a.type === 'bet')) continue; if (a.seat === seat) { mine++; after = 0; } else after++; }
+    if (!(mine >= 1 && after >= 1)) return;
+    var nr = 0; for (i = 0; i < h.actions.length; i++) { a = h.actions[i]; if (a.street === 0 && (a.type === 'raise' || a.type === 'bet')) nr++; }
+    if (nr < 3) return;
+    var eq = R.eqVsClassWeights(cls, R.topOf(R.uniform169(), CONFIG.sbV5F, true));
+    var call = Math.min(L.toCall, L.stack), fin = L.pot + call, ev = (eq * CONFIG.sbV5Real * fin - call) / st.bb;
+    var pc = 1 / (1 + Math.exp(-ev / CONFIG.sbV5T));
+    var tot = (pr.f || 0) + (pr.c || 0) + (pr.r || 0) + (pr.a || 0); if (!(tot > 0)) return;
+    var keep = ((pr.r || 0) + (pr.a || 0)) / tot, want = pc * (1 - keep) * tot;
+    if ((pr.c || 0) < want) { var d = want - (pr.c || 0); pr.c = want; pr.f = Math.max(0, (pr.f || 0) - d); notes.push('sbV5 eq ' + eq.toFixed(2) + ' ev ' + ev.toFixed(1) + 'bb call>=' + Math.round(pc * 100) + '%'); }
   }
   /* M0 fixes: the chart actually used (before, the label showed the effective stack: "chart 200bb" for the 100bb chart) */
   function chartLabel(toks, effBB, ante) {
@@ -1352,6 +1438,21 @@
   }
 
   /* facing an all-in preflop: exact equity vs the jammer's range (equilibrium + what this player really does) */
+  /* ov-hu (deepCapOrder): percentile of a class (0 = best) when the 169 classes are ranked by equity vs the top `share` of
+     hands (HU order), cached per share in 0.1% steps */
+  var capPctCache = {};
+  function deepCapPct(cls, share) {
+    var key = Math.round(share * 1000), pct = capPctCache[key];
+    if (!pct) {
+      var vs = R.topOf(R.uniform169(), key / 1000, true), sc = new Float32Array(169), order = [], c, k, cum = 0;
+      for (c = 0; c < 169; c++) { sc[c] = R.eqVsClassWeights(c, vs); order.push(c); }
+      order.sort(function (a, b) { return sc[b] - sc[a] || a - b; });
+      pct = new Float32Array(169);
+      for (k = 0; k < 169; k++) { c = order[k]; pct[c] = (cum + C.CLASS_COMBOS[c] / 2) / 1326; cum += C.CLASS_COMBOS[c]; }
+      capPctCache[key] = pct;
+    }
+    return pct[cls];
+  }
   function allInCall(bot, game, cls, notes) {
     var st = game.state, h = st.hand, L = En.legal(st), seat = bot.seat, ante = st.ante > 0;
     var ranges = [];
@@ -1390,6 +1491,7 @@
     // hands by HU equity): that caller faces the widest jam range that is ever right, so any real jammer is tighter
     if (CONFIG.pfJamChart !== false && ranges.length === 1 && h.raises <= 1 && R.huPercentile) {
       var effB = effStackStart(st, seat) / st.bb, share = clamp(4.3 / Math.max(1, effB), 0.02, 1), pc = R.huPercentile[cls];
+      if (CONFIG.deepCapOrder && effB > CONFIG.deepBB) pc = deepCapPct(cls, share); // (ov-hu) AK above JJ vs a deep jam
       if (pc > share) { var capP = clamp(1 - (pc - share) / 0.02, 0, 1); if (capP < pCall) { pCall = capP; notes.push('off-chart jam: push/fold cap ' + Math.round(share * 100) + '%'); } }
     }
     notes.push('call-off EV ' + evBB.toFixed(1) + 'bb (eq ' + Math.round(eq * 100) + '%)');
