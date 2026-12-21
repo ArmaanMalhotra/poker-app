@@ -72,3 +72,10 @@ difference of perDealAivat (on - off), bb/100 with 95% CI over deals (sim/bench/
 - 02:14 **low (held-out), V1 on - off: +0.72 +- 1.37** (3000 deals, 309 changed). Pooled held-out V1 (hhq + low):
   **+0.25 +- 1.00** (6000 deals). fcal (low): V1 makes Elite bet pot-size on the turn more (208 -> 296 times) and the bot
   still folds 76% there (pred .54); other cells barely move. V1 stays OFF.
+- 02:25 **pros (fit pool), V1 on - off: +1.04 +- 1.59** (2000 deals, 187 changed). Even the fit pool shows no
+  significant gain. All three pools pooled: about +0.5, every CI includes 0.
+- Mechanism check (scratch lockchk.js, direct solver): with pq the root strategy changes (e.g. turn jam 0.14 -> 0.30 of
+  Elite's range on Qh Jh 4c 8s) but the opponent's post-lock fold frequency at the child barely moves (.57 -> .58),
+  because the lock is relative (logit(f) + lor on the opponent's current strategy) and the unlocked opponent re-adapts
+  to Elite's new strategy inside the solve. So the realised exploit is small by construction (RNR-like); that is also
+  why fcal "pred" hardly moves. Not a bug; it is the epsilon-safe design inherited from p3's fq locks.
