@@ -118,3 +118,10 @@ A = limpBBTight:0.3, B = limpBBTight:0, both with the new default sbOverLimp on 
 `dup.js -- ref=elite-ref n=2 depth=20 blocks=2 hands=50 seed=901 det=1 rs=1 perdeal=1 tgtconf=sbOverLimp:true,mwnOn:true` vs
 `...:false,...:false`: +13.3 +- 33.1 both arms, **0.0% of deals differ** (bit-identical: neither change is reachable heads-up),
 so HU 20bb and LBR (an HU method) are unchanged by construction and in fact.
+- E7 interim (19 of 30 seeds): +2.88 +- 2.40 bb/100 (1,900 deals, 13.5% differ). Validation queue (scratchpad queue_e10.sh):
+  lbt on mixed 201-215, Advanced 401-410, Intermediate 501-510 (after sbl_int), station 601-610 (after sbl_sta); then E8; then
+  mwn on top of sbOverLimp vs Beginner 101-130 (mwn2_beg). NOTE: defaults must not change until that queue ends (several B arms
+  are symlinks to earlier runs or run on defaults).
+
+## E8 limpSBTight (same tightening for the SB facing open-limpers; its excess raise mass goes to its complete)
+A = limpSBTight:0.3,limpBBTight:0.3 vs B = limpBBTight:0.3 (B = E7's A arm), Beginner 101-130.
