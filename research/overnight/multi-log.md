@@ -126,3 +126,6 @@ so HU 20bb and LBR (an HU method) are unchanged by construction and in fact.
 ## E8 limpSBTight (same tightening for the SB facing open-limpers; its excess raise mass goes to its complete)
 A = limpSBTight:0.3,limpBBTight:0.3 vs B = limpBBTight:0.3 (B = E7's A arm), Beginner 101-130.
 - **E7 vs Beginner final: +3.18 +- 1.91 bb/100** (3,000 deals, seeds 101-130, 13.6% of deals differ). CI excludes 0.
+- E7 no-loss checks: mixed 201-215 **+1.06 +- 1.24** (1,500 deals, 2.6% differ); Advanced 401-410 identical (0.0% of deals
+  differ: Advanced never open-limps); Intermediate 501-510 identical (0.0%).
+- E4 extra checks: Intermediate 501-510 identical (0.0%); **calling station 601-610 +7.80 +- 4.95** (1,000 deals, 17.3% differ).
