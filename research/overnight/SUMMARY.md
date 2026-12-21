@@ -18,6 +18,8 @@ Full reports: `hu.md`, `pop.md`, `multi.md` (and their `*-log.md` logs) in this 
 - vs Beginner, 6-max 20bb: **+11.9 ± 13.3 bb/100** (200 deals, 100 changed). That matches the agents' summed estimate of about +11.
 - vs elite-ref, at 6-max 20bb and at heads-up 20bb: **identical to main** (0 deals changed). The switched-off code really changes nothing, and nothing leaked into the formats these changes shouldn't touch.
 
+Browser check: 6-max Elite tables play in headless Chrome with no JavaScript errors. That test sometimes times out on main as well (main 2 of 4 runs finished, the merged build 3 of 4), so the timeouts come from the test setup, not the new code.
+
 All 19 test files pass. The two new ones (`test_nway`, `test_pop`) were added to `sim/ci.sh`.
 
 ## Built but switched off (not proven yet)
