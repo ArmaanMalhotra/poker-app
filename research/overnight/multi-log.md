@@ -144,3 +144,5 @@ the candidate to turn on once human data or a bigger run shows a gain.
 ### Tests (05:15-05:26, with sbOverLimp and limpBBTight on by default)
 All of the sim/ci.sh list pass (engine button eval ranges solver stage1 elite m0fix benchfix tinyallin tourney rising misc learn
 features tracker), and so do test_nway, test_search, test_coach (25/25 spots) and test_tablesize. No FAIL, BAD or Exception.
+- **E8 pre-registered pooled result, Beginner 101-160: +2.82 +- 1.67 bb/100** (6,000 deals, 13.5% differ). Seeds 131-160 alone
+  gave about +3.2. Mixed and station no-loss checks are running.
