@@ -113,3 +113,8 @@ cannot change all-Elite play (no open-limpers). Nothing to measure there.
 ## E7 limpBBTight (BB in limped pots keeps chart raises only for the top 0.3/(live opponents) by playability)
 A = limpBBTight:0.3, B = limpBBTight:0, both with the new default sbOverLimp on (B arm = E4's on arm, identical config).
 `sim/bench/ov_ab.sh lbt_beg "opp=beginner ..." limpBBTight:0.3 limpBBTight:0 101 130 3`
+
+### HU regression check (20bb vs elite-ref)
+`dup.js -- ref=elite-ref n=2 depth=20 blocks=2 hands=50 seed=901 det=1 rs=1 perdeal=1 tgtconf=sbOverLimp:true,mwnOn:true` vs
+`...:false,...:false`: +13.3 +- 33.1 both arms, **0.0% of deals differ** (bit-identical: neither change is reachable heads-up),
+so HU 20bb and LBR (an HU method) are unchanged by construction and in fact.
