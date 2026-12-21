@@ -20,6 +20,19 @@ Wizard's actual hole cards** (logged after every hand, never visible to Elite): 
 
 ## 2. What changed (all in `js/ai/elite.js`, one "ov-hu" CONFIG block; every switch scoped to heads-up hands deeper than deepBB = 25bb)
 
+| switch | what it does | default |
+|---|---|---|
+| `deepCapOrder` | **bug fix (HU200 AKo push/fold cap)**. Facing an off-chart jam (open-jam, jam over a limp) deeper than 25bb, `allInCall`'s push/fold cap kept the top 4.3bb/depth of hands ranked by equity vs *random*, where 99/88 outrank AK; at 200bb (2.15%) AK folded 100% with +67bb call-off EV while TT/JJ called. Now ranked by equity vs the top-`share` range: at 200bb AA-JJ call, AK 64%, TT/AQs fold; at 100bb TT+ and AK call (AK was 81%). | **on** |
+| `sbV5F` (from sb-proto) | SB facing a non-all-in re-raise after its own 4-bet / limp-raise: call at least as often as equity vs the top `sbV5F` of hands pays (logistic). Fixes the folds of AK/AQs/KQs/TT to a 49.5bb 5-bet. 0.03 chosen by replaying the 23 logged spots (0.06 also calls 99). | see section 4 |
+| `sbFlopSizes`, `sbTurnSizes`, `sbRivSizes` (from sb-proto) | SB = preflop raiser, SRP, checked to: root bet sizes. Tested `sbFlopSizes [0.33]`, `sbTurnSizes [0.75, 1.5]`. | off |
+| `sbFlopAll` (new) | `sbFlopSizes` on every flop the SB is checked to (limped, 3-bet as caller, 4-bet). | off |
+| `bbGift`, `bbGiftCap`, `bbGiftSt` (from turn-proto) | Reach gadget: lower the safe gadget's alt by the opponent's earlier "gifts". Inert: -0.4 pp turn fold on 80 GTO Wizard spots. | off |
+| `bbTurnPg`, `bbTurnTau` (new) | the BB's TURN safe gadget facing the IP bet: entering decision = observation likelihood ^ tau with weight pg (beliefs untouched; flop, river, SB unchanged). pg 1 / tau 0.5: turn range fold 0.518 -> 0.413 (alpha 0.391) on 80 replayed GTO Wizard spots. | see section 4 |
+| `turnPgSB` (new) | the same turn gadget for Elite as the SB. Untested. | off |
+
+Tests: `sim/test_ovhu.js` (added to `sim/ci.sh`). Scope: per-table det hashes (log, 23:35) show HU 20bb, 6-max 20bb and 6-max 200bb
+bit-identical with every switch on; with them off the branch equals main on every table.
+
 ## 3. Results
 
 ## 4. Switches: on / off and why
