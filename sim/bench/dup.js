@@ -41,12 +41,16 @@
             replays, Elite's per-opponent hand counts grow 1 per hand and restart with each replay, scripted state fresh)
    ediag    1: install P.EliteDiag and aggregate every field Elite logs there (and unknown decision-meta fields) on the
             target's decisions: numbers -> mean/min/max, strings -> counts, arrays drained in place (tolerant reader)
+   fcal=1   (ov-pop) the target's predicted vs actual opponent fold frequency after its heads-up postflop bets (res.foldCal)
+   opp=h:<pool>  human-model bots (sim/bench/humanbots.js: pros | hhq | low | sticky); hum=1 flags every opponent seat as a
+            human seat (state.seats[s].isHuman, which the app sets for the player's seat), so Elite's human-only layers apply
    tiltthr  thresholds for the tilt-detection precision/recall (default 0.15,0.25,0.4); tiltkey = profile field to read.
             Tilt metrics are produced automatically when the opponent is s:tilter.
    Reports bb/100 for the target with 95% CIs: naive (seat-hands as iid), duplicate, duplicate + all-in EV,
    duplicate + AIVAT-lite chance correction (lib.js: aivatCorrections). */
 load('sim/bench/lib.js');
 load('sim/bench/scripted.js');
+load('sim/bench/humanbots.js');
 load('sim/bench/lbr.js');
 (function () {
   var P = BENCH.loadAll(), A = BENCH.args;
@@ -64,6 +68,7 @@ load('sim/bench/lbr.js');
   var SOPT = BENCH.parseKV(A.sopt), TGTCONF = A.tgtconf ? BENCH.parseKV(A.tgtconf) : null, OPPCONF = A.oppconf ? BENCH.parseKV(A.oppconf) : null;
   if (OPP === 'eq') { OPP = 'elite'; OPPCONF = OPPCONF || {}; if (OPPCONF.noExploit === undefined) OPPCONF.noExploit = true; }
   if (TGTCONF || OPPCONF) BENCH.installSeatConf();
+  var HUM = A.hum === '1'; // (ov-pop) flag the opponent seats as human seats (state.seats[s].isHuman, public in the app)
   var CURVE = +(A.curve || 0), MEMCHECK = A.memcheck === '1', EDIAG = A.ediag === '1';
   var TILT_THR = (A.tiltthr || '0.15,0.25,0.4').split(',').map(Number), TILTKEY = A.tiltkey || null;
   var ediagAgg = {}, ediagN = 0, KNOWN_D = { path: 1, pfx: 1, kind: 1, combo: 1, pfK: 1, pfMapped: 1, pfmap: 1, onDecision: 1 };
@@ -123,6 +128,7 @@ load('sim/bench/lbr.js');
   }
   function withConf(pol, conf) { if (conf) pol.conf = conf; return pol; }
   function oppPolicy(b, k) {
+    if (OPP.indexOf('h:') === 0) { var hp = OPP.slice(2); return { factory: function (P, seat, g) { return HUMANBOTS.make(hp, P, seat, g, BENCH.mix(SEED, b * 41 + k), SOPT); }, name: 'h:' + hp, label: 'h:' + hp }; } // (ov-pop human-model bots)
     if (OPP.indexOf('s:') === 0) { var kind = OPP.slice(2); return { factory: function (P, seat, g) { return SCRIPTED.make(kind, P, seat, g, BENCH.mix(SEED, b * 31 + k), SOPT); }, name: 's:' + kind, label: 's:' + kind }; }
     if (OPP.indexOf('lbr:') === 0) { var set = OPP.slice(4); return { factory: function (P, seat, g) { return LBR.make(set, P, seat, g, BENCH.mix(SEED, b * 37 + k)); }, name: 'lbr:' + set, label: 'lbr:' + set }; }
     return withConf(tierPolicy(OPP, b, k), OPPCONF);
@@ -134,9 +140,37 @@ load('sim/bench/lbr.js');
   var implDec = 0, refDec = 0, paths = {}, tagRows = [], pfCall = {};
   var t0 = Date.now(), hands = 0, eliteDec = 0, eliteMs = 0, solved = 0, budgetHit = 0, maxMs = 0, oppDiag = {};
   var rng = new P.RNG(BENCH.mix(SEED, 0xabc));
+  /* (ov-pop) fcal=1: calibration of the target's fold predictions. After each heads-up postflop bet/raise of the target
+     from a solve, the opponent's predicted fold frequency at the child node (the solve's average strategy at that node,
+     after the solve's own exploit locks, over its belief range minus the target's hole cards), then whether the
+     opponent actually folded; aggregated per street|size bucket (res.foldCal) */
+  var FCAL = A.fcal === '1', fcal = {}, fpend = null;
+  function fcalDecision(g, seat, d) {
+    fpend = null;
+    if (!d || !d.action || d.action.type !== 'raise' || !g.eliteStores) return;
+    var S = g.eliteStores[seat], ls = S && S.lastSolve, h = g.state.hand;
+    if (!ls || ls.handId !== h.id || !ls.decSol || ls.actionIndex !== h.actions.length) return;
+    var sol = ls.decSol, R = sol.tree.root, bi = -1, bd = 1e18;
+    R.acts.forEach(function (x, i) { if (x.kind !== 'fold' && x.kind !== 'check' && x.kind !== 'call' && Math.abs(x.to - d.action.to) < bd) { bd = Math.abs(x.to - d.action.to); bi = i; } });
+    var ch = bi >= 0 ? R.kids[bi] : null;
+    if (!ch || ch.t !== 'a' || ch.p === R.p || !ch.acts || ch.acts[0].kind !== 'fold') return;
+    var q = ch.p, Hq = sol.H[q], rO = sol.rootReach(q), st = sol.strategy(ch, true), hole = h.holes[seat], A2 = ch.acts.length;
+    if (sol.lock) st = sol.locked(ch, st, rO);
+    var tw = 0, f = 0;
+    for (var x = 0; x < Hq.n; x++) { if (Hq.c1[x] === hole[0] || Hq.c1[x] === hole[1] || Hq.c2[x] === hole[0] || Hq.c2[x] === hole[1]) continue; tw += rO[x]; f += rO[x] * st[x * A2]; }
+    if (!(tw > 0)) return;
+    var fx = ch.fx, b = fx < 0.4 ? 0 : fx < 0.7 ? 1 : fx < 1.0 ? 2 : fx < 1.6 ? 3 : 4;
+    fpend = { hand: h.id, opp: sol.seats[q], pred: f / tw, key: h.street + '|' + b + (ch.nb > 1 ? 'r' : '') };
+  }
   var hooks = {
+    beforeApply: function (seat, action, g) {
+      if (!FCAL || !fpend || fpend.hand !== g.state.hand.id || seat !== fpend.opp) return;
+      var c = fcal[fpend.key] || (fcal[fpend.key] = { n: 0, pred: 0, fold: 0 });
+      c.n++; c.pred += fpend.pred; c.fold += action.type === 'fold' ? 1 : 0; fpend = null;
+    },
     timing: function (seat, d, ms) {
       var g = curGame; if (g.bots[seat].impl) implDec++; if (g.bots[seat].eliteRef) refDec++;
+      if (FCAL && seat === tgtSeat && g.bots[seat].tier === 'elite') try { fcalDecision(g, seat, d); } catch (e) { fpend = null; }
       if (g.bots[seat].tier !== 'elite' || seat !== tgtSeat) return;
       eliteDec++; eliteMs += ms; if (ms > maxMs) maxMs = ms;
       if (EDIAG && d && d.meta) try { scanObj('meta.', d.meta, KNOWN_META); } catch (e) { /* tolerant */ }
@@ -232,6 +266,7 @@ load('sim/bench/lbr.js');
       var g = BENCH.makeGame({ seats: seats, seed: gseed, depth: DEPTH, scale: SCALE, eliteBench: EB, reseed: RS });
       curGame = g; tgtSeat = r;
       seats.forEach(function (pol, s) { if (pol.conf) g.bots[s].eliteConf = pol.conf; });
+      if (HUM) for (var hs = 0; hs < N; hs++) if (hs !== r) g.state.seats[hs].isHuman = true; // (ov-pop) hum=1: every opponent seat is flagged as the human (public "You" flag)
       if (MEMCHECK) memCheckSeats(g, seats, r, pols);
       var tilters = []; for (var ts in g.bots) if (g.bots[ts].bench && g.bots[ts].bench.kind === 'tilter') tilters.push(+ts);
       for (var k = 0; k < H; k++) {
@@ -281,6 +316,7 @@ load('sim/bench/lbr.js');
     oppDiag: oppDiag, paths: paths
   };
   if (A.tags === '1') res.tagRows = tagRows;
+  if (FCAL) { res.foldCal = {}; for (var fk2 in fcal) { var fc = fcal[fk2]; res.foldCal[fk2] = { n: fc.n, pred: +(fc.pred / fc.n).toFixed(4), fold: +(fc.fold / fc.n).toFixed(4) }; } }
   if (A.sopt) res.sopt = SOPT;
   if (TGTCONF) res.tgtconf = TGTCONF;
   if (OPPCONF) res.oppconf = OPPCONF;

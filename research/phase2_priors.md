@@ -72,7 +72,7 @@ Each stat shows the pooled (hand-weighted) rate, then the between-player mean an
 | Check-raise flop | 7.2% | 7.3 ± 4.5 | 2.37 / 30.2 | 11.4 | 10.4 | — |
 | Check-raise turn | 7.4% | 7.3 ± 5.3 | 1.67 / 21.3 | 9.5 | 6.5 | — |
 | River bet when checked to | 36.5% | 35.6 ± 12.6 | 4.79 / 8.69 | 37.7 | 38.1 | — |
-| **River bet that lost at showdown** (bluff share at SD) | 55.0% | 52.7 ± 21.7 | 2.26 / 2.03 | 59.7 | 37.4 | — |
+| **River bet that lost at showdown** (bluff share at SD; **biased, see the H2 correction below**) | 55.0% | 52.7 ± 21.7 | 2.26 / 2.03 | 59.7 | 37.4 | — |
 | Call-down (called flop bet → showdown) | 52.5% | 51.7 ± 5.2 | 47.2 / 44.0 | 51.8 | 42.8 | — |
 | Fold to overbet (> 1 pot) | 74.4% | 76.5 ± 8.8 | 17.0 / 5.21 | 69.2 | 69.3 | 68.3–73.3% (vs 1.75 pot) |
 | Fold vs any river bet | 55.1% | 55.8 ± 8.0 | 20.8 / 16.5 | 56.2 | 60.5 | — |
@@ -97,6 +97,7 @@ The pool folds far more to big bets than MDF allows. That is the biggest single 
 - High pool: +0.02, +0.10 and +0.14, with a per-player mean of 0.05.
 - Pluribus's ρ is about 0 on every street.
 - So **2009 recreational players size up with strength, especially on the river**, while regs and Pluribus don't. The per-player prior is z ~ N(0.15, 0.29²). A bot can learn quickly from a player's sized-up river bets.
+- **H2 correction (2026-11-27).** The 55% / 59.7% "lost at showdown" figures are mainly a censoring artefact, not just the mild bias described in the next bullet. HandHQ's logged winnings are often all zero, so the net is missing whenever the beaten caller mucks, and those hands (the bettor's wins) drop out. Reading the winner from the shown cards instead (the last aggressor always shows), called heads-up river bets lost **39.2%** of the time in the high pool (n = 8,671) and 33.9% for regs, in line with the Pluribus pros' 37%. Don't use `river_bet_sd_lost` from `population_priors.json`; see `h2-human-deviations.md` §0.
 - Bluff share at showdown (55%) is biased upward: shown bets are disproportionately *called* bets, and these were called. Use it only as a relative measure, against Pluribus's 50% under the same definition. The unbiased Pluribus figure (all cards known) is 38.5% river bets made while behind.
 
 ### 3.2 Archetype clusters (low pool, 1,097 players with 150+ hands)

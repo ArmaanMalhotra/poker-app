@@ -1,0 +1,5 @@
+r3_hhq_big h:hhq 3002 150 fcal=1 tgtconf=popBench:on=1/tab=big
+N=2 HANDS=25 lbr_big lbr:fcpa 2001 40 tgtconf=popBench:on=1/tab=big
+r3_sticky_off h:sticky 3004 50 fcal=1
+r3_sticky_big h:sticky 3004 50 fcal=1 tgtconf=popBench:on=1/tab=big
+r3_ref_off ref 3006 20 fcal=1 ref=elite-ref

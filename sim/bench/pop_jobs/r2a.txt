@@ -1,0 +1,4 @@
+r2_hhq_off h:hhq 3002 150 fcal=1
+r2_hhq_on h:hhq 3002 150 fcal=1 tgtconf=popBench:on=1
+r2_low_off h:low 3003 150 fcal=1
+r2_low_on h:low 3003 150 fcal=1 tgtconf=popBench:on=1
