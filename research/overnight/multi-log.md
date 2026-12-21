@@ -140,3 +140,7 @@ A = limpSBTight:0.3,limpBBTight:0.3 vs B = limpBBTight:0.3 (B = E7's A arm), Beg
 **+1.52 +- 3.02 bb/100** (3,000 deals, 18.4% differ). Seeds 101-115 overlap with E3 (+0.38 +- 3.63), so the two are not
 independent. Still n.s. -> **mwnOn stays OFF**. It is neutral-to-slightly-positive, well tested, and browser-verified; it is
 the candidate to turn on once human data or a bigger run shows a gain.
+
+### Tests (05:15-05:26, with sbOverLimp and limpBBTight on by default)
+All of the sim/ci.sh list pass (engine button eval ranges solver stage1 elite m0fix benchfix tinyallin tourney rising misc learn
+features tracker), and so do test_nway, test_search, test_coach (25/25 spots) and test_tablesize. No FAIL, BAD or Exception.
