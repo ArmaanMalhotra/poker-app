@@ -161,3 +161,6 @@ deals (it barrels the turn rarely), so this gate can only say "no large regressi
 | BB hands (turn fix) | +18.0 +- 30.4 | 1,868 |
 | SB hands (sbV5F, sizes) | +18.2 +- 40.2 | 1,607 |
 Positive point estimates on both seats, not significant. Queued rep2.sh (more turn replays, 2 x 160 new spots) now runs in this slot.
+
+## 05:50 turn replay batch 2 (160 new spots, off=2002): range fold 0.535 -> 0.422 (-11.3 +- 1.6 pp, alpha 0.406);
+Elite's real hand folds 94 -> 72; call-down value vs GTOW's real hand +0.71 +- 0.73 bb per spot (26 spots change).
