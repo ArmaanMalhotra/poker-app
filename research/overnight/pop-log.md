@@ -130,3 +130,4 @@ difference of perDealAivat (on - off), bb/100 with 95% CI over deals (sim/bench/
   - r7a: LBR w1 (pairs with lbr_off).
 - Stopped the r6 queue after r6_ref_v3 (killed only its xargs; the running job continues), because the w=.5 ref pair is no longer the candidate. r6_ref_v3 will still be paired... it has no off arm, so it is left unpaired.
 - Flag stays OFF unless the replicate and guard rails all pass.
+- 05:36 correction: killed the unpaired r6_ref_v3 (my PIDs only) and started r7c right away instead of waiting for it.
