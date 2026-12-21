@@ -145,3 +145,7 @@ difference of perDealAivat (on - off), bb/100 with 95% CI over deals (sim/bench/
 - low pooled (seeds 3003 + 3013): +1.43 +- 1.00 (5000). Includes the seed that prompted the test, so read it as suggestive.
 - All held-out at w=1 (low x2 + hhq): +0.75 +- 0.82 (8000). Not significant.
 - Verdict: V3 w=1 is the best candidate (positive on low, Advanced +2.27), but it fails the held-out gain test on the pooled held-out set and is negative-ish on hhq. Flag stays OFF.
+
+## 06:36 elite-ref, V3 w=1; CI re-run
+- r7_ref_v3w1 vs r4_ref_off (seed 3006): paired +5.36 +- 4.26 (400 deals, 49 changed). No loss. The gain is surprising against an equilibrium-like opponent (its turn fold to >= pot is .51-.57, close to Elite's prediction), and it rests on 49 changed deals, so read it as noise until replicated.
+- CI list (16 tests) + test_pop re-run under jsc at 06:33: all bad=0. No engine/AI code changed since the 03:40 run.
