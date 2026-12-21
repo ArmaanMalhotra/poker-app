@@ -528,6 +528,7 @@
      classes in the top limpBBTight / (live opponents) by playability (Ranges.PLAY), check the rest (a multiway iso from
      out of position needs a stronger hand than the heads-up BB-vs-SB-complete node the chart reads). */
   CONFIG.limpBBTight = 0;
+  CONFIG.limpSBTight = 0; // the same for the small blind facing open-limpers (its excess raise mass goes to its complete)
   CONFIG.mwn = { maxN: 6, hands: [0, 0, 0, 80, 50, 40, 30], maxRaises: [0, 0, 0, 2, 1, 1, 1], jamRaise: [0, 0, 0, 0, 1, 0, 0], maxRunouts: [0, 0, 0, 20, 12, 12, 12],
     resid: 8, runouts: 10, rivers: [0, 0, 0, 12, 8, 8, 8], msMul: 1.9, iterCap: { 1: 30, 2: 60, 3: 200 }, iterMul: [0, 0, 0, 1, 1, 0.67, 0.5], minIters: 8 };
   /* ------------------------------------------------------------------ Phase 2: postflop safe exploitation
@@ -1247,9 +1248,10 @@
     if (!pr && seat === h.bbSeat && L.toCall === 0 && limpers) { pr = (chart(ante, effBB, bbVsLimpKey(toks.K), toks.K) || { probs: function () { return null; } }).probs(cls); tag('pre:chart:bb-vs-limp'); }
     if (!pr) { tag('pre:fallback:off-tree'); return null; } // off the solved tree (odd lines): caller falls back to the reads engine
     if (CONFIG.limpBB > 0 && seat === h.bbSeat && h.raises === 0 && limpers >= CONFIG.limpBB) { tag('pre:fallback:limped-bb'); return null; } // (overnight ov-multi, CONFIG.limpBB)
-    if (CONFIG.limpBBTight > 0 && seat === h.bbSeat && h.raises === 0 && limpers > 0) { // (overnight ov-multi, CONFIG.limpBBTight)
+    var tightL = seat === h.bbSeat ? CONFIG.limpBBTight : seat === h.sbSeat ? CONFIG.limpSBTight : 0;
+    if (tightL > 0 && h.raises === 0 && limpers > 0) { // (overnight ov-multi, CONFIG.limpBBTight / limpSBTight)
       var nOpp = 0; for (var q0 = 0; q0 < h.p.length; q0++) if (q0 !== seat && h.p[q0].inHand && !h.p[q0].folded) nOpp++;
-      if (R.PLAY.pct[cls] > CONFIG.limpBBTight / Math.max(1, nOpp)) { pr.c = (pr.c || 0) + (pr.r || 0) + (pr.a || 0); pr.r = 0; pr.a = 0; }
+      if (R.PLAY.pct[cls] > tightL / Math.max(1, nOpp)) { pr.c = (pr.c || 0) + (pr.r || 0) + (pr.a || 0); pr.r = 0; pr.a = 0; }
     }
     if (limpers && L.toCall > 0 && h.raises === 0 && !(CONFIG.sbOverLimp && seat === h.sbSeat)) { pr.f += pr.c; pr.c = 0; } // never over-limp (CONFIG.sbOverLimp: the SB keeps its chart completes)
     if (limpers) notes.push(limpers + ' limper' + (limpers > 1 ? 's' : '') + ' treated as dead money');
