@@ -141,3 +141,15 @@ plan.sh moved on: turn replays then LBR base (slot 2); 100bb ALL (slot 3).
 | bbTurnPg 1, tau 1 (pure Bayes entering) | 0.525 | +0.7 +- 1.3 pp | 46 | -0.39 +- 0.64 (9 changed) |
 | **bbTurnPg 1, tau 0.5** (in ALL) | **0.413** | **-10.6 +- 2.1 pp** | 39 | +0.29 +- 0.86 (8 changed) |
 The tempering is what moves the turn fold (to alpha + 2 pp); dropping the gadget alone does not.
+
+## 02:50 pg 0.5 / tau 1 replay: fold 0.519 (+0.0 pp, 12 spots change) - no effect. River control (30 BB river spots, ALL's
+bbTurnPg 1 / tau 0.5): 0 of 30 spots change, fold 0.578 both: the switch is turn-only, as designed.
+
+## 02:50 RESULT 200bb ALL vs base (seed 601, paired per deal, dup + AIVAT-lite, bb/100, 95% CI)
+| | deals | ALL - base | identical deals |
+|---|---|---|---|
+| all | 2,200 | -2.2 +- 19.9 | 1,824 |
+| BB hands (turn fix only) | 2,200 | +1.9 +- 19.2 | 2,104 |
+| SB hands (sbV5F, sizes) | 2,200 | -6.3 +- 35.0 | 1,900 |
+Base +39.7 +- 33.7, ALL +37.5 +- 34.4. No detectable change. elite-ref reaches the BB turn-facing-bet node in only ~96 of 2,200
+deals (it barrels the turn rarely), so this gate can only say "no large regression" for the turn fix.
