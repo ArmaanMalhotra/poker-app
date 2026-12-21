@@ -102,3 +102,6 @@ difference of perDealAivat (on - off), bb/100 with 95% CI over deals (sim/bench/
   isHuman seat, none at a bot-only table; zero pq table bit-identical; abs table changes the root strategy).
   Not added to sim/ci.sh (shared one-liner; avoid merge conflicts) - run by hand.
 - Queued round 5 after r4a/r4b: V3 w=.5 on pros (fit pool), V3 at w=1 on hhq (does more strength help?).
+- 03:49 **low, V3 w=.5 on - off: +0.78 +- 1.03** (3000 deals, 161 changed); the low bot keeps folding .76 to turn pot bets
+  even as Elite bets them 208 -> 362 times. Held-out V3 pooled (hhq + low): **+0.03 +- 0.77** (6000 deals).
+  Note: the low pool is slightly positive under all three variants (+0.72 / +0.88 / +0.78, all n.s., same off arm).
