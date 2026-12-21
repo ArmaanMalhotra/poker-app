@@ -91,3 +91,6 @@ difference of perDealAivat (on - off), bb/100 with 95% CI over deals (sim/bench/
   extra bets don't change), so nothing is gained.
 - Queue fix: macOS xargs -I has a 255-byte replacement limit, which silently killed the r4c chain (LBR V3); now
   `xargs -L 1 sim/bench/pop_job.sh`. lbr_v3 started 02:53.
+- 02:56 **hhq, V2 'big' on - off: -0.38 +- 1.01** (3000 deals, 157 changed). Turn pot-size bets 206 -> 342, the bot's
+  fold there .75 -> .67 (Elite now bets in spots where the bot's range is stronger). V2 null on the fit and the first
+  held-out pool; V2 stays OFF.
