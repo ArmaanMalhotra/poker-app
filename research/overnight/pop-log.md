@@ -96,3 +96,5 @@ difference of perDealAivat (on - off), bb/100 with 95% CI over deals (sim/bench/
   held-out pool; V2 stays OFF.
 - 03:05 **low, V2 'big' on - off: +0.88 +- 0.93** (3000 deals, 154 changed). V2 pooled over pros + hhq + low:
   **+0.10 +- 0.59** (8000 deals). V2 is a clean null (tight CI around 0). OFF.
+- 03:38 **hhq, V3 (abs 'big', w=.5) on - off: -0.71 +- 1.14** (3000 deals, 182 changed). Same pattern as V2: Elite
+  bets >= pot on the turn 206 -> 351 times, the bot's fold there drops .75 -> .67, river .90 -> .74. Null.
