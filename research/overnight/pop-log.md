@@ -149,3 +149,8 @@ difference of perDealAivat (on - off), bb/100 with 95% CI over deals (sim/bench/
 ## 06:36 elite-ref, V3 w=1; CI re-run
 - r7_ref_v3w1 vs r4_ref_off (seed 3006): paired +5.36 +- 4.26 (400 deals, 49 changed). No loss. The gain is surprising against an equilibrium-like opponent (its turn fold to >= pot is .51-.57, close to Elite's prediction), and it rests on 49 changed deals, so read it as noise until replicated.
 - CI list (16 tests) + test_pop re-run under jsc at 06:33: all bad=0. No engine/AI code changed since the 03:40 run.
+
+## 06:49 LBR, V3 w=1 (last run)
+- lbr_v3w1 vs lbr_off (HU 20bb, fcpa): paired -1.94 +- 11.38 (1000 deals, 179 changed). Elite vs LBR: on -0.27, off +1.67 bb/100. Not significantly worse; the CI is wide.
+- All my benches are finished; nothing of mine is running. No new experiments after this (the 07:15 cut-off).
+- Final: every flag OFF. V3 w=1 is the candidate for the next round (see pop.md section 4).

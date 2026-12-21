@@ -77,7 +77,7 @@ seeds, Elite bb/100, 95% CI over deals. "Changed" = deals where any decision dif
 | h:sticky (stress) | — | — | +0.08 ± 1.94 (1000) | — |
 | Advanced (hum=1) | — | — | +0.61 ± 1.31 (1000) | **+2.27 ± 1.58** (1000) |
 | elite-ref (hum=1), seed 3006 | — | — | +2.30 ± 3.73 (400) | +5.36 ± 4.26 (400) |
-| LBR fcpa, HU 20bb (hum=1) | +5.5 ± 13.3 (1000) | — | −0.5 ± 8.4 (1000) | LBR_W1 |
+| LBR fcpa, HU 20bb (hum=1) | +5.5 ± 13.3 (1000) | — | −0.5 ± 8.4 (1000) | −1.9 ± 11.4 (1000) |
 
 Elite's level against the off arms (dup + AIVAT): pros +1.2, hhq +4.0, low +6.0, sticky +8.9, Advanced +8.5,
 elite-ref −1.5.
