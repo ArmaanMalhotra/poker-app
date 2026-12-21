@@ -1,0 +1,4 @@
+r4_hhq_v3 h:hhq 3002 150 fcal=1 tgtconf=popBench:on=1/tab=none/abs=big/w=0.5
+r4_sticky_off h:sticky 3004 50 fcal=1
+r4_sticky_v3 h:sticky 3004 50 fcal=1 tgtconf=popBench:on=1/tab=none/abs=big/w=0.5
+r4_adv_off advanced 3005 50 fcal=1

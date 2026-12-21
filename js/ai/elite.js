@@ -575,7 +575,12 @@
     fq: { 1: [0.335, 0.02, -0.205, 0, 0], 2: [0.185, 0.255, -0.11, 0.40, 0.40], 3: [0.32, 0.55, 0.40, 0.17, 0.17] },
     // tab: a named offset table instead of fq. 'big' = only the cross-pool over-fold to big turn / river bets and jams
     // (bet >= pot: pros 61-75%, HandHQ regs 68-74%, HandHQ 25/50NL 70-77%, GG 2026 68-73% vs Pluribus 56-65%; H2 X4)
-    tab: null, tabs: { big: { 1: [0, 0, 0, 0, 0], 2: [0, 0, 0, 0.40, 0.40], 3: [0, 0, 0, 0.30, 0.30] } } };
+    tab: null, tabs: { big: { 1: [0, 0, 0, 0, 0], 2: [0, 0, 0, 0.40, 0.40], 3: [0, 0, 0, 0.30, 0.30] }, none: {} },
+    // abs: a named table of ABSOLUTE population fold rates (0 = none); at those nodes the opponent's fold frequency moves
+    // aw = w x fade of the way (log-odds) toward the rate, upward only. 'big': bets >= pot, turn 65%, river 72% (the
+    // cross-pool rates above, rounded down; Pluribus 56% / 65%). Stronger than the relative offsets (the opponent can
+    // no longer re-adapt them away inside the solve), so also more exploitable.
+    abs: null, absTabs: { big: { 2: [0, 0, 0, 0.65, 0.65], 3: [0, 0, 0, 0.72, 0.72] } } };
   function popCfg() { // CONFIG.pop, with bench-only overrides CONFIG.popBench = 'on=1;w=0.5;sets=flop' (dup.js tgtconf=popBench:...)
     var c = CONFIG.pop || POP, o = CONFIG.popBench;
     if (!o || typeof o !== 'string') return c;
@@ -599,6 +604,8 @@
       for (b = 0; b < 5; b++) { var v = row ? Math.round(k * (row[b] || 0) * 1e4) / 1e4 : 0; r2.push(v); if (v) any = true; }
       out[str * 10 + 1] = r2;
     }
+    var AT = POP.abs && POP.absTabs && POP.absTabs[POP.abs];
+    if (AT && k > 0) { out.abs = {}; for (str = h.street; str <= 3; str++) if (AT[str]) out.abs[str * 10 + 1] = AT[str]; out.aw = Math.round(k * 1e4) / 1e4; any = true; }
     if (POP.rm !== undefined && POP.rm < 1 && (POP.sets === 'all' || POP.sets === 'flop' ? true : h.street > 1)) { out.r = Math.round((1 - k * (1 - POP.rm)) * 1e4) / 1e4; any = true; }
     return any ? out : null;
   }

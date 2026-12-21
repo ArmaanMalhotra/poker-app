@@ -79,3 +79,10 @@ difference of perDealAivat (on - off), bb/100 with 95% CI over deals (sim/bench/
   because the lock is relative (logit(f) + lor on the opponent's current strategy) and the unlocked opponent re-adapts
   to Elite's new strategy inside the solve. So the realised exploit is small by construction (RNR-like); that is also
   why fcal "pred" hardly moves. Not a bug; it is the epsilon-safe design inherited from p3's fq locks.
+- 02:40 New option **pop.abs** (V3): absolute population fold rates; at those nodes the opponent's fold frequency moves
+  aw = w x fade of the way in log-odds toward the rate, upward only (solver pq.abs/pq.aw). Table 'big': bets >= pot,
+  turn 65%, river 72%. Direct solver check (aw .85): Elite's turn jam share 0.14 -> 0.53 on Qh Jh 4c 8s, river jam
+  0.04 -> 0.30 on Ks 7d 2c 9h 4s; much stronger than the relative locks. V3 tested at w = 0.5 (the epsilon version).
+- Cancelled the rest of r3 (V2 safety runs) - they only matter if V2 shows a gain; V2 hhq/low/pros on-arms still running.
+- Round 4 queued (3 chains, one slot each, starting as each running job ends): V3 w=.5 on hhq / low (pair with r2 offs),
+  LBR (pairs with lbr_off), sticky off/on, Advanced off/on, elite-ref off/on.

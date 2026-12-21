@@ -1,0 +1,3 @@
+r4_low_v3 h:low 3003 150 fcal=1 tgtconf=popBench:on=1/tab=none/abs=big/w=0.5
+r4_ref_off ref 3006 20 fcal=1 ref=elite-ref
+r4_adv_v3 advanced 3005 50 fcal=1 tgtconf=popBench:on=1/tab=none/abs=big/w=0.5

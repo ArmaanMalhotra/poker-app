@@ -1,0 +1,2 @@
+N=2 HANDS=25 lbr_v3 lbr:fcpa 2001 40 tgtconf=popBench:on=1/tab=none/abs=big/w=0.5
+r4_ref_v3 ref 3006 20 fcal=1 ref=elite-ref tgtconf=popBench:on=1/tab=none/abs=big/w=0.5
