@@ -164,3 +164,10 @@ Positive point estimates on both seats, not significant. Queued rep2.sh (more tu
 
 ## 05:50 turn replay batch 2 (160 new spots, off=2002): range fold 0.535 -> 0.422 (-11.3 +- 1.6 pp, alpha 0.406);
 Elite's real hand folds 94 -> 72; call-down value vs GTOW's real hand +0.71 +- 0.73 bb per spot (26 spots change).
+
+## 06:22 turn replay batch 3 (155 spots, off=2000): fold 0.527 -> 0.413 (-11.4 +- 1.5 pp); real-hand folds 97 -> 71;
+call-down value +1.01 +- 0.99 bb/spot.
+POOLED, 395 GTO Wizard BB turn facing-bet spots (3 disjoint batches): range fold 0.528 -> 0.416 (-11.2 +- 1.0 pp; alpha 0.402);
+Elite's real-hand folds 236 -> 182; call-down value of the changed decisions vs GTO Wizard's actual hands
+**+0.74 +- 0.52 bb per spot** (62 spots change). An upper bound (river betting ignored), but GTO Wizard's own turn folds score ~0
+on the same metric. Scaled to ~550 such spots per 12k hands: up to ~+3 bb/100 vs GTO Wizard.
