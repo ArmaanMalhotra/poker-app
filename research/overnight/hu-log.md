@@ -177,3 +177,14 @@ on the same metric. Scaled to ~550 such spots per 12k hands: up to ~+3 bb/100 vs
 - All 17 ci.sh tests + test_bbaggr + test_bbbelief pass under jsc (incl. new test_ovhu).
 - Det hashes with the shipped defaults equal main on all 6 tables (HU20 x2, 6max20, HU100, HU200, 6max200): within 30 hands
   no 5-bet / off-chart deep jam occurs, so shipped play only differs in those rare spots.
+
+## 06:50 RESULT LBR 100bb (opp=lbr:fcpa+j seed 11, ~4 h each), ALL vs base, 2,025 common deals
+| | ALL - base | identical deals |
+|---|---|---|
+| all | **-40.4 +- 38.4** | 1,124 |
+| BB hands | **-108.4 +- 52.6** (significant loss) | 1,698 |
+| SB hands | +27.5 +- 56.1 | 1,349 |
+Base +46.1 +- 38.1, ALL +2.5 +- 40.5. The BB loss is what bb-belief's tempered arm T showed (-122 +- 119): flatter turn beliefs
+call LBR's value-heavy turn bets. => bbTurnPg FAILS the LBR gate: stays OFF.
+Because deepCapOrder can also act on BB hands vs LBR (LBR open-jams), two 21-minute LBR runs on the same seed were started at
+06:49 to attribute it: shipped defaults (deepCapOrder + sbV5F) and turn-only (bbTurnPg 1 / tau 0.5 alone).
