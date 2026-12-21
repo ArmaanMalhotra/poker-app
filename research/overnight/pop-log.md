@@ -136,3 +136,6 @@ difference of perDealAivat (on - off), bb/100 with 95% CI over deals (sim/bench/
 - r5_hhq_v3w1 vs r2_hhq_off (seed 3002): paired -0.37 +- 1.41 (3000 deals, 310 changed).
 - fcal: turn >= pot bets 206 -> 539, but the hhq bot's fold rate there drops .75 -> .68; river >= pot .90 -> .78. The hhq pool is the size-sensitive one, and its fold share falls as Elite's big-bet range widens (the extra spots reach it with stronger bot ranges).
 - Held-out pooled at w=1 (hhq + low): +0.74 +- 0.95 (6000). Not significant. So the low result does not generalise to hhq; the ship rule's held-out gain is not met by the pooled test. Keep running the low replicate and guard rails to finish the picture.
+
+## 05:51 Advanced, V3 w=1
+- r7_adv_v3w1 vs r4_adv_off (seed 3005): paired **+2.27 +- 1.58** (1000 deals, 75 changed). Off +8.46, on +10.74. A gain, not a loss: the Advanced bot over-folds to big turn/river bets too (fcal: pred .56, act .75-1.00).
