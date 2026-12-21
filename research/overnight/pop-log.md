@@ -109,3 +109,7 @@ difference of perDealAivat (on - off), bb/100 with 95% CI over deals (sim/bench/
   No sign that LBR gains against V3.
 - 04:06 **sticky (stress), V3 w=.5 on - off: +0.08 +- 1.94** (1000 deals, 63 changed). Elite bets turn pot-size 50 -> 107
   times; the station-lite folds .44 there (pred .51), and the extra bets break even. Off-arm level: Elite +8.9.
+
+## 04:52 pros V3 (abs=big, w=0.5) vs r2_pros_off
+- paired +0.73 +- 1.22 bb/100 (2000 deals, 102 changed). This is the fit pool, so it is not a held-out test; CI includes 0.
+- fcal: V3 sends more turn bets >= pot (2|3 n 124 -> 217), and the bots fold 0.61 vs 0.65 in off. Same pattern as hhq/low: the extra bets get folded to less often.

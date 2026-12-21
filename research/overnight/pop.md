@@ -62,7 +62,7 @@ seeds, Elite bb/100, 95% CI over deals. "Changed" = deals where any decision dif
 
 | Opponent (role) | V1 full pros table | V2 big bets, relative | V3 big bets, absolute w=.5 |
 |---|---|---|---|
-| h:pros (fit) | +1.04 ± 1.59 (2000; pilot +2.17 ± 3.25 / 600) | −0.35 ± 1.14 (2000) | PENDING_PROS |
+| h:pros (fit) | +1.04 ± 1.59 (2000; pilot +2.17 ± 3.25 / 600) | −0.35 ± 1.14 (2000) | +0.73 ± 1.22 (2000) |
 | h:hhq (held-out) | −0.22 ± 1.47 (3000) | −0.38 ± 1.01 (3000) | −0.71 ± 1.14 (3000) |
 | h:low (held-out) | +0.72 ± 1.37 (3000) | +0.88 ± 0.93 (3000) | +0.78 ± 1.03 (3000) |
 | held-out pooled | +0.25 ± 1.00 (6000) | +0.25 (hhq+low) / all three +0.10 ± 0.59 (8000) | +0.03 ± 0.77 (6000) |
