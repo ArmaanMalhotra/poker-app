@@ -71,3 +71,24 @@ At the SB's first-in node of the 6-max chart the call mass is its complete: clas
 (15bb 0.23/0.43/0.06/0.29, 30bb 0.27/0.46/0.28/0). So behind one or more limpers the SB folds every hand it would have limped,
 for 0.5bb into a pot of 2.5bb+. Non-SB first-in nodes have c = 0, so only the SB changes. 42% of Elite's preflop decisions vs
 Beginners are `pre:chart:limpers`. Fix: sbOverLimp keeps the SB's chart completes (also in the Learn-mode coach mirror).
+
+### E4 result vs Beginner (seeds 101-115, off arm shared with E3's off arm: identical config, det mode)
+`sim/bench/ov_ab.sh sbl_beg "opp=beginner n=6 depth=20 blocks=4 hands=25 det=1 rs=1" sbOverLimp:true mwnOn:false 101 115 3`
+
+| opp | deals | on | off | on - off | deals differing |
+|---|---|---|---|---|---|
+| beginner | 1500 | +42.5 +- 8.6 | +37.8 +- 8.2 | **+4.72 +- 4.00** | 30.5% |
+
+First CI that excludes 0. Queued: 15 more Beginner seeds (116-130), mixed table (201-215), Advanced (401-410).
+HU (n=2) cannot reach it: heads-up the SB acts first preflop, so there are never limpers in front of it; LBR (HU only) is
+therefore unchanged. All-Elite tournaments: Elite never open-limps outside the SB, so no change there either.
+
+## E5 seat-baseline attribution: Elite minus Advanced in the same seat of the same deals, vs Beginners (sim/bench/diag/ov_seatdiff.py)
+Advanced-target runs are brain-only (5 s per 100 deals): `mwattr.js -- opp=beginner target=advanced ... seed=101..115`, paired
+row by row with E3's off arm. Overall Elite - Advanced = -0.6 +- 8.8 bb/100 (Advanced exploits Beginners as well as Elite does).
+Cells (bb per seat-hand, 95% CI): BB in limped pots `pre:chart:limpers` -0.47 +- 0.57 (6.4% of seat-hands), BB `bb-vs-limp`
+-0.37 +- 0.88 (2.7%), BB off-tree -0.70 +- 1.25 (0.9%); SB limped -0.09 +- 0.27; other seats in limped pots +0.1..+0.2; 3-way
+all-in fallback hands -1.7 +- 1.2 (2.4%, conditioned on Elite's own line, so not causal). The BB in limped pots is the biggest
+negative cell: the chart answers it with the BB-vs-SB-complete node (limpers = dead money) and iso-raises ~37% of classes at
+20bb out of position into several live limpers.
+-> E6: CONFIG.limpBB (default 0): BB, unraised pot, >= limpBB open-limpers in front -> reads engine (like other off-tree spots).
