@@ -1,6 +1,6 @@
 # Hand tracker (Google Sheet)
 
-Every hand played on the site is added as a row to a Google Sheet that only you can open. Nothing else needs hosting:
+The optional tracker writes completed hands to a private Google Sheet. It ships disabled with an empty endpoint. The quick practice demo skips tracking entirely. Nothing else needs hosting:
 the site stays on GitHub Pages, and a free Google Apps Script attached to the sheet receives the hands.
 
 | Tab | One row per | What's in it |

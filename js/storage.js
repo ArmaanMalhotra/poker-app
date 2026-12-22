@@ -3,6 +3,17 @@
 (function (P) {
   'use strict';
   var KEY = 'pokerPractice.v1';
+  // A quick table has its own disposable history, rating and drills. The regular
+  // table may be open in another tab, so never touch its keys in this mode.
+  var demo = typeof location !== 'undefined' && new URLSearchParams(location.search).get('demo') === 'learn';
+  var memory = new Map();
+  var temporary = {
+    getItem: function (k) { return memory.has(k) ? memory.get(k) : null; },
+    setItem: function (k, v) { memory.set(k, v); },
+    removeItem: function (k) { memory.delete(k); }
+  };
+  function storage() { return demo ? temporary : localStorage; }
+  function clearSave() { storage().removeItem(KEY); }
 
   function today() {
     var d = new Date();
@@ -13,7 +24,7 @@
   function load() {
     var db = null;
     try {
-      var raw = localStorage.getItem(KEY);
+      var raw = storage().getItem(KEY);
       if (raw) db = JSON.parse(raw);
     } catch (e) { console.warn('could not read save', e); }
     if (!db || typeof db !== 'object' || Array.isArray(db)) return fresh();
@@ -29,8 +40,8 @@
   function save(db) {
     var s = JSON.stringify(db);
     for (var k = 0; k < 3; k++) {
-      try { localStorage.setItem(KEY, s); return true; } catch (e) {
-        if (k === 0) { try { localStorage.removeItem(ARCH_KEY); } catch (e2) {} } else if (k === 1) { try { localStorage.removeItem(LOG_KEY); } catch (e3) {} } else console.warn('could not save', e);
+      try { storage().setItem(KEY, s); return true; } catch (e) {
+        if (k === 0) { try { storage().removeItem(ARCH_KEY); } catch (e2) {} } else if (k === 1) { try { storage().removeItem(LOG_KEY); } catch (e3) {} } else console.warn('could not save', e);
       }
     }
     return false;
@@ -72,26 +83,26 @@
   /* ---- activity logs (training data). Current day: one key, rewritten after each hand. Archive: last few days. */
   var LOG_KEY = 'pokerPractice.dayLog', ARCH_KEY = 'pokerPractice.logArchive', ARCH_DAYS = 5, ARCH_MAX_CHARS = 1500000;
   function saveDayLog(seed, hands) {
-    try { localStorage.setItem(LOG_KEY, JSON.stringify({ seed: seed, hands: hands })); }
+    try { storage().setItem(LOG_KEY, JSON.stringify({ seed: seed, hands: hands })); }
     catch (e) { // storage full: keep the most recent half
-      try { localStorage.setItem(LOG_KEY, JSON.stringify({ seed: seed, hands: hands.slice(-Math.floor(hands.length / 2)) })); } catch (e2) {}
+      try { storage().setItem(LOG_KEY, JSON.stringify({ seed: seed, hands: hands.slice(-Math.floor(hands.length / 2)) })); } catch (e2) {}
     }
   }
   function loadDayLog(seed) {
-    try { var o = JSON.parse(localStorage.getItem(LOG_KEY) || 'null'); if (o && o.seed === seed && Array.isArray(o.hands)) return o.hands; } catch (e) {}
+    try { var o = JSON.parse(storage().getItem(LOG_KEY) || 'null'); if (o && o.seed === seed && Array.isArray(o.hands)) return o.hands; } catch (e) {}
     return [];
   }
-  function clearDayLog() { try { localStorage.removeItem(LOG_KEY); } catch (e) {} }
-  function archivedLogs() { try { var a = JSON.parse(localStorage.getItem(ARCH_KEY) || '[]'); return Array.isArray(a) ? a.filter(function (r) { return r && typeof r === 'object'; }) : []; } catch (e) { return []; } }
+  function clearDayLog() { try { storage().removeItem(LOG_KEY); } catch (e) {} }
+  function archivedLogs() { try { var a = JSON.parse(storage().getItem(ARCH_KEY) || '[]'); return Array.isArray(a) ? a.filter(function (r) { return r && typeof r === 'object'; }) : []; } catch (e) { return []; } }
   function archiveDayLog(rec) {
     var arr = archivedLogs();
     arr.push(rec);
     while (arr.length > ARCH_DAYS) arr.shift();
     // keep the archive well under the ~5M-character localStorage quota so the game save always fits
     while (arr.length > 1 && JSON.stringify(arr).length > ARCH_MAX_CHARS) arr.shift();
-    if (JSON.stringify(arr).length > ARCH_MAX_CHARS) { try { localStorage.removeItem(ARCH_KEY); } catch (e) {} return; }
+    if (JSON.stringify(arr).length > ARCH_MAX_CHARS) { try { storage().removeItem(ARCH_KEY); } catch (e) {} return; }
     while (arr.length) {
-      try { localStorage.setItem(ARCH_KEY, JSON.stringify(arr)); return; } catch (e) { arr.shift(); }
+      try { storage().setItem(ARCH_KEY, JSON.stringify(arr)); return; } catch (e) { arr.shift(); }
     }
   }
   function downloadJSON(obj, filename) {
@@ -106,11 +117,11 @@
 
   /* small side stores of their own (feature data: rating, starred hands, drill), kept out of the main save */
   function getJSON(key, dflt) {
-    try { var raw = localStorage.getItem(key); if (raw) return JSON.parse(raw); } catch (e) { console.warn('could not read', key, e); }
+    try { var raw = storage().getItem(key); if (raw) return JSON.parse(raw); } catch (e) { console.warn('could not read', key, e); }
     return dflt;
   }
   function setJSON(key, val) {
-    try { localStorage.setItem(key, JSON.stringify(val)); return true; } catch (e) { console.warn('could not save', key, e); return false; }
+    try { storage().setItem(key, JSON.stringify(val)); return true; } catch (e) { console.warn('could not save', key, e); return false; }
   }
 
   /* lifetime tournament record from the history */
@@ -120,6 +131,6 @@
     return r;
   }
 
-  P.Storage = { tourneyRecord: tourneyRecord, saveDayLog: saveDayLog, loadDayLog: loadDayLog, clearDayLog: clearDayLog, archivedLogs: archivedLogs,
+  P.Storage = { demo: demo, clearSave: clearSave, tourneyRecord: tourneyRecord, saveDayLog: saveDayLog, loadDayLog: loadDayLog, clearDayLog: clearDayLog, archivedLogs: archivedLogs,
     archiveDayLog: archiveDayLog, downloadJSON: downloadJSON, getJSON: getJSON, setJSON: setJSON, KEY: KEY, today: today, load: load, save: save, settle: settle, humanSettleStack: humanSettleStack };
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));
