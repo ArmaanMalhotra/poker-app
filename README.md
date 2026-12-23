@@ -2,9 +2,11 @@
 
 [![tests](https://github.com/ArmaanMalhotra/poker-app/actions/workflows/tests.yml/badge.svg)](https://github.com/ArmaanMalhotra/poker-app/actions/workflows/tests.yml)
 
-A No-Limit Hold'em trainer that runs in your browser. The top bots work out their strategy live while you play, and after each hand the same engine tells you what you should have done.
+Practise No-Limit Hold’em against opponents that solve hands as you play. Review a decision with the cards and information you actually had at the table.
 
-**[Play it here](https://armaanmalhotra.github.io/poker-app/)** (nothing to install, no sign-up)
+**[Deal a practice hand](https://armaanmalhotra.github.io/poker-app/?demo=learn)** · [Full trainer](https://armaanmalhotra.github.io/poker-app/) · [Benchmark notes](research/elite-diagnosis.md)
+
+The quick demo opens a three-player table with **Learn** on. Play a hand, then choose **Review last hand** to compare your line with the solver’s. The demo keeps its history in memory and leaves your regular table alone.
 
 ![A hand against the Elite bots with learner mode open](docs/table.png)
 
@@ -17,11 +19,11 @@ I tested the strongest tier (Elite) against two outside bots, heads-up with 200 
 | [Slumbot](https://www.slumbot.com), 2018 computer poker champion | 20,000 | −11.5 ± 19.5 |
 | GTO Wizard AI, the strongest published bot I could find | 11,978 | −13.4 ± 4.4 |
 
-So it's level with Slumbot as far as 20,000 hands can tell, and it loses to GTO Wizard by a small but real margin. An early version lost to Slumbot by 116 ± 55 over 5,000 hands. Two fixes closed most of that gap: it stopped shoving 200 big blinds into a pot of 2, and it got proper charts for deep heads-up play.
+The Slumbot interval spans zero (−31 to +8 bb/100). The sample leaves the result uncertain. Against GTO Wizard the entire interval is negative. An early version lost to Slumbot by 116 ± 55 over 5,000 hands. Two fixes closed most of that gap: it stopped shoving 200 big blinds into a pot of 2, and it got proper charts for deep heads-up play.
 
 It also beats the app's own tiers heads-up at 20 big blinds: Advanced by 12.9 ± 6.1, Intermediate by 20.4 ± 6.5 and Beginner by 35.6 ± 9.8.
 
-**What I can't claim:** I haven't measured it against strong human players, and six-handed play is the least tested part.
+These results cover heads-up play. There is no comparable benchmark against strong human players, and six-handed play has had less testing.
 
 ## How it works
 
@@ -57,5 +59,3 @@ bash sim/ci.sh         # tests, needs Node (I use 22)
 | `research` | Design notes, sources and every measured result, including the bad ones |
 
 Every rule, setting and calibration run is in [`docs/DETAILS.md`](docs/DETAILS.md).
-
-Built with AI coding agents in November 2026.

@@ -485,3 +485,6 @@ button, .presets button, input[type=range] { touch-action: manipulation; }
 .learn .lhead .ldrill, .learn .lhead .ldeck { white-space: nowrap; }
 .learn .lhead:has(.ldeck:not(.hidden)) { gap: 4px; }
 .learn .lhead:has(.ldeck:not(.hidden)) .ldrill, .learn .lhead .ldeck { font-size: 11.5px; padding: 2px 5px; }
+
+.demo-exit { align-self: center; font-size: 12px; text-underline-offset: 3px; }
+@media (max-width: 700px) { .topbtns:has(.demo-exit) { flex-wrap: wrap; } }

@@ -795,6 +795,7 @@
     var prizeTxt = '<b>Win it and take ' + fmt(tPrizes[0]) + '.' + (tPrizes.length > 1 ? ' ' + tPrizes.slice(1).map(function (z, k) { return ordinal(k + 2) + (z === tBuy ? ' gets your buy-in back' : ' wins ' + fmt(z)); }).join(', ') + '.' : '') + '</b>';
     var dayStk = fmt(o.bb * o.stackBB), daySch = daySched(o);
     var h = '<h2>' + (fmtSel === 'tourney' ? 'Start a tournament' : 'Start a new day') + '</h2>' + (note ? '<p>' + note + '</p>' : '') +
+      (!S.demo ? '<p><a style="color:inherit" href="?demo=learn">Try a three-player table with Learn on →</a> &nbsp; No saved stats.</p>' : '') +
       '<div class="fmttoggle"><button data-fmt="day" class="' + (fmtSel === 'day' ? 'on' : '') + '">Day</button><button data-fmt="tourney" class="' + (fmtSel === 'tourney' ? 'on' : '') + '">Tournament</button></div>' +
       (fmtSel === 'tourney'
         ? '<p>' + o.players + ' players, buy-in <b>' + fmt(tBuy) + '</b>. Everyone starts with ' + fmt(tStack) + ' in chips, blinds start at ' + fmt(tLv[0]) + '/' + fmt(tLv[1]) + ' and go up every ' + tHpl + ' hands, with an ante from level ' + tAnte + '. Play until one player has every chip. ' + prizeTxt + ' Prize minus buy-in goes into your all-time net (currently ' + net + ').</p>' +
@@ -989,7 +990,7 @@
     });
     $('setReset').onclick = function () {
       if (!confirm('Erase all history, the all-time net and the current day?')) return;
-      runId++; humanResolve = null; thinkingSeat = -1; localStorage.removeItem(S.KEY); db = S.load(); game = null;
+      runId++; humanResolve = null; thinkingSeat = -1; S.clearSave(); db = S.load(); game = null;
       if (P.FeatureFlags) P.FeatureFlags.apply(db.settings);
       showStart();
     };
@@ -1148,11 +1149,23 @@
     db = S.load();
     if (!db.settings) db.settings = { speed: 1, showMucked: false };
     if (P.FeatureFlags) P.FeatureFlags.apply(db.settings);
-    if (P.Tracker) P.Tracker.init({ settings: function () { return db.settings; }, save: function () { S.save(db); } });
+    if (!S.demo && P.Tracker) P.Tracker.init({ settings: function () { return db.settings; }, save: function () { S.save(db); } });
     bind(); buildSeats();
     if (window.ResizeObserver) new ResizeObserver(function () { fitSeats(); }).observe($('table'));
     window.onerror = function (msg, src, line) { console.log('JSERROR ' + msg + ' @' + src + ':' + line); };
     if (/[?&]tableopts=1/.test(location.search)) optsOpen = true; // screenshot helper: start screen with the options open
+    if (S.demo) {
+      db.settings.learn = true;
+      db.settings.shareLogs = false;
+      var link = document.createElement('a');
+      link.href = './index.html';
+      link.textContent = 'Practice only · Exit demo →';
+      link.style.color = 'inherit';
+      link.className = 'demo-exit';
+      document.querySelector('.topbtns').prepend(link);
+      startDay('beginner', 'day', false, { players: 3, bb: 50, stackBB: 20, ante: false });
+      return;
+    }
     if (autotest()) return;
     try { resume(); } catch (e) { // a damaged or incompatible saved table: drop it rather than fail on every load
       console.error('JSERROR could not restore the saved table: ' + (e && e.stack || e));
