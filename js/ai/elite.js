@@ -524,6 +524,20 @@
     three: true, threeLeaf: 'k4', threeHands: 100, threeResid: 10, threeRunouts: 10, threeRivers: 12, threeMsMul: 1.9, threeMinIters: 12,
     iterCap: { decide: { 1: 180, 2: 220, 3: 260 }, obs: { 1: 110, 2: 140, 3: 150 }, decide3: { 1: 30, 2: 60, 3: 260 } }
   };
+  /* ---- v3-postflop (research/v3/postflop.md): leaves of heads-up pots at 6-max stack depths -----------------------------
+     fitFlop    flop solves of a hand whose effective starting stack is at most fitMaxBB value a flop that ends with chips
+                behind by the fitted leaf (solver.js FIT: check-down equity + a betting correction learned from full turn and
+                river solves of 6-max heads-up pots) instead of check-down equity / k4. The blueprint leaf of 20bb
+                heads-up tables (bpGate) keeps priority. false = as before.
+     fitTurn    the same for turn solves (instead of k4), with its own table
+     fitMaxBB   the table was trained on 14-38bb hands
+     bpBigTable bench only: the 20bb heads-up blueprint leaves also in heads-up pots of bigger tables */
+  SEARCH.fitFlop = true; SEARCH.fitTurn = true; SEARCH.fitMaxBB = 45; SEARCH.bpBigTable = false;
+  function fitOn(game, street) {
+    if (!(street === 1 ? SEARCH.fitFlop : street === 2 ? SEARCH.fitTurn : false) || !(P.Solver.FIT && P.Solver.FIT[street])) return false;
+    var st = game && game.state, h = st && st.hand, two = h && h.startStacks && hu(h);
+    return !!two && Math.min(h.startStacks[two[0]], h.startStacks[two[1]]) <= SEARCH.fitMaxBB * st.bb;
+  }
   /* ------------------------------------------------------------------ overnight ov-multi: n-way postflop solves
      (research/overnight/multi.md). The postflop pots that fell back to brain.js: 4+ live players, and 3 live with
      someone all-in (Solver3 equalises stacks, so it cannot take a short all-in). decideN solves them with
@@ -1022,7 +1036,7 @@
   }
   function setLeaf(mode, spec, game) {
     deepTree(spec, game);
-    spec.leaf = leafFor(mode, spec); if (spec.leaf === 'eq' && mode === 'k4' && spec.msBudget) spec.msBudget /= SEARCH.msMul;
+    spec.leaf = mode === 'k4' && fitOn(game, spec.board.length - 2) ? 'fit' : leafFor(mode, spec); if ((spec.leaf === 'eq' || spec.leaf === 'fit') && mode === 'k4' && spec.msBudget) spec.msBudget /= SEARCH.msMul;
     if (mode === 'k4' && (spec.board.length === 3 ? spec.leaf === 'k4' || SEARCH.bpFlop : spec.board.length === 4 && SEARCH.bpTurn) && bpGate(game)) spec.leaf = 'bp'; // (M1)
   }
   /* M1 blueprint leaves: the depth of the shipped table this hand may use, or 0. Explicit guard: a heads-up table (exactly
@@ -1035,6 +1049,7 @@
     var st = game.state, h = st.hand, n = 0, e = Infinity, i;
     if (!h || st.ante > 0 || !h.startStacks) return 0;
     for (i = 0; i < h.p.length; i++) if (h.p[i].inHand) { n++; e = Math.min(e, h.startStacks[i] / st.bb); }
+    if (n !== 2 && SEARCH.bpBigTable) { var hl = hu(h); if (!hl) return 0; n = 2; e = Math.min(h.startStacks[hl[0]], h.startStacks[hl[1]]) / st.bb; } // (v3-postflop)
     if (n !== 2 || !(e >= SEARCH.bpMinBB && e <= SEARCH.bpMaxBB)) return 0;
     var ds = SEARCH.bpDepths || [], d = 0, bd = Infinity;
     for (i = 0; i < ds.length; i++) { var x = Math.abs(Math.log(ds[i] / e)); if (x < bd) { bd = x; d = ds[i]; } }

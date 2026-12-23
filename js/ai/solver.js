@@ -251,6 +251,7 @@
     this.fo = 0; this.live = null; this.cur = false;
     this.ro = null; this.reg = null; this.sum = null; this.lreg = null; this.lsum = null; this.fixed = null;
     this.bx = null; this.bv = null; this.bs = null; // (M2: per-node scratch of Solver.cfr: reach per action, value, strategy)
+    this.lf = 0; this.fT = null; this.ff = null; // (v3-postflop: 1 = street end valued by the fitted leaf 'fit'; its table at this SPR)
     this.bpT = null; // (M1: blueprint-leaf table of an 'L' node, solver leaf 'bp')
   }
   function rnd(x) { return Math.round(x / ROUND) * ROUND; }
@@ -267,7 +268,11 @@
       return (spec.sizesBy && spec.sizesBy[street]) || SIZES[street];
     }
     function endStreet(X, b, s) {
-      if (X.street === 3 || s[0] === 0 || s[1] === 0 || (X.d <= 0 && leafMode !== 'k4' && leafMode !== 'bp')) { counts.eq++; return new TN('s', -1, b, s, X.pc, X.board); }
+      if (X.street === 3 || s[0] === 0 || s[1] === 0 || (X.d <= 0 && leafMode !== 'k4' && leafMode !== 'bp')) {
+        counts.eq++; var sn = new TN('s', -1, b, s, X.pc, X.board);
+        if (leafMode === 'fit' && X.street < 3 && s[0] > 0 && s[1] > 0 && FIT[X.street]) sn.lf = 1; // (v3-postflop)
+        return sn;
+      }
       if (X.d <= 0) { counts.L++; return new TN('L', -1, b, s, X.pc, X.board); }
       return chance(X, b, s);
     }
@@ -342,6 +347,44 @@
   }
 
   function boardKey(b) { return b.join(','); }
+
+  /* ------------------------------------------------------------------ fitted leaf (leaf 'fit', branch v3-postflop)
+     A street that ends with chips behind is worth the check-down equity plus a betting correction D(a, b, spr) between the
+     two hands, in pots, fitted by least squares to full turn + river solves of real 6-max heads-up pots at 14-38bb
+     (sim/bench/post/refsolve.c, fitleaf.c). A hand enters D through two features that do not depend on the ranges: the mean x
+     and the spread of its percentile among all hands over the run-outs (phi: hat functions of x, alone and times the spread).
+     D is bilinear, so the leaf stays zero-sum, costs one small matrix product on top of the check-down leaf, and
+     reacts to both ranges. FIT[street] = {xk: x knots, sk: SPR knots, th: 1000 x D[spr][OOP feature][IP feature]}. */
+  var FIT = {};
+  var fitCache = {}, fitKeys = [];
+  function fitFeats(board, xk) { // per combo: lower knot, its weight, spread term (cached per board: solves of a street share it)
+    var key = boardKey(board), k, i, q; if (fitCache[key]) return fitCache[key];
+    var dead = new Uint8Array(52), deck = [], outs = [], buf = board.slice(); board.forEach(function (c) { dead[c] = 1; }); for (i = 0; i < 52; i++) if (!dead[i]) deck.push(i);
+    if (board.length === 4) deck.forEach(function (c) { outs.push([c]); });
+    else for (q = 0; q < 3; q++) for (i = 0; i < deck.length; i++) outs.push([deck[i], deck[(i + 1 + (i * 7 + q * 17) % (deck.length - 1)) % deck.length]]);
+    var m = new Float64Array(NC), m2 = new Float64Array(NC), ct = new Float64Array(NC), keys = new Float64Array(NC);
+    outs.forEach(function (ex) {
+      var n = 0, g = 0, B = board.concat(ex); buf = B.slice(); buf.length = 7; ex.forEach(function (c) { dead[c] = 1; });
+      for (k = 0; k < NC; k++) { if (dead[CA[k]] || dead[CB[k]]) continue; buf[5] = CA[k]; buf[6] = CB[k]; keys[n++] = E.evaluate(buf, 7) * 2048 + k; }
+      ex.forEach(function (c) { dead[c] = 0; });
+      var srt = keys.subarray(0, n).sort();
+      while (g < n) { var r = Math.floor(srt[g] / 2048), g2 = g + 1; while (g2 < n && Math.floor(srt[g2] / 2048) === r) g2++; var pc = (g + g2) / 2 / n; for (q = g; q < g2; q++) { k = srt[q] - r * 2048; m[k] += pc; m2[k] += pc * pc; ct[k]++; } g = g2; }
+    });
+    var lo = new Uint8Array(NC), w = new Float32Array(NC), sd = new Float32Array(NC), N = xk.length;
+    for (k = 0; k < NC; k++) {
+      if (!ct[k]) continue; var x = m[k] / ct[k], v = m2[k] / ct[k] - x * x, j = 0;
+      sd[k] = Math.sqrt(Math.max(0, v)) * 4 - 0.6;
+      if (x <= xk[0]) { lo[k] = 0; w[k] = 1; } else if (x >= xk[N - 1]) { lo[k] = N - 2; w[k] = 0; } else { while (x > xk[j + 1]) j++; lo[k] = j; w[k] = 1 - (x - xk[j]) / (xk[j + 1] - xk[j]); }
+    }
+    if (fitKeys.length >= 8) delete fitCache[fitKeys.shift()];
+    fitKeys.push(key); return (fitCache[key] = { lo: lo, w: w, sd: sd });
+  }
+  function fitTable(F, spr) { // D at this SPR (linear in log SPR between knots)
+    var N = 2 * F.xk.length, Z = N * N, sk = F.sk, j = 0, u = 0, D = new Float64Array(Z), l = Math.log(Math.max(1e-3, spr)), a;
+    if (l >= Math.log(sk[sk.length - 1])) { j = sk.length - 2; u = 1; } else if (l > Math.log(sk[0])) { while (l > Math.log(sk[j + 1])) j++; u = (l - Math.log(sk[j])) / (Math.log(sk[j + 1]) - Math.log(sk[j])); }
+    for (a = 0; a < Z; a++) D[a] = 0.001 * ((1 - u) * F.th[j * Z + a] + u * F.th[(j + 1) * Z + a]);
+    return D;
+  }
   function eachNode(node, fn) { fn(node); if (node.kids) node.kids.forEach(function (k) { eachNode(k, fn); }); }
 
   /* ------------------------------------------------------------------ the solver */
@@ -477,7 +520,20 @@
     }
     var eq = this.share(i, r, node.ro);
     for (h = 0; h < n; h++) out[h] = cm[h] * (base + T * eq[h]);
+    if (node.lf) this.fitAdd(node, i, r, cm, out, T);
     return out;
+  };
+  /* leaf 'fit': add the betting correction of a street-end node (see FIT) to player i's check-down values */
+  Solver.prototype.fitAdd = function (node, i, r, cm, out, T) {
+    var o = 1 - i, F = FIT[streetOf((node.board || this.spec.board).length)], X = F.xk.length, N = 2 * X, Hi = this.H[i], Ho = this.H[o], h, a, b, k, x, u, s, tot = 0;
+    var ff = node.ff || (node.ff = fitFeats(node.board || this.spec.board, F.xk)), D = node.fT || (node.fT = fitTable(F, Math.min(node.s[0], node.s[1]) / T));
+    var M = new Float64Array(N), G = new Float64Array(N);
+    for (h = 0; h < Ho.n; h++) { x = r[h]; if (x === 0) continue; k = Ho.combo[h]; a = ff.lo[k]; u = ff.w[k] * x; s = ff.sd[k]; b = x - u; tot += x; M[a] += u; M[a + 1] += b; M[a + X] += u * s; M[a + 1 + X] += b * s; }
+    if (!(tot > 0)) return;
+    var g = T / tot;
+    if (i === 0) for (a = 0; a < N; a++) { s = 0; for (b = 0; b < N; b++) s += D[a * N + b] * M[b]; G[a] = s * g; }
+    else for (b = 0; b < N; b++) { s = 0; for (a = 0; a < N; a++) s -= D[a * N + b] * M[a]; G[b] = s * g; }
+    for (h = 0; h < Hi.n; h++) { k = Hi.combo[h]; a = ff.lo[k]; u = ff.w[k]; s = ff.sd[k]; out[h] += cm[h] * (u * (G[a] + s * G[a + X]) + (1 - u) * (G[a + 1] + s * G[a + 1 + X])); }
   };
   /* gadget opt-out: the gadget player takes alt (its per-hand value from the earlier solve); the other player gets
      the rest of the root pot (zero-sum: the two values of a hand pair sum to the pot at the root) */
@@ -1591,7 +1647,7 @@
     return h;
   }
 
-  P.Solver = { solve: solve, Solver: Solver, regMatch: regMatch, SIZES: SIZES, CONT: CONT, JAM_MAX: JAM_MAX, buildTree: buildTree, buildRunouts: buildRunouts, eachNode: eachNode, search: search,
+  P.Solver = { solve: solve, Solver: Solver, regMatch: regMatch, SIZES: SIZES, CONT: CONT, JAM_MAX: JAM_MAX, buildTree: buildTree, buildRunouts: buildRunouts, eachNode: eachNode, search: search, FIT: FIT,
     solve3: solve3, Solver3: Solver3, SIZES3: SIZES3, CONT3: CONT3, buildTree3: buildTree3,
     SolverN: SolverN, buildTreeN: buildTreeN };
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));
