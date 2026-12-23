@@ -5,7 +5,7 @@ import sys, json, collections, statistics as S
 rows = [json.loads(l[3:]) for f in sys.argv[1:] for l in open(f) if l.startswith('CG ')]
 by = collections.defaultdict(lambda: collections.defaultdict(list))
 for r in rows: by[(r['k'], r['st'], r['name'])][r['sp']].append(r)
-W = [60, 120, 240, 480, 960, 1920]
+W = [60, 120, 240, 480, 960, 1920] if any(r['it'] > 480 and r['name'] == 'base' for r in rows) else [60, 120, 240, 480]
 def msit(c): r = max(c, key=lambda r: r['it']); return max(r['ms'], 1) / r['it']
 def at(c, w, rel, f):
     b = [r for r in c if r['it'] * rel <= w * 1.05]
@@ -19,6 +19,6 @@ for f in ('loss', 'dbr', 'l1'):
         if not cs: continue
         print('%-8s st%d %-6s n%-3d cost x%.1f ' % (k[0], k[1], k[2], len(cs), S.median(r for _, r in cs)), ' '.join('%.4f' % S.mean(at(c, w, r, f) for c, r in cs) for w in W), end='')
         if k[2] != 'base':
-            d = [at(base[sp], 1920, 1, f) - at(c, 1920, msit(c) / msit(base[sp]), f) for sp, c in by[k].items() if sp in base]
-            print('   gain at 1920: %.4f +- %.4f' % (S.mean(d), ci(d)))
+            d = [at(base[sp], W[-1], 1, f) - at(c, W[-1], msit(c) / msit(base[sp]), f) for sp, c in by[k].items() if sp in base]
+            print('   gain at %d: %.4f +- %.4f' % (W[-1], S.mean(d), ci(d)))
         else: print()

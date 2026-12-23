@@ -10,8 +10,9 @@ load('sim/bench/diag/common.js');
 var A = DX.args, P = DX.loadAll(), S = P.Solver, NC = 1326;
 P.EliteBench = { iterCap: true, capScale: 0.25 };
 var N = +(A.n || 6), DEPTH = +(A.depth || 20), HANDS = +(A.hands || 40), FR = +(A.frac || 0.4), MAX = +(A.max || 12), KINDS = (A.kinds || 'decide,obs,decide3').split(',');
+var STS = (A.streets || '1,2,3').split(',').map(Number), QUICK = A.quick === '1'; // quick=1: 0.5x/1x/2x/4x of 120 iterations, hand counts only (about 2 minutes a job)
 var REFIT = +(A.refit || 1500), REF3 = +(A.refit3 || 500), pick = new P.RNG((+(A.seed || 1) * 7919) >>> 0), specs = [], seen = {};
-function take(k, spec, own) { if (KINDS.indexOf(k) < 0 || pick.next() > FR) return; var key = k + spec.board.length; seen[key] = (seen[key] || 0) + 1; if (seen[key] > MAX / 3) return;
+function take(k, spec, own) { if (KINDS.indexOf(k) < 0 || STS.indexOf(spec.board.length - 2) < 0 || pick.next() > FR) return; var key = k + spec.board.length; seen[key] = (seen[key] || 0) + 1; if (seen[key] > MAX / 3) return;
   var c = {}; for (var q in spec) c[q] = spec[q]; c.ranges = spec.ranges.map(function (r) { return Float32Array.from(r); }); delete c.rng; c.lock = null; specs.push({ k: k, spec: c, own: own }); }
 S.provider = function (spec, three) {
   var D = P.EliteDiag; if (spec.nway) return null;
@@ -48,6 +49,12 @@ specs.forEach(function (x, si) {
   var pot = (x.spec.pot + (three ? 0 : 0)) / bb, st = x.spec.board.length - 2;
   function out(name, it, ms, s, ex) { var r = score(s); r.name = name; r.it = it; r.ms = ms; r.k = x.k; r.st = st; r.pot = +pot.toFixed(1); r.sp = (A.seed || 1) + ':' + si; r.leaf = x.spec.leaf; r.gad = !!x.spec.gadget; r.refms = refms; r.na = An; if (ex !== undefined) r.ex = ex; print('CG ' + JSON.stringify(r)); }
   function curve(name, o, its) { var s = mk(x, o, 7), prev = 0, ms = 0; if (node(s).acts.length !== An) return; its.forEach(function (n) { var t = Date.now(); s.run(n - prev, 0); ms += Date.now() - t; prev = n; out(name, n, ms, onRef(ref, pol(s)), three ? undefined : +(s.exploitability() * pot).toFixed(4)); }); }
+  if (QUICK) {
+    curve('base', {}, [60, 120, 240, 480]);
+    if (three) curve('mh180', { maxHands: 180, resid: 18 }, [30, 60, 120, 240]);
+    else { curve('mh450', { maxHands: 450, resid: 32 }, [30, 60, 120, 240]); curve('mh600', { maxHands: 600, resid: 40 }, [30, 60, 120, 240]); curve('all', { maxHands: 1326, resid: 0 }, [15, 30, 60, 120]); }
+    return;
+  }
   if (three) {
     curve('base', {}, [30, 60, 120, 240, 480, 960]);
     curve('ro25', { flopRunouts: 49, rivers: 24 }, [30, 60, 120, 240]);

@@ -150,7 +150,8 @@
       Object.keys(pc).forEach(function (k) {
         var e = pc[k];
         if (e.frozen || (e.s && e.s.t >= e.m.iters)) return;
-        var sc = e.kind === 'obs' ? 1e9 + e.prio : e.prio / (1 + (e.s ? e.s.t : 0));
+        // the decision of the bot to act (prio 1000) comes first until it is usable, then observation solves, then the rest
+        var et = e.s ? e.s.t : 0, sc = e.kind === 'obs' ? 1e9 + e.prio : e.prio >= 1000 && et < 150 ? 2e9 : e.prio / (1 + et);
         if (!best || sc > best.sc) { best = { sc: sc }; bk = k; }
       });
       if (!bk) { pumping = false; return; }
