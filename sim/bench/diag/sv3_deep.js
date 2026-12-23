@@ -6,7 +6,7 @@ SV.specs(A.files, +(A.st || 2), +(A.max || 2), +(A.off || 0)).forEach(function (
   if (Math.min(o.stacks[0], o.stacks[1]) < 0.3 * o.pot) return;
   algs.forEach(function (al) {
     var x = { eng: 'wasm', lock: null, alg: al, exactRo: true }, st = o.board.length - 2;
-    if (A.depth) { x.depth = +A.depth; if (A.rs) { var sz = { bet: A.rs.split(',').map(Number), raise: [3.0] }; x.sizesBy = { 2: sz, 3: sz }; } if (A.leaf) x.leaf = A.leaf; if (A.cn) x.chanceN = { 2: +A.cn, 3: +(A.rn || 48) }; }
+    if (A.depth) { x.depth = +A.depth; if (A.rs) { var sz = { bet: A.rs.split(',').map(Number), raise: [3.0] }; x.sizesBy = { 2: sz, 3: sz }; } if (A.rr) x.mrBy = { 2: +(A.rt || A.rr), 3: +A.rr }; if (A.leaf) x.leaf = A.leaf; if (A.cn) x.chanceN = { 2: +A.cn, 3: +(A.rn || 48) }; }
     if (A.mh) { x.maxHands = +A.mh; x.resid = Math.round(+A.mh / 10); }
     var t0 = Date.now(), s = SV.mk(o, x); s.wUp(); var t1 = Date.now(), r = [t1 - t0], run = 0, k = 0;
     its.forEach(function (N) { var t = Date.now(); s.run(N - k, 0); k = N; run += Date.now() - t; r.push(100 * s.exploitability()); });
