@@ -57,22 +57,37 @@
       FO[q] = share(e, c, d, 1 - CFG.oop, 1.07) * w;
     }
     var U = new Float64Array(NCL); for (c = 0; c < NCL; c++) U[c] = C.CLASS_COMBOS[c] / 1326;
-    X = { B: B, E: E, FI: FI, FO: FO, HF: HF, U: U };
+    var B3 = new Float64Array(NCL); for (c = 0; c < NCL; c++) B3[c] = Math.sqrt(R.EQ1[c] * R.EQ3[c]) * 1.02;
+    X = { B: B, E: E, FI: FI, FO: FO, HF: HF, U: U, B3: B3 };
     return X;
   }
-  function mul(A, v, out) {
+  var IDX = new Int32Array(NCL + 4);
+  function mul(A, v, out) { // out = A v, four columns at a time, empty classes skipped
+    var n = 0, d, c, k;
+    for (d = 0; d < NCL; d++) if (v[d] >= 1e-9) IDX[n++] = d;
     out.fill(0);
-    for (var d = 0; d < NCL; d++) {
-      var w = v[d]; if (w < 1e-9) continue;
-      for (var c = 0, o = d * NCL; c < NCL; c++) out[c] += w * A[o + c];
+    for (k = 0; k + 3 < n; k += 4) {
+      var o0 = IDX[k] * NCL, o1 = IDX[k + 1] * NCL, o2 = IDX[k + 2] * NCL, o3 = IDX[k + 3] * NCL, w0 = v[IDX[k]], w1 = v[IDX[k + 1]], w2 = v[IDX[k + 2]], w3 = v[IDX[k + 3]];
+      for (c = 0; c < NCL; c++) out[c] += w0 * A[o0 + c] + w1 * A[o1 + c] + w2 * A[o2 + c] + w3 * A[o3 + c];
     }
+    for (; k < n; k++) { var o = IDX[k] * NCL, w = v[IDX[k]]; for (c = 0; c < NCL; c++) out[c] += w * A[o + c]; }
+    return out;
+  }
+  /* out = B v (mass of the classes compatible with a hand of class c) by rank sums: a card of rank x removes 1/4 of an unpaired
+     class with an x and 1/2 of the pair xx; `corr` puts back what the class itself loses twice */
+  var QR = new Float64Array(13), NORM = 1326 / 1225;
+  function compat(v, out) {
+    var T = 0, c, w, hi = C.CLASS_HI, lo = C.CLASS_LO, pr = C.CLASS_PAIR, su = C.CLASS_SUITED;
+    QR.fill(0);
+    for (c = 0; c < NCL; c++) { w = v[c]; if (w === 0) continue; T += w; if (pr[c]) QR[hi[c]] += 0.5 * w; else { QR[hi[c]] += 0.25 * w; QR[lo[c]] += 0.25 * w; } }
+    for (c = 0; c < NCL; c++) out[c] = NORM * Math.max(0, T - QR[hi[c]] - QR[lo[c]] + v[c] * (pr[c] ? 1 / 6 : su[c] ? 0.25 : 1 / 12));
     return out;
   }
   /* a player's reach: v = combo share x strategy so far, m its mass; b / e / fi / fo = lazily computed products with the
      matrices (compatible mass, all-in equity, flop share in / out of position) */
   function Reach() { this.v = new Float64Array(NCL); this.m = 0; this.k = 0; this.B = null; this.Ev = null; this.I = null; this.O = null; }
   Reach.prototype.set = function () { var m = 0, v = this.v; for (var c = 0; c < NCL; c++) m += v[c]; this.m = m; this.k = 0; };
-  Reach.prototype.b = function () { if (!(this.k & 1)) { mul(X.B, this.v, this.B || (this.B = new Float64Array(NCL))); this.k |= 1; } return this.B; };
+  Reach.prototype.b = function () { if (!(this.k & 1)) { compat(this.v, this.B || (this.B = new Float64Array(NCL))); this.k |= 1; } return this.B; };
   Reach.prototype.e = function () { if (!(this.k & 2)) { mul(X.E, this.v, this.Ev || (this.Ev = new Float64Array(NCL))); this.k |= 2; } return this.Ev; };
   Reach.prototype.fi = function () { if (!(this.k & 4)) { mul(X.FI, this.v, this.I || (this.I = new Float64Array(NCL))); this.k |= 4; } return this.I; };
   Reach.prototype.fo = function () { if (!(this.k & 8)) { mul(X.FO, this.v, this.O || (this.O = new Float64Array(NCL))); this.k |= 8; } return this.O; };
@@ -143,6 +158,7 @@
       if (s.allin[q] || (s.vol[q] && s.c[q] >= s.cur)) nm++;
       if (s.level === 0 && s.vol[q]) limp++;
     }
+    if (G.jamOnly) return s.level === 0 ? (p === G.n - 1 ? [{ t: 'c', to: s.cur }] : [{ t: 'f', to: 0 }, { t: 'a', to: full }]) : nm <= 1 ? [{ t: 'f', to: 0 }, { t: 'c', to: s.cur }] : [{ t: 'f', to: 0 }]; // (tests: push/fold, one caller)
     var facing = s.c[p] < s.cur, canRaise = full > s.cur && others > 0, isBB = p === G.n - 1, isSB = p === G.sb;
     if (facing) acts.push({ t: 'f', to: 0 });
     if (s.level === 0) { if (!facing || isSB || isBB || full <= s.cur) acts.push({ t: 'c', to: s.cur }); }
@@ -227,16 +243,16 @@
       for (c = 0; c < NCL; c++) {
         var ratio = 1;
         for (q = 0; q < K; q++) if (q !== k) { var bq = Rs[L[q]].b()[c]; ratio *= bq > 0 ? Rs[L[q]].e()[c] / bq / E1[c] : 0.5 / E1[c]; }
-        ratio = Math.pow(ratio, 1 / (K - 1));
-        var base = K === 3 ? Math.sqrt(E1[c] * E3[c]) * 1.02 : K === 4 ? E3[c] : E3[c] * 0.78;
-        var x = Math.max(0.005, Math.min(0.99, base * Math.pow(ratio, (K - 1) * 0.8)));
+        var x = Math.max(0.005, Math.min(0.99, (K === 3 ? X.B3[c] : K === 4 ? E3[c] : E3[c] * 0.78) * Math.pow(ratio, 0.8)));
         if (dd > 0) { var ri3 = pos * Math.max(0.3, 1 + dd * (CFG.kappa * (x - 1 / K) + HF[c] - 1)), ro3 = po * Math.max(0.3, 1 + dd * CFG.kappa * ((1 - x) / (K - 1) - 1 / K)); x = x * ri3 / (x * ri3 + (1 - x) * ro3 + 1e-12); }
         s3[c] = x; acc += rv[c] * x;
       }
       sh3.push(s3); avg.push(Rs[i].m > 0 ? acc / Rs[i].m : 1 / K); tot += avg[k];
     }
     var pr = avg.map(function (a) { return a / tot; }), mL = 1; L.forEach(function (x) { mL *= Rs[x].m; });
-    function pair(a, b) { var ra = Rs[L[a]], rb = Rs[L[b]], z = 0, m = 0, eb = rb.e(), bb = rb.b(); for (var y = 0; y < NCL; y++) { z += ra.v[y] * eb[y]; m += ra.v[y] * bb[y]; } return m > 0 ? z / m : 0.5; }
+    var pc = [];
+    function pair(a, b) { var k9 = a * K + b; return pc[k9] !== undefined ? pc[k9] : (pc[k9] = pair0(a, b)); }
+    function pair0(a, b) { var ra = Rs[L[a]], rb = Rs[L[b]], z = 0, m = 0, eb = rb.e(), bb = rb.b(); for (var y = 0; y < NCL; y++) { z += ra.v[y] * eb[y]; m += ra.v[y] * bb[y]; } return m > 0 ? z / m : 0.5; }
     var uAvg = function (a, who) { // expected value for `who` when live[a] has the best hand
       if (K !== 3) return T.u[a][who];
       var b = a === 0 ? 1 : 0, c2 = 3 - a - b, p = pair(b, c2); return p * T.u[a][b][who] + (1 - p) * T.u[a][c2][who];
@@ -267,6 +283,7 @@
     return s;
   }
   function average(N) {
+    if (!N.sum) return N.av;
     if (N.av && N.avT === N.tree.t) return N.av;
     var A = N.acts.length, s = N.av || (N.av = new Float64Array(NCL * A)), g = N.sum;
     for (var c = 0; c < NCL; c++) { var t = 0, a, o = c * A; for (a = 0; a < A; a++) t += g[o + a]; for (a = 0; a < A; a++) s[o + a] = t > 1e-12 ? g[o + a] / t : N.sg[o + a]; }
@@ -275,14 +292,15 @@
   }
   var EPS = 1e-7;
   function childState(G, N, a, Rs, F, sg) { // reaches and folded-mass vector after action a
-    var A = N.acts.length, p = N.p, r = N.re[a], v = r.v, v0 = Rs[p].v, c;
+    var A = N.acts.length, p = N.p, r = N.re[a] || (N.re[a] = new Reach()), v = r.v, v0 = Rs[p].v, c;
     for (c = 0; c < NCL; c++) v[c] = v0[c] * sg[c * A + a];
     r.set();
     var R2 = Rs.slice(), F2 = F; R2[p] = r;
     if (N.acts[a].t === 'f') { F2 = N.F || (N.F = new Float64Array(NCL)); var b = r.b(); for (c = 0; c < NCL; c++) F2[c] = F[c] * b[c]; }
     return { R: R2, F: F2 };
   }
-  function zeros(Rs) { var z = 0; for (var q = 0; q < Rs.length; q++) if (Rs[q].m < EPS) z++; return z; }
+  /* true when nobody's decision can matter below: for every player the others get here together with probability < 1e-6 */
+  function dead(Rs) { var t = 1, mn = 1e9; for (var q = 0; q < Rs.length; q++) { var m = Rs[q].m; if (m < mn) { t *= mn > 1e8 ? 1 : mn; mn = m; } else t *= m; } return t < 1e-6; }
   /* a folded player's value is a number (his hand no longer matters); before it is compared with his other actions it is spread
      over his classes by the compatible mass of the others, W[c] / mass, so card removal weighs every action alike */
   function foldScale(G, N, Rs, F) {
@@ -301,7 +319,7 @@
       // an action no hand takes any more is looked at again only every 4th iteration (regrets kept)
       skip[a] = S.R[p].m < EPS && this.t > 12 && ((this.t + N.id + a) & 3) !== 0 ? 1 : 0;
       if (skip[a]) { kids.push(null); continue; }
-      kids.push(zeros(S.R) >= 2 ? null : this.walk(N.kids[a], S.R, S.F));
+      kids.push(dead(S.R) ? null : this.walk(N.kids[a], S.R, S.F));
     }
     var W = N.acts[0].t === 'f' && kids[0] ? foldScale(G, N, Rs, F) : null;
     for (q = 0; q < n; q++) {
@@ -327,6 +345,10 @@
   Tree.prototype.run = function (iters) {
     if (!this.root.T) for (var i = 0; i < iters; i++) { this.t++; this.walk(this.root, this.R0, this.F0); }
     var me = this; this.nodes.forEach(function (N) { N.tree = me; });
+    return this;
+  };
+  Tree.prototype.compact = function () { // keep only the average strategy (a solved hand stays in the cache for its whole duration)
+    this.nodes.forEach(function (N) { average(N); N.reg = N.sum = N.sg = N.F = N.W = null; N.val = []; N.re = []; });
     return this;
   };
   /* value vector of player `who` below N when everyone plays strat(N, reach) (default the average strategy); who itself plays
@@ -382,11 +404,15 @@
   var cache = {}, cacheK = [];
   function put(k, v) { if (cache[k] === undefined) { cacheK.push(k); if (cacheK.length > CFG.cacheN) delete cache[cacheK.shift()]; } cache[k] = v; }
   function handKey(gm, opts) { var G = gm.G; return [G.start, G.ante, gm.s0.c, G.post, G.sb, G.bb, G.prizes, G.open, opts && opts.chips ? 1 : 0, CFG.iters, CFG.subIters].join('|'); }
-  function rootTree(gm, opts) {
-    var k = handKey(gm, opts), t = cache[k];
-    if (!t) { t = new Tree(gm.G, gm.s0, gm.order.map(fullReach)).run(CFG.iters); put(k, t); }
+  function solved(key, G, s, Rs, iters, defer) { // the solve cached under key, else made now (or handed out as a job: see job())
+    var t = cache[key];
+    if (t) return t;
+    t = new Tree(G, s, Rs);
+    if (defer && !t.root.T) throw { icmJob: { tree: t, key: key, iters: iters } };
+    put(key, t.run(iters).compact());
     return t;
   }
+  function rootTree(gm, opts) { return solved(handKey(gm, opts), gm.G, gm.s0, gm.order.map(fullReach), CFG.iters, opts && opts.defer); }
   /* follow the hand's preflop actions. Returns { G, order, tree, node, R (reach per index), F, steps: [{i, node, R, a, wr}] } at the
      point after `upto` voluntary actions (default all), or null (outside the model). */
   function at(state, opts, upto) {
@@ -420,19 +446,29 @@
         if (!(tot > 0)) return null;
         for (c = 0; c < NCL; c++) r.v[c] /= tot; // conditional on the action (public): keeps the numbers away from the pruning threshold
         r.set();
-        steps.push({ i: p, t: t, j: exact || t !== 'r' ? j : -1, node: node, reach: Rs[p], s: s });
+        steps.push({ i: p, t: t, j: exact || t !== 'r' ? j : -1, node: node, reach: Rs[p], after: r, s: s });
         s = apply(G, s, p, t, a.to); Rs = Rs.slice(); Rs[p] = r;
         if (t === 'f') { var F2 = new Float64Array(NCL), b = r.b(); for (c = 0; c < NCL; c++) F2[c] = F[c] * b[c]; F = F2; }
         key += '/' + p + t + (t === 'r' ? a.to : '');
         if (j >= 0 && exact) node = node.kids[j];
         else {
-          var sub = cache[key];
-          if (!sub) { sub = new Tree(G, s, Rs).run(CFG.subIters); put(key, sub); }
+          var sub = solved(key, G, s, Rs, CFG.subIters, opts && opts.defer);
           tree = sub; node = sub.root; Rs = sub.R0; F = sub.F0;
         }
       }
-    } catch (e) { if (/icmpf/.test(e.message)) return null; throw e; }
+    } catch (e) { if (/icmpf/.test(e && e.message)) return null; throw e; }
     return { G: G, order: gm.order, tree: tree, node: node, R: Rs, F: F, steps: steps };
+  }
+  /* browser (js/ai/compute.js): the next solve this position still needs, to be run in slices; null when everything is cached.
+     { step(ms) -> true when finished (and cached) } gives the same result as solving at once */
+  function job(state, opts) {
+    var o = {}; for (var k in opts) o[k] = opts[k]; o.defer = true;
+    try { at(state, o); } catch (e) {
+      if (!e || !e.icmJob) throw e;
+      var J = e.icmJob;
+      return { step: function (ms) { var t0 = Date.now(); while (J.tree.t < J.iters && Date.now() - t0 < ms) J.tree.run(1); if (J.tree.t < J.iters) return false; put(J.key, J.tree.compact()); return true; } };
+    }
+    return null;
   }
   /* value (chips-equivalents) of each action of the player to act at D = at(...), per class: [action][class], everyone else playing
      strat (default: the equilibrium), the player itself best-responding later on */
@@ -453,6 +489,6 @@
     return out;
   }
 
-  P.IcmPf = { CFG: CFG, Tree: Tree, Reach: Reach, gameOf: gameOf, rootTree: rootTree, at: at, average: average, evalFor: evalFor, actionValues: actionValues, equity: equity, settle: settle, scale: scale, fullReach: fullReach,
-    matrices: matrices, clear: function () { cache = {}; cacheK = []; } };
+  P.IcmPf = { CFG: CFG, Tree: Tree, Reach: Reach, gameOf: gameOf, rootTree: rootTree, at: at, job: job, average: average, evalFor: evalFor, actionValues: actionValues, equity: equity, settle: settle, scale: scale, fullReach: fullReach,
+    matrices: matrices, compat: compat, mul: mul, clear: function () { cache = {}; cacheK = []; } };
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));

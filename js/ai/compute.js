@@ -479,6 +479,11 @@
   /* o: {scale: think-time multiplier (table speed), alive: () => false once the table was left} -> the decision */
   async function decideBot(game, o) {
     var seat = game.toAct(), bot = game.bots[seat], h = game.state.hand;
+    if (active() && bot && h && h.street === 0 && isElite(game, seat) && P.Elite && P.Elite.icmJob) { // (v3-icm) tournament preflop solve, in slices
+      for (var ij = P.Elite.icmJob(game.eliteView(seat)); ij; ij = P.Elite.icmJob(game.eliteView(seat))) {
+        while (!ij.step(CFG.sliceMs)) { await new Promise(yieldMain); if (o && o.alive && !o.alive()) return null; }
+      }
+    }
     if (!active() || !bot || !isElite(game, seat) || !h || h.street === 0 || !P.Elite || !P.Elite.thinkPlan) return game.decideBot();
     var t0 = now(), scale = (o && o.scale) || 1;
     var plan = P.Elite.thinkPlan(bot, game.eliteView(seat));
