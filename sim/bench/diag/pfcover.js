@@ -2,7 +2,7 @@
    jsc sim/bench/diag/pfcover.js -- ns=5,6,7 hands=400 depth=20 [opp=h:hhq|beginner|advanced|elite] [scale=0.05] [on=0|1] */
 var PFS_LIB = 1; load('sim/bench/diag/pfspots.js');
 var P = PFS.P, A = DX.args, N0 = (A.ns || '5,6,7').split(',').map(Number), HANDS = +(A.hands || 400), DEP = +(A.depth || 20), OPP = (A.opp || 'beginner').split('+');
-if (A.on !== undefined && P.Elite.CONFIG.pfRS) P.Elite.CONFIG.pfRS.on = A.on === '1';
+if (A.on !== undefined) P.Elite.CONFIG.pfRS = A.on === '1';
 N0.forEach(function (n) {
   var tiers = []; for (var i = 0; i < n; i++) tiers.push(i === 0 ? 'elite' : OPP[(i - 1) % OPP.length]);
   var g = DX.makeGame(P, { seed: 900 + n + +(A.seed || 0), tiers: tiers, depth: DEP, scale: +(A.scale || 0.05) }), cnt = {}, tot = 0, t0 = Date.now(), mx = 0;

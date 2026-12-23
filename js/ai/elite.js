@@ -132,13 +132,15 @@
     bbTurnPg: 0, bbTurnTau: 1, turnPgSB: false,
     // ---- v3-preflop (research/v3/preflop.md): every switch of that branch is in this block
     // pfRS: preflop spots the charts do not have are solved on the fly (rsWhy / rsAt / P.PreSolver) instead of being read off
-    // the nearest chart node or handed to the reads fallback. on false = the old behaviour everywhere.
-    //   limp       also use it whenever someone has open-limped (false = the chart with limpers as dead money)
+    // the nearest chart node or handed to the reads fallback. false = the old behaviour everywhere.
+    // pfRSLimp: 0 = with open-limpers in an unraised pot keep the chart (limpers as dead money); 1 = solve those spots too
+    // pfRSOpt:
     //   up / down  a raise more than `up` x / less than `down` x the chart's size counts as a different spot
     //   short      a raiser with less than this share of the depth the chart is read at counts as a different spot
     //   openTight  a bigger open means a tighter range: top (2.5 / size)^openTight of the chart's opens
     //   oop        out-of-position realisation penalty (as in the 6-max charts); maxNodes: size at which the tree is trimmed
-    pfRS: { on: true, limp: true, up: 1.18, down: 0.8, short: 0.7, openTight: 0.5, oop: 0.1, maxNodes: 160 }
+    pfRS: true, pfRSLimp: 0,
+    pfRSOpt: { up: 1.18, down: 0.8, short: 0.7, openTight: 0.5, oop: 0.1, maxNodes: 160 }
   };
 
   /* ------------------------------------------------------------------ preflop chart lookup */
@@ -373,12 +375,12 @@
      rsWhy() decides whether a decision is such a spot; rsAt() then solves the remaining preflop betting from the real bets,
      stacks and dead money with P.PreSolver (js/ai/solver.js), both sides from the ranges their actions imply (rsRange).
      Public information only; the same line gives the same solution in every seat, so the result is cached by line. */
-  function rsOn() { return !!CONFIG.pfRS && CONFIG.pfRS.on !== false && !!P.PreSolver; }
+  function rsOn() { return !!CONFIG.pfRS && !!P.PreSolver; }
   function rsVol(a) { return a.street === 0 && a.seat >= 0 && (a.type === 'fold' || a.type === 'call' || a.type === 'check' || a.type === 'raise' || a.type === 'bet'); }
   function rsPB(h, seat) { var o = seatOrder(h); return Math.max(1, o.length - 1 - o.indexOf(seat)); } // players behind, before anyone acts
   /* why the chart cannot answer decision `upto` (null = it can). toks null = the line does not fit any chart */
   function rsWhy(st, toks, upto, seat, ante) {
-    var h = st.hand, R0 = CONFIG.pfRS, i, lvl = 0, callers = 0, limps = 0, lastR = -1, own = false;
+    var h = st.hand, R0 = CONFIG.pfRSOpt, i, lvl = 0, callers = 0, limps = 0, lastR = -1, own = false;
     if (!toks) return 'line';
     var idx = upto < toks.length ? toks[upto].ai : h.actions.length;
     for (i = 0; i < upto; i++) {
@@ -386,13 +388,13 @@
       if (t.t === 'r' || t.t === 'a') { lvl++; callers = 0; lastR = i; } else if (t.limp) limps++; else if (t.t === 'c' && lvl > 0) callers++;
       if (t.seat === seat) own = true;
     }
-    if (!lvl) return limps && R0.limp ? 'limp' : null;
+    if (!lvl) return limps && CONFIG.pfRSLimp ? 'limp' : null;
     if (toks[lastR].t === 'a') return null; // facing an all-in: chartCallOff / tinyAllInCall / allInCall
-    if (limps) return R0.limp || toks[upto - 1] === undefined ? 'limp' : null;
+    if (limps) return 'limper, raised';
     var eff = 0, me = h.startStacks[seat], K = toks.K || 5; // depth the chart would be read at
     for (i = 0; i < h.p.length; i++) if (i !== seat && h.p[i].inHand && !rsFolded(h, i, idx)) eff = Math.max(eff, h.startStacks[i]);
     eff = Math.min(eff, me) / st.bb;
-    if (callers) { var nd = chart(ante, eff, key(toks, upto), K, toks.oz); if (!nd || !nd.near.acts.some(function (a) { return a.t === 'c'; })) return 'callers'; }
+    if (callers) return 'callers'; // the charts have no call (or, 6-max big blind, a rarely visited and noisy one)
     if (h.startStacks[toks[lastR].seat] / st.bb < R0.short * eff) return 'short raiser';
     for (i = 0; i <= lastR; i++) {
       if (toks[i].t !== 'r' || toks[i].seat < 0) continue;
@@ -457,7 +459,7 @@
   function lastAggAllInAt(h, k) { for (var i = k - 1; i >= 0; i--) { var a = h.actions[i]; if (a.type === 'raise' || a.type === 'bet') return !!a.allIn; } return false; }
   function maxOther(h, seat, k) { var m = 0; for (var i = 0; i < h.p.length; i++) if (i !== seat && h.p[i].inHand && !rsFolded(h, i, k)) m = Math.max(m, h.startStacks[i]); return m; }
   function rsOpenSize(v, x) { // a bigger open is a tighter range: keep the top (2.5 / size)^openTight of the chart's opens
-    var sh = x > 2.6 ? Math.pow(2.5 / x, CONFIG.pfRS.openTight) : 1;
+    var sh = x > 2.6 ? Math.pow(2.5 / x, CONFIG.pfRSOpt.openTight) : 1;
     return sh < 1 ? R.topOf(v, sh, false) : v;
   }
   function rsGuess(st, h, seat, w, a, rz, lvl, callers, opener) { // multiplier on w for an action no chart node describes
@@ -497,7 +499,7 @@
       else if (a.type === 'raise' || a.type === 'bet') { inc = Math.max(inc, a.to - cur); cur = Math.max(cur, a.to); lvl++; vol[s] = true; for (var z = 0; z < N; z++) if (z !== s) acted[z] = false; }
       else if (a.type === 'call') vol[s] = true;
     }
-    var sp = { p: [], dead: 0, cur: cur / bb, level: lvl, lastInc: inc / bb, oop: CONFIG.pfRS.oop, me: -1, maxNodes: CONFIG.pfRS.maxNodes };
+    var sp = { p: [], dead: 0, cur: cur / bb, level: lvl, lastInc: inc / bb, oop: CONFIG.pfRSOpt.oop, me: -1, maxNodes: CONFIG.pfRSOpt.maxNodes };
     for (i = 1; i <= N; i++) {
       s = (h.btn + i) % N; if (!h.p[s].inHand) continue;
       if (fold[s]) { sp.dead += tot[s] / bb; continue; }
@@ -1539,6 +1541,9 @@
       if (tny) { tag('pre:allin-tiny'); return tny; }
       var cco = CONFIG.pfJamChart !== false ? chartCallOff(bot, game, toks, cls, effBB, ante, notes) : null;
       if (cco) { tag('pre:allin-chart'); return cco; }
+      // (v3-preflop) an all-in the chart does not have, with someone still to act behind: the solve prices what they can do too
+      // (allInCall counts their chips as dead money). Chip EV only, so tournaments keep allInCall's bubble factor.
+      if (rsOn() && !st.tour && rsBehind(h, seat)) { var rsJ = rsDecide(bot, game, rng, notes, L, cls, ante, 'all-in, players behind'); if (rsJ) return rsJ; }
       var aic = allInCall(bot, game, cls, notes) || null; tag(aic ? 'pre:allin-call' : 'pre:fallback:allin-noranges'); return aic;
     }
     var pr = pfStrategyAt(st, toks, toks.length, cls, effBB, ante);
@@ -1581,6 +1586,7 @@
     else out.action = { type: 'raise', to: legalTo(L, raiseSize(st, h, seat, toks, effBB, ante, game, bot)) };
     return out;
   }
+  function rsBehind(h, seat) { for (var i = 0; i < h.p.length; i++) if (i !== seat && h.p[i].inHand && !h.p[i].folded && !h.p[i].allIn && h.p[i].bet < h.currentBet) return true; return false; }
   function rsDecide(bot, game, rng, notes, L, cls, ante, why) { // (v3-preflop) a decision from the on-the-fly solve
     var st = game.state, so = rsAt(st, null, -1, ante);
     if (!so) return null;
@@ -1591,7 +1597,7 @@
     var probs = ks.map(function (t) { return (o[t] || 0) / tot; }), t = ks[sample(probs, rng)], out = { probs: {}, cls: t };
     ks.forEach(function (k, i) { out.probs[k === 'f' ? 'fold' : k === 'c' ? (L.toCall > 0 ? 'call' : 'check') : k === 'r' ? 'raise' : 'allin'] = probs[i]; });
     out.action = t === 'f' ? { type: 'fold' } : t === 'c' ? { type: L.toCall > 0 ? 'call' : 'check' } : { type: 'raise', to: t === 'a' ? L.maxTo : legalTo(L, so.to * st.bb) };
-    tag('pre:solve:' + why.replace(/ /g, '-'));
+    tag('pre:solve:' + why.replace(/,? /g, '-'));
     notes.push('solved preflop on the fly (' + why + '): ' + so.spec.p.length + ' players, ' + so.sol.nodes + ' nodes, ' + so.sol.iters + ' it');
     return out;
   }

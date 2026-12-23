@@ -1605,7 +1605,8 @@
    realisation model; side pots are layered. Iterations are fixed, so results do not depend on the machine.
    spec: { me: index of the player to act, dead: bb already in the pot from folded seats and antes, cur, level (raises so far),
            lastInc, oop, iters, p: [ { c: bb in front, S: total stack incl. c, acted, vol, bb: is the big blind, blind: is a blind, pos: postflop
-           order (higher acts later), w: 169 class weights or null (any two) }, ... in table order ] }
+           order (higher acts later), w: 169 class weights or null (any two) }, ... in table order ],
+           optional: kappa, kip (slope of the in-position player), ip, sprd, hf (weight of the class playability term), hv (that term per class; .tag names it) (realisation model), noLimp, sizes: {history: raise-to}, full: also return the tree }
    solve(spec) -> { acts: [{t:'f|c|r|a', to}], pr: Float64Array(169 x acts), ev: Float64Array(169 x acts) (bb, relative to
            folding), nodes, iters } ------------------------------------------------------------------------------------ */
 (function (P) {
@@ -1631,25 +1632,25 @@
     }
   }
   var shareCache = {}, shareN = 0;
-  function shareMat(d, pi, pj) { // CR x (share of a heads-up flop pot), depth factor d, positional factors pi (row player), pj
-    var key = d.toFixed(2) + '|' + pi.toFixed(3) + '|' + pj.toFixed(3), m = shareCache[key];
+  function shareMat(d, pi, pj, KA, KB, hs, HV) { // CR x (share of a heads-up flop pot), depth factor d, positional factors pi (row player), pj
+    var key = d.toFixed(2) + '|' + pi.toFixed(3) + '|' + pj.toFixed(3) + '|' + KA + '|' + KB + '|' + hs + (HV.tag || ''), m = shareCache[key];
     if (m) return m;
     if (++shareN > 160) { shareCache = {}; shareN = 1; }
     m = new Float64Array(169 * 169);
     for (var a = 0; a < 169; a++) for (var b = 0; b < 169; b++) {
-      var e = R.M[a * 169 + b], x = e * pi * Math.max(0.3, 1 + d * (1.15 * (e - 0.5) + HF[a])), y = (1 - e) * pj * Math.max(0.3, 1 + d * (1.15 * (0.5 - e) + HF[b]));
+      var e = R.M[a * 169 + b], x = e * pi * Math.max(0.3, 1 + d * (KA * (e - 0.5) + hs * HV[a])), y = (1 - e) * pj * Math.max(0.3, 1 + d * (KB * (0.5 - e) + hs * HV[b]));
       m[a * 169 + b] = CR[a * 169 + b] * x / (x + y + 1e-12);
     }
     return shareCache[key] = m;
   }
   function solve(spec) {
     if (!CR) init();
-    var pl = spec.p, n = pl.length, i, j, c, OOP = spec.oop === undefined ? 0.1 : spec.oop, MAXN = spec.maxNodes || 160;
+    var pl = spec.p, n = pl.length, i, j, c, OOP = spec.oop === undefined ? 0.1 : spec.oop, MAXN = spec.maxNodes || 160, KA = spec.kappa || 1.15, KI = spec.kip === undefined ? KA : spec.kip, HS = spec.hf === undefined ? 1 : spec.hf, HV = spec.hv || HF, IPB = spec.ip === undefined ? 0.07 : spec.ip, SPRD = spec.sprd || 3.5, SZ = spec.sizes || {};
     var nodes, terms, nseq, seqP;
     /* ---- tree (public state: committed chips, folded, all-in, acted since the last raise) */
     function build(trim) {
       nodes = []; terms = []; nseq = n; seqP = []; for (var q0 = 0; q0 < n; q0++) seqP.push(q0); // sequence ids 0..n-1 = the entering ranges
-      var s0 = { c: [], fold: [], allin: [], acted: [], vol: [], seq: [], cur: spec.cur, inc: spec.lastInc || 1, level: spec.level, p: (spec.me + n - 1) % n };
+      var s0 = { c: [], fold: [], allin: [], acted: [], vol: [], seq: [], hist: '', cur: spec.cur, inc: spec.lastInc || 1, level: spec.level, p: (spec.me + n - 1) % n };
       pl.forEach(function (x, k) { s0.c.push(x.c); s0.fold.push(false); s0.allin.push(x.S - x.c < 1e-6); s0.acted.push(!!x.acted); s0.vol.push(!!x.vol); s0.seq.push(k); });
       return rec(s0, trim);
     }
@@ -1667,13 +1668,15 @@
       // alone against all-in players: nothing to raise for
       var canAct = 0; for (q = 0; q < n; q++) if (q !== p && !s.fold[q] && !s.allin[q]) canAct++;
       if (toCall > 1e-6) acts.push({ t: 'f' });
+      var noC = spec.noLimp && s.level === 0 && toCall > 1e-6;
       var nm = 0; for (q = 0; q < n; q++) if (q !== p && !s.fold[q] && s.c[q] >= s.cur - 1e-6) nm++;
       var allinCall = s.cur >= eff - 1e-6, behind = !s.vol[p] && !root;
       // cold calls behind: only the big blind (or anyone facing a single small bet); re-raised pots: only players already in
-      if (root || s.vol[p] || (nm <= 2 && (allinCall || (s.level <= 1 && (pl[p].bb || !trim))))) acts.push({ t: 'c', to: Math.min(s.cur, pl[p].S) });
+      if (!noC && (root || s.vol[p] || (nm <= 2 && (allinCall || (s.level <= 1 && (pl[p].bb || !trim)))))) acts.push({ t: 'c', to: Math.min(s.cur, pl[p].S) });
       if (canAct > 0 && s.cur < eff - 1e-6) {
         var to = 0;
         if (root && spec.raiseTo) to = spec.raiseTo;
+        else if (SZ[s.hist]) to = SZ[s.hist];
         else if (s.level === 0) to = 3.5 + (nm - 1);
         else if (s.level === 1) to = (pl[p].blind ? 3.7 : 3.0) * s.cur + (nm - 1) * s.cur;
         else if (s.level === 2) to = 2.2 * s.cur;
@@ -1681,13 +1684,13 @@
         if (to > 0) to = Math.max(to, s.cur + s.inc);
         var allowR = to > 0 && to < 0.42 * eff && !(trim && behind);
         if (allowR) acts.push({ t: 'r', to: to });
-        if (eff <= 60 || s.level >= 2 || !allowR) acts.push({ t: 'a', to: eff });
+        if (eff <= 60 || (s.level >= 2 && !(s.level === 3 && allowR && eff > 80)) || !allowR) acts.push({ t: 'a', to: eff });
       }
-      var nd = { p: p, acts: acts, kids: [], sq: [], seq: s.seq[p], reg: null, sum: null, sig: null };
+      var nd = { p: p, acts: acts, kids: [], sq: [], seq: s.seq[p], reg: null, sum: null, sig: null, hist: s.hist };
       nodes.push(nd);
       if (nodes.length > 4000) return nd;
       acts.forEach(function (a) {
-        var m = { c: s.c.slice(), fold: s.fold.slice(), allin: s.allin.slice(), acted: s.acted.slice(), vol: s.vol.slice(), seq: s.seq.slice(), cur: s.cur, inc: s.inc, level: s.level, p: p };
+        var m = { c: s.c.slice(), fold: s.fold.slice(), allin: s.allin.slice(), acted: s.acted.slice(), vol: s.vol.slice(), seq: s.seq.slice(), cur: s.cur, inc: s.inc, level: s.level, p: p, hist: s.hist + a.t };
         var id = nseq++; seqP.push(p); nd.sq.push(id); m.seq[p] = id; m.acted[p] = true;
         if (a.t === 'f') m.fold[p] = true;
         else if (a.t === 'c') { m.c[p] = a.to === undefined ? s.c[p] : Math.max(s.c[p], a.to); m.vol[p] = true; }
@@ -1717,9 +1720,9 @@
       for (q = 0; q < n; q++) tot += c[q];
       var rem = live.filter(function (x) { return pl[x].S - c[x] > 1e-6; }).map(function (x) { return pl[x].S - c[x]; }).sort(function (a, b) { return b - a; });
       if (rem.length >= 2) { // a flop with chips behind: the realisation model on the players who can still bet
-        T.d = Math.round(20 * Math.min(1, rem[1] / tot / 3.5)) / 20;
+        T.d = Math.round(20 * Math.min(1, rem[1] / tot / SPRD)) / 20;
         var last = -1; live.forEach(function (x) { if (pl[x].S - c[x] > 1e-6 && (last < 0 || pl[x].pos > pl[last].pos)) last = x; });
-        T.pos = []; live.forEach(function (x) { T.pos[x] = pl[x].S - c[x] <= 1e-6 ? 1 : x === last ? 1 + 0.07 * T.d : (1 - OOP * T.d) * (live.length > 2 ? 0.92 : 1); });
+        T.last = last; T.pos = []; live.forEach(function (x) { T.pos[x] = pl[x].S - c[x] <= 1e-6 ? 1 : x === last ? 1 + IPB * T.d : (1 - OOP * T.d) * (live.length > 2 ? 0.92 : 1); });
       }
       terms.push(T); return T;
     }
@@ -1766,7 +1769,7 @@
       return A0[id] = mul(CR, V[id], act[seqP[id]], rowsOf[seqP[id]]);
     }
     function emass(id) { return A1[id] || (A1[id] = mul(CM, V[id], act[seqP[id]], rowsOf[seqP[id]])); }
-    function smass(id, T, a, b) { var g = GV[id] || (GV[id] = {}), k = T.d + '|' + T.pos[a] + '|' + T.pos[b]; return g[k] || (g[k] = mul(shareMat(T.d, T.pos[a], T.pos[b]), V[id], act[seqP[id]], rowsOf[seqP[id]])); }
+    function smass(id, T, a, b) { var g = GV[id] || (GV[id] = {}), k = T.d + '|' + T.pos[a] + '|' + T.pos[b] + (a === T.last ? 'i' : 'o'); return g[k] || (g[k] = mul(shareMat(T.d, T.pos[a], T.pos[b], a === T.last ? KI : KA, b === T.last ? KI : KA, HS, HV), V[id], act[seqP[id]], rowsOf[seqP[id]])); }
     function lg(x) { x = x < 0.005 ? 0.005 : x > 0.995 ? 0.995 : x; return Math.log(x / (1 - x)); }
     var EB = {};
     function eqBar(T, a, b) { // mean equity of player a's range vs b's
@@ -1797,8 +1800,8 @@
           mine = Math.exp(mine / (K - 1) * 0.9); tot = mine; for (r = 0; r < K - 1; r++) tot += ls[r];
           var sm = mine / tot;
           if (T.d > 0) { // realisation, against the average holding of the others
-            var y0 = sm * T.pos[me] * Math.max(0.3, 1 + T.d * (1.15 * (sm - 1 / K) + HF[x])), yt = y0;
-            for (r = 0; r < K - 1; r++) { z = ls[r] / tot; yt += z * T.pos[ot[r]] * Math.max(0.3, 1 + T.d * 1.15 * (z - 1 / K)); }
+            var y0 = sm * T.pos[me] * Math.max(0.3, 1 + T.d * ((me === T.last ? KI : KA) * (sm - 1 / K) + HS * HV[x])), yt = y0;
+            for (r = 0; r < K - 1; r++) { z = ls[r] / tot; yt += z * T.pos[ot[r]] * Math.max(0.3, 1 + T.d * (ot[r] === T.last ? KI : KA) * (z - 1 / K)); }
             sm = y0 / yt;
           }
           o[x] += pt.amt * sm;
@@ -1838,7 +1841,7 @@
     var A = root.acts.length, ev = new Float64Array(169 * A), base = -pl[spec.me].c, M0 = new Float64Array(169).fill(1);
     for (i = 0; i < n; i++) if (i !== spec.me) { var mm = mass(i); for (c = 0; c < 169; c++) M0[c] *= mm[c]; }
     for (c = 0; c < 169; c++) for (j = 0; j < A; j++) ev[c * A + j] = M0[c] > 1e-12 ? evRoot[j][c] / M0[c] - base : 0;
-    return { acts: root.acts, pr: root.sig, ev: ev, nodes: nodes.length, terms: terms.length, iters: IT };
+    return { acts: root.acts, pr: root.sig, ev: ev, nodes: nodes.length, terms: terms.length, iters: IT, tree: spec.full ? nodes : null, V: spec.full ? V : null };
   }
   P.PreSolver = { solve: solve };
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));

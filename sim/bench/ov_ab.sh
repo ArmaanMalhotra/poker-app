@@ -11,7 +11,7 @@ for s in $(seq $S0 $S1); do
     c=$CA; [ $arm = B ] && c=$CB
     f=sim/bench/out/ov/${PRE}_${arm}_s$s.txt
     [ -s $f ] && grep -q '^{' $f && continue
-    echo "nice -n 10 $J sim/bench/diag/mwattr.js -- $ARGS seed=$s perdeal=1 tgtconf=$c > $f 2>&1"
+    echo "sim/slot.sh nice -n 5 $J sim/bench/diag/mwattr.js -- $ARGS seed=$s perdeal=1 tgtconf=$c > $f 2>&1"
   done
 done | tr "\n" "\0" | xargs -0 -n 1 -P $PAR bash -c
 python3 sim/bench/diag/ov_pair.py sim/bench/out/ov $PRE
