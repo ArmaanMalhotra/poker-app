@@ -686,7 +686,7 @@
        gad     safe gadget: weight of the model as the bettor's entering decision (x the same confidence)
        pmax    cap of p. noq (bench only): ignore the model-vs-equilibrium posterior q
      Bench: tgtconf=rmBench:on=1/pmax=0.7 */
-  var RMC = CONFIG.rm = { on: false, use: true, lik: true, gad: 1, pmax: 0.7, likMax: 0.7, noq: false, n0: 15, nohud: true };
+  var RMC = CONFIG.rm = { on: false, use: true, lik: true, gad: 1, pmax: 0.6, likMax: 0.7, noq: false, n0: 15, nohud: true };
   function rmCfg() {
     var s = CONFIG.rmBench; if (!s) return RMC;
     if (rmCfg.s === s) return rmCfg.o;

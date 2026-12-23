@@ -657,7 +657,7 @@
 (function (P) {
   'use strict';
   var NB = 40, FX = [0.2, 0.33, 0.5, 0.75, 1.0, 1.5, 2.5, 5], TREM = 0.02;
-  var CFG = { kap: 0.35, kapNb: 0.15, decay: 0.995, decayFast: 0.93, qShare: 0.015, q0: 0.5, n0: 15, nPrior: 4, eqMin: 0.03 };
+  var CFG = { kap: 0.35, kapNb: 0.15, decay: 0.995, decayFast: 0.9, spThr: -0.15, spGain: 0.2, qShare: 0.015, q0: 0.5, n0: 15, nPrior: 4, eqMin: 0.03 };
   function sig(x) { return x > 30 ? 1 : x < -30 ? 0 : 1 / (1 + Math.exp(-x)); }
   function odds(fx) { return fx / (1 + 2 * fx); }
   var S = []; for (var i0 = 0; i0 < NB; i0++) S.push((i0 + 0.5) / NB);
@@ -670,7 +670,7 @@
     GR.push({ c: S.map(function (s) { return rv * sig((s - t) / 0.025) + rb * sig((0.5 - s) / 0.04); }), lp: -0.5 * Math.pow((t - 0.86) / 0.08, 2) + (rb > 0.1 ? -1 : 0) }); }); }); });
   [0.55, 0.65, 0.75, 0.85].forEach(function (t) { [0.45, 0.92].forEach(function (bv) { [0.03, 0.3, 0.7].forEach(function (bm) { [0.03, 0.12, 0.3, 0.6].forEach(function (ba) {
     GB.push({ c: S.map(function (s) { var v = sig((s - t) / 0.025), md = sig((s - 0.5) / 0.03) * (1 - v), ai = 1 - v - md; return bv * v + Math.min(bm, bv) * md + ba * Math.max(0, ai); }),
-      lp: -0.5 * Math.pow((t - 0.7) / 0.1, 2) + (ba > 0.5 ? -1 : 0) + (bm > 0.5 ? -0.7 : 0) }); }); }); }); });
+      lp: -0.5 * Math.pow((t - 0.7) / 0.1, 2) + (ba > 0.5 ? -0.5 : 0) + (bm > 0.5 ? -0.3 : 0) }); }); }); }); });
   function contAt(g, fx) { var c = g.m + g.k * odds(fx); return S.map(function (s) { return sig((s - c) / 0.045); }); }
   var FTAB = GF.map(function (g) { return FX.map(function (f) { return contAt(g, f); }); });
   function fresh() { return { v: 1, n: 0, LF: {}, LR: {}, LB: {}, nc: {}, qF: CFG.q0, qB: CFG.q0, dS: 0, dL: 0, dn: 0, sz: [2, 2 * Math.log(0.6)], ver: 0 }; }
@@ -709,7 +709,7 @@
   /* solver lock (plain data; js/ai/solver.js mdlStrat) for the opponent's nodes on street st, cx = its betting context */
   function lockFor(rm, st, cx, C2, adj) {
     var pm = C2.pmax * (adj && adj.conf !== undefined ? adj.conf : 1), c1 = st + '1', c2 = st + '2', cb = '' + st + cx, r3 = function (c) { return c.map(function (x) { return Math.round(x * 1e4) / 1e4; }); };
-    var q = function (x) { return C2.noq ? 1 : x; };
+    var q = function (x) { return C2.noq ? 1 : Math.min(1, 2 * x); }; // full weight unless the model predicts worse than the equilibrium
     return { FX: FX, NB: NB, tr: TREM, F1: FX.map(function (f) { return r3(contCurve(rm, c1, f, adj)); }), F2: FX.map(function (f) { return r3(contCurve(rm, c2, f, adj)); }),
       R1: r3(raiseCurve(rm, c1, adj)), R2: r3(raiseCurve(rm, c2, adj)), B: r3(betCurve(rm, cb, adj)), sz: Math.exp(rm.sz[1] / rm.sz[0]),
       p1: pm * q(rm.qF) * confOf(rm, 'F', c1, C2), p2: pm * q(rm.qF) * confOf(rm, 'F', c2, C2), pB: pm * q(rm.qB) * confOf(rm, 'B', cb, C2) };
@@ -743,7 +743,7 @@
   }
   /* end of hand: w0 = the player's range (per combo) when the flop came, shown = its combo or -1, dead = cards it cannot hold */
   function endHand(rm, h, seat, w0, shown, dead) {
-    var C = P.Cards, NC = C.NCOMBO, k, i, j, b, key, fast = rm.dn > 12 && rm.dS < -0.08 && rm.dS < rm.dL - 0.08, dec = fast ? CFG.decayFast : CFG.decay;
+    var C = P.Cards, NC = C.NCOMBO, k, i, j, b, key, fast = (rm.dn > 12 && rm.dS < -0.08 && rm.dS < rm.dL - 0.08) , dec = Math.min(fast ? CFG.decayFast : CFG.decay, CFG.decay - CFG.spGain * Math.max(0, Math.min(1, (CFG.spThr - (rm.sp || 0)) / 0.3)));
     [rm.LF, rm.LR, rm.LB].forEach(function (L) { for (key in L) for (i = 0; i < L[key].length; i++) L[key][i] = Math.round(L[key][i] * dec * 1e3) / 1e3; });
     for (key in rm.nc) rm.nc[key] = Math.round(rm.nc[key] * dec * 1e3) / 1e3;
     rm.n++;
@@ -765,6 +765,11 @@
         }
         if (!(tw > 0)) continue;
         for (b = 0; b < NB; b++) W[b] /= tw;
+        // surprise: standardised log score of the action under the model itself (mean 0 while the model is right); a run of
+        // surprises = the player changed, and old evidence is dropped fast until the predictions fit again
+        var pc = [0, 1, 2].map(function (ct) { if ((x.nb === 0 && ct === 0) || (ct === 2 && x.nb > 0 && !x.canRaise)) return 0; var cc = catCurve(rm, x, ct, null), t2 = 0; for (b = 0; b < NB; b++) t2 += W[b] * cc[b]; return t2; }), mu = 0, v2 = 0;
+        pc.forEach(function (y) { if (y > 0) mu += y * Math.log(y); }); pc.forEach(function (y) { if (y > 0) v2 += y * Math.pow(Math.log(y) - mu, 2); });
+        rm.sp = Math.round(1e4 * (0.9 * (rm.sp || 0) + 0.1 * Math.max(-3, Math.min(3, (Math.log(Math.max(1e-3, pc[x.cat])) - mu) / Math.sqrt(v2 + 0.05))))) / 1e4;
         var add = function (L, G, cell, lk) { var row = L[cell] || (L[cell] = G.map(function () { return 0; })), g, m = -1e9, v = []; for (g = 0; g < G.length; g++) { var s = 0, cv2 = lk(g); for (b = 0; b < NB; b++) if (W[b] > 0) s += W[b] * cv2(b); v.push(Math.log(Math.max(1e-4, s))); if (v[g] > m) m = v[g]; } for (g = 0; g < G.length; g++) row[g] = Math.round((row[g] + v[g] - m) * 1e3) / 1e3; };
         var bump = function (kk) { rm.nc[kk] = (rm.nc[kk] || 0) + 1; };
         if (x.nb === 0) { var cb = '' + x.st + x.cx; add(rm.LB, GB, cb, function (g) { var c = GB[g].c; return function (b2) { return tr(x.cat === 2 ? c[b2] : 1 - c[b2], 2); }; }); bump('B' + cb); }
