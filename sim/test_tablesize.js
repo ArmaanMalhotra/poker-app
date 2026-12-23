@@ -56,8 +56,11 @@ function playHand(g, tag, total) {
   return true;
 }
 
+// shards for parallel runs (sim/partest.sh): `-- 7` = the 7-seat days only, `-- rest` = everything after them, no argument = all
+var SHARD = (typeof arguments !== 'undefined' && arguments[0]) || '', DAYS = SHARD !== 'rest', REST = !SHARD || SHARD === 'rest';
 var hands = 0, eliteFallbackEarly = 0, restores = 0;
 for (var n = 3; n <= 10; n++) {
+  if (!DAYS || (SHARD && n !== +SHARD)) continue;
   STAKES.forEach(function (sk, si) {
     var tiers = TIERS.slice(0, n);
     var g = new P.Game({ mode: 'sim', seed: 9000 + n * 10 + si, humanSeat: -1, tiers: tiers, trialScale: 0.3,
@@ -88,7 +91,7 @@ for (var n = 3; n <= 10; n++) {
 // ---- elite chart mapping at big tables (Stage 2.1): 8-handed uses the 9-max chart with one fold in front; with the
 // n-max charts off (CONFIG.pfN = false) the 5-max chart is used and the 3 spare early seats are absorbed by the first
 // folds: a spare seat first in falls back, an early-seat entry is mapped onto the chart instead of dropping it
-[true, false].forEach(function (pfN) {
+if (REST) [true, false].forEach(function (pfN) {
   P.Elite.CONFIG.pfN = pfN;
   var g = new P.Game({ mode: 'sim', seed: 4242, humanSeat: -1, tiers: ['elite', 'elite', 'elite', 'elite', 'elite', 'elite', 'elite', 'elite'], trialScale: 0.3 });
   var checked = 0, offTree = 0, fb = 0, onChart = 0, mapped = 0, nmax = 0;
@@ -127,7 +130,7 @@ for (var n = 3; n <= 10; n++) {
 P.Elite.CONFIG.pfN = true;
 
 // ---- old saves (no numPlayers / stakes / state.n) restore as 5-seat 25/50 games
-(function () {
+if (REST) (function () {
   var g = new P.Game({ mode: 'mixed', seed: 77, humanSeat: 0 });
   ok(g.numPlayers === 5 && g.state.n === 5 && g.sb === 25 && g.bb === 50 && g.ante === 0 && g.startStack === 1000, 'defaults: 5 seats 25/50 $1000');
   g.startHand();
@@ -149,7 +152,7 @@ P.Elite.CONFIG.pfN = true;
 })();
 
 // ---- rising blinds scale with the stakes; positions; payouts by field size
-(function () {
+if (REST) (function () {
   var d0 = T.dayStructure(), d1 = T.dayStructure(25, 50, 0), d2 = T.dayStructure(10, 20, 0), d3 = T.dayStructure(100, 200, 200);
   ok(JSON.stringify(d0) === JSON.stringify(d1) && d0.levels[1][1] === 100 && d0.levels[0][2] === 0, 'default day schedule unchanged');
   ok(d2.levels[0][1] === 20 && d2.levels[1][1] === 40 && d2.levels[10][1] === 800, '10/20 schedule scaled x0.4');
@@ -168,7 +171,7 @@ P.Elite.CONFIG.pfN = true;
 })();
 
 // ---- full tournaments with 7 and 10 players
-[7, 10].forEach(function (np, ti) {
+if (REST) [7, 10].forEach(function (np, ti) {
   var tiers = ['beginner', 'intermediate', 'advanced', 'beginner', 'intermediate', 'advanced', 'beginner', 'intermediate', 'advanced', 'beginner'].slice(0, np);
   var g = new P.Game({ mode: 'sim', format: 'tourney', seed: 555 + ti, humanSeat: -1, tiers: tiers, trialScale: 0.3 });
   var total = np * g.tour.stack, k = 0;

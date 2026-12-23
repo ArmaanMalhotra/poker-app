@@ -78,6 +78,9 @@ function run(seed, hands, cfg) {
   P.Elite.postAct = orig; P.Elite.CONFIG.noExploit = nx;
   return { hash: hsh, g: g, sawEl: sawEl, sawPre: sawPre };
 }
+// shards for parallel runs (sim/partest.sh): `-- a` = the Phase 2 games, `-- b` = Phase 3, no argument = both
+var SHARD = (typeof arguments !== 'undefined' && arguments[0]) || '';
+if (SHARD !== 'b') {
 P.Elite.CONFIG.p2.on = true; // (shipped off; exercise the whole layer)
 var A1 = run(21, 45, { restore: true }), A2 = run(21, 45), A3 = run(21, 45);
 ok(A2.hash === A3.hash, 'deterministic with Phase 2 on');
@@ -97,6 +100,8 @@ P.Elite.CONFIG.p2.on = false; var B1 = run(21, 25), B2 = run(21, 25);
 ok(B1.hash === B2.hash && B1.g.eliteStores[seats[0]].prof[0].om.h > 0, 'p2 off: deterministic, model still kept');
 var N1 = run(21, 25, { noExploit: true });
 ok(!N1.g.eliteStores[seats[0]].prof || !N1.g.eliteStores[seats[0]].prof[0] || !N1.g.eliteStores[seats[0]].prof[0].om, 'noExploit: no model built');
+}
+if (SHARD !== 'a') {
 /* ---- Phase 3: the fold-frequency target lock (solver fqLocked) hits logistic(logit(f) + lor); null / no entry = plain */
 var spq = function (lock) { var s = spec(lock ? { lock: lock } : null); delete s.gadget; return s; };
 var q0 = P.Solver.solve(spq(null)), qN = P.Solver.solve(spq({ player: 0, shift: 0, fq: { 31: [null, null, null, null, null] } }));
@@ -121,4 +126,5 @@ ok(D3.p3 && D3.p3.length > 0, 'Phase 3 plans were made (' + (D3.p3 ? D3.p3.lengt
 P.EliteDiag = undefined; P.Elite.CONFIG.p3.on = false;
 var C3 = run(23, 40); P.Elite.CONFIG.p2.model = false; var C4 = run(23, 40); P.Elite.CONFIG.p2.model = true;
 ok(C3.hash === C4.hash, 'Phase 3 off: keeping the model changes no decision');
+}
 print(fails ? fails + ' FAILURES' : 'ALL OK');
