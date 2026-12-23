@@ -148,7 +148,9 @@
                    raise class is anchored on the open-jam's EV and folded AA 80% / QQ 93% at 25bb
        bhCallers   preflop: a raise with more cold callers than the tree has: the surplus callers become dead money for the raising
                    range (non-premium raises halved) and the rest calls by its multiway price; before, the reads engine, which
-                   priced a squeeze against the raiser alone and raised ~100% (76s over a 3-bet and a cold call)
+                   priced a squeeze against the raiser alone and raised ~100% (76s over a 3-bet and a cold call). Raised
+                   pots on no chart at all (a limp-re-raise, ...): the top 3% raises, everything else by the same price. Also
+                   where the tree has the line but no overcall (raise, cold call, Elite not in the BB: 55 folded 97%)
        bhMwEq      preflop equity against several ranges: Ranges.multiwayEq (the shared approximation, untouched for the other tiers)
                    is 3 to 8 points too low against real calling ranges (55 against three: 15% for a true 24%), so Elite folded
                    too much in every multiway all-in. mwEq is refitted to 1560 Monte Carlo spots (sim/bench/diag/bh_mweq.js) (held-out error 1.4 points)
@@ -1431,7 +1433,7 @@
     }
     var pr = pfStrategyAt(st, toks, toks.length, cls, effBB, ante);
     if (early && pr && R.PLAY.pct[cls] > R.openPct(seatsBehind(h, seat), effBB)) pr = { f: 1, c: 0, r: 0, a: 0 }; // (v3-bughunt, bhEarlySeat)
-    var xc = !pr && CONFIG.bhCallers ? extraCallers(game, seat, toks, cls, effBB, ante, L) : null; if (xc) { pr = xc.pr; notes.push(xc.note); tag('pre:chart:callers'); } // (v3-bughunt)
+    var xc = CONFIG.bhCallers && (!pr || noOvercall(h, seat, toks, effBB, ante)) ? extraCallers(game, seat, toks, cls, effBB, ante, L, pr) : null; if (xc) { pr = xc.pr; notes.push(xc.note); tag('pre:chart:callers'); } // (v3-bughunt)
     if (pr && CONFIG.bhNoRaise && !L.canRaise) { pr.c = (pr.c || 0) + (pr.r || 0) + (pr.a || 0); pr.r = 0; pr.a = 0; } // (v3-bughunt)
     var limpers = toks.filter(function (t) { return t.limp; }).length;
     if (!pr && seat === h.bbSeat && L.toCall === 0 && limpers) { pr = (chart(ante, effBB, bbVsLimpKey(toks.K), toks.K) || { probs: function () { return null; } }).probs(cls); tag('pre:chart:bb-vs-limp'); }
@@ -1489,20 +1491,28 @@
     var n = chart(ante, effBB, key(toks, toks.length), toks.K, toks.oz);
     return !!n && !n.near.acts.some(function (a) { return a.t !== 'f'; });
   }
-  function extraCallers(game, seat, toks, cls, effBB, ante, L) {
-    var st = game.state, h = st.hand, bb = st.bb, t2 = toks.slice(), i, j, c = null, drop = 0;
+  function noOvercall(h, seat, toks, effBB, ante) { // on the chart behind a raise and a cold call, where the tree only lets us raise or fold
+    var n = chart(ante, effBB, key(toks, toks.length), toks.K, toks.oz), m = 0, i;
+    if (!n || h.raises < 1 || n.near.acts.some(function (a) { return a.t === 'c'; })) return false;
+    for (i = 0; i < h.p.length; i++) if (i !== seat && h.p[i].inHand && !h.p[i].folded && h.p[i].bet >= h.currentBet) m++;
+    return m >= 2;
+  }
+  function extraCallers(game, seat, toks, cls, effBB, ante, L, on) { // on: the chart's strategy when the line itself is on it
+    var st = game.state, h = st.hand, bb = st.bb, t2 = toks.slice(), i, j, c = on || null, drop = 0;
     ['K', 'spare', 'entered', 'mapped', 'oz'].forEach(function (k) { t2[k] = toks[k]; });
     if (!(L.toCall > 0) || h.raises < 1) return null;
+    var pct = R.PLAY.pct[cls], own = pct <= (h.raises > 2 ? 0.015 : 0.03) ? { f: 0, c: 0, r: 1, a: 0 } : { f: 1, c: 0, r: 0, a: 0 }; // a line no chart has (a limp-re-raise, ...): only the top raises
     while (!c) { // the latest cold call becomes a fold (as open-limpers do), until the line is on the chart
       for (i = t2.length - 1; i >= 0 && !(t2[i].t === 'c' && t2[i].seat !== seat && t2[i].seat >= 0); i--);
-      if (i < 0) return null;
+      if (i < 0) { c = own; break; }
       var s = t2[i].seat, o = {}, later = [];
-      for (j = i + 1; j < t2.length; j++) if (t2[j].seat === s) { if (t2[j].t !== 'f') return null; later.push(j); }
+      for (j = i + 1; j < t2.length; j++) if (t2[j].seat === s) { if (t2[j].t !== 'f') c = own; later.push(j); }
+      if (c) break;
       for (j in t2[i]) o[j] = t2[i][j]; o.t = 'f'; t2[i] = o;
       while (later.length) t2.splice(later.pop(), 1); // its real fold: already out
       drop++; c = pfStrategyAt(st, t2, t2.length, cls, effBB, ante);
     }
-    var ranges = [], pct = R.PLAY.pct[cls], cut = pct <= 0.05 ? 1 : 0.5, r = (c.r || 0) * cut, a = (c.a || 0) * cut, tot = (c.f || 0) + (c.c || 0) + (c.r || 0) + (c.a || 0);
+    var ranges = [], cut = on || pct <= 0.05 ? 1 : 0.5, r = (c.r || 0) * cut, a = (c.a || 0) * cut, tot = (c.f || 0) + (c.c || 0) + (c.r || 0) + (c.a || 0);
     if (!(tot > 0)) return null;
     for (i = 0; i < h.p.length; i++) {
       if (i === seat || !h.p[i].inHand || h.p[i].folded || h.p[i].bet < h.currentBet && !h.p[i].allIn) continue;
@@ -1511,9 +1521,10 @@
     var call = Math.min(L.toCall, L.stack), fin = h.p[seat].total + call, win = 0;
     for (i = 0; i < h.p.length; i++) if (h.p[i].inHand) win += i === seat ? fin : Math.min(h.p[i].total, fin);
     var ip = seat !== h.sbSeat && seat !== h.bbSeat, real = (ip ? 0.88 : 0.76) * (C.CLASS_PAIR[cls] || C.CLASS_SUITED[cls] ? 1 : 0.9);
-    var eq = mwEq(cls, ranges), ev = (real * eq * win - call) / bb, pc = 1 / (1 + Math.exp(-ev / clamp(0.1 * call / bb, 0.08, 0.35)));
+    var eq = mwEq(cls, ranges), left = Math.max(0, effStack(st, seat) - h.p[seat].bet - call), imp = (C.CLASS_PAIR[cls] ? 0.1 : C.CLASS_SUITED[cls] ? 0.04 : 0) * Math.min(0.3 * left, win); // implied odds of a set / flush
+    var ev = (real * eq * win - call + imp) / bb, pc = 1 / (1 + Math.exp(-ev / clamp(0.1 * call / bb, 0.08, 0.35)));
     pc = Math.max(pc, (c.c || 0) / tot); r /= tot; a /= tot;
-    return { pr: { f: (1 - r - a) * (1 - pc), c: (1 - r - a) * pc, r: r, a: a }, toks: t2, note: drop + ' surplus caller' + (drop > 1 ? 's' : '') + ' as dead money, call EV ' + ev.toFixed(2) + 'bb (eq ' + Math.round(100 * eq) + '%)' };
+    var o2 = Math.max(0, 1 - r - a); return { pr: { f: o2 * (1 - pc), c: o2 * pc, r: r, a: a }, toks: t2, note: (on ? 'no overcall on the chart' : c === own ? 'off every chart' : drop + ' surplus caller' + (drop > 1 ? 's' : '') + ' as dead money') + ', call EV ' + ev.toFixed(2) + 'bb (eq ' + Math.round(100 * eq) + '%)' };
   }
   function sbV5(st, h, seat, L, cls, pr, notes) {
     var mine = 0, after = 0, i, a;
