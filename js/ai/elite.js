@@ -574,7 +574,7 @@
   CONFIG.v3cHands = 'std'; // 'off' | 'std' | 'fast' (a key of v3cTab)
   CONFIG.v3cTab = {
     std: { dec: { 1: [450, 400], 2: 450, 3: 1326 }, obs: { 1: [400, 350], 2: 400, 3: 1326 } },
-    fast: { dec: { 1: [1326, 700], 2: 1326, 3: 1326 }, obs: { 1: [900, 500], 2: 900, 3: 1326 } } };
+    fast: { dec: { 1: [900, 600], 2: 900, 3: 1326 }, obs: { 1: [600, 450], 2: 600, 3: 1326 } } };
   function v3cHands(spec, kind) {
     var V = CONFIG.v3cTab[CONFIG.v3cHands]; if (!V) return;
     var st = spec.board.length - 2, n = V[kind][st]; if (n && n.length) n = n[spec.leaf === 'k4' ? 1 : 0];

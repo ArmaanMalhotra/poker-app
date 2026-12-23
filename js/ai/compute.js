@@ -44,7 +44,7 @@
     floorMs: 800,        // never less search than the old fixed browser budget (420 ms x 1.9), even at fast speeds
     marginMs: 120,       // search ends this long before the think time does
     obsReserveMs: 450,   // kept free when another Elite will run an observation solve of this action
-    iterMax: 4000,       // iteration cap of a decision solve in the browser (normally the clock stops it first)
+    iterMax: 2000,       // iteration cap of a decision solve in the browser (normally the clock stops it first)
     ownFrac: 1 / 1.6,    // decision solve without the bot's hand in its list: share left for the forced re-solve = 0.6/1.6
     sliceMs: 24,         // main-thread fallback: longest run of solver iterations between yields
     workerChunkMs: 60,   // worker: yields this often so cancel messages get through
@@ -63,8 +63,11 @@
     ponderClose: true,   // also pre-solve the observation of a call / check that closes the street (it needs no card), so
                          //   the click applies at once and the next street starts from a finished belief update
     ponderSizes: 2,      // extra bet sizes pondered: the pot fractions this seat used most in this session (public actions only)
-    ponderObsMul: 2,     // a pondered observation solve may run this many times the live budget before it is frozen
-    ponderIterMax: 2500, // a pondered decision stops here (converged long before; saves battery)
+    obsLiveMul: 3,       // a live observation solve on a bot's turn may use up to this many times its budget, inside the turn's fixed wait
+    ponderObsMul: 3,     // a pondered observation solve may run this many times the live budget before it is frozen
+    ponderObsMinIt: 60,  //   ... but not before this many iterations (if the player acts first, the live solve takes it over)
+    ponderIterMax: 1500, // a pondered decision stops here (converged long before; saves battery)
+    adaptLo: 90, adaptHi: 350, // average flop / turn iterations below / above which the hand lists shrink / grow (adaptHands)
     guardMs: 250         // flat timing: every solve of the turn (decision, forced re-solve, observation prefetch) must end by
                          // span + reserve + guardMs, and the bot never acts before that (dec.minWait), so the realised delay
                          // is max(think time, a bound fixed when the turn starts): it cannot depend on the hand or the solve
@@ -521,6 +524,7 @@
   /* o: {scale: think-time multiplier (table speed), alive: () => false once the table was left} -> the decision */
   async function decideBot(game, o) {
     var seat = game.toAct(), bot = game.bots[seat], h = game.state.hand;
+    if (h && h.street === 0) adaptHands();
     if (!active() || !bot || !isElite(game, seat) || !h || h.street === 0 || !P.Elite || !P.Elite.thinkPlan) return game.decideBot();
     var t0 = now(), scale = (o && o.scale) || 1;
     var plan = P.Elite.thinkPlan(bot, game.eliteView(seat));
@@ -539,6 +543,7 @@
     });
     if (!r.ok) return null;
     var dec = r.out;
+    noteIters(ctx);
     if (dec) dec.minWait = minWait;
     if (PERF && dec) console.log('PERF ' + JSON.stringify({ mode: mode, seat: seat, street: h.street, n: game.numPlayers, live: live.length, bb: Math.round(game.startStack / game.bb),
       think: dec.think, plan: plan.min, span: Math.round(span), ms: now() - t0, path: dec.meta && dec.meta.path, solves: ctx.solves }));
@@ -554,10 +559,11 @@
     if (live.length !== 2 || !live.some(function (s) { return isElite(game, s); })) return;
     var t0 = now(), ctx = { phase: 'obs', cache: [], solves: [], alive: o && o.alive };
     var r = await drive(ctx, function () { game._elitePre(action); }, function (c, m) {
-      var t = now(), dl = t + (m.spec.msBudget || 400);
-      if (o && o.hard) dl = Math.min(dl, o.hard);
+      var t = now(), ms = m.spec.msBudget || 400, dl = t + ms;
+      // v3-compute: on a bot's turn the table waits until o.hard anyway, so the range update may use that time (a human's click never waits longer)
+      if (o && o.hard) dl = Math.min(CFG.fullThink ? t + CFG.obsLiveMul * ms : dl, o.hard - 20);
       var hd = Math.max(dl, t + 1500); if (o && o.hard) hd = Math.min(hd, o.hard); // a bot's turn: never past its fixed bound
-      return { iters: m.spec.iters || 200, deadline: dl, hard: hd, minIt: m.spec.msBudget ? 9 : 1, own: -1, wantEV: !m.three, liveMs: m.spec.msBudget || 0 };
+      return { iters: m.spec.iters || 200, deadline: dl, hard: hd, minIt: m.spec.msBudget ? 9 : 1, own: -1, wantEV: !m.three, liveMs: o && o.hard ? dl - t : ms };
     });
     if (!r.ok) return;
     pend = { game: game, hand: h.id, n: h.actions.length, key: JSON.stringify(action), ctx: ctx };
@@ -675,7 +681,7 @@
       var w = pickWorker(), mul = Math.max(1, CFG.ponderObsMul);
       preg[m.pkey] = { owner: E, kind: 'obs', tag: tag, w: w };
       pws[w].postMessage({ cmd: 'ponder', key: m.pkey, owner: E, kind: 'obs', tag: tag, prio: prio, spec: wire(m.spec), rng: m.spec.rng ? m.spec.rng.s : null,
-        iters: Math.round((m.spec.iters || 200) * mul), ms: (m.spec.msBudget || 400) * mul, minIt: m.spec.msBudget ? 9 : 1, wantEV: true, chunk: CFG.workerChunkMs, max: CFG.ponderMax });
+        iters: Math.round((m.spec.iters || 200) * mul), ms: (m.spec.msBudget || 400) * mul, minIt: m.spec.msBudget ? CFG.ponderObsMinIt : 1, wantEV: true, chunk: CFG.workerChunkMs, max: CFG.ponderMax });
     });
     return prom;
   }
@@ -790,8 +796,20 @@
     } catch (e) { console.log('LONGTASK observer unavailable: ' + e.message); }
   }
 
+  /* v3-compute: hands per side follow the speed this machine actually reaches. Flop / turn decisions need about 120 iterations; if
+     they get fewer on average (slow or busy machine) the hand lists shrink to the 'std' table, with room to spare they grow
+     back. Changed between hands only, so every solve of a hand (pondered or live, one belief to the next) uses one table. */
+  var fastOk = false, itAvg = 0, itN = 0;
+  function noteIters(ctx) {
+    ctx.solves.forEach(function (x) { if (!x.three && !x.empty && x.street < 3) { itAvg = itN ? 0.8 * itAvg + 0.2 * x.it : x.it; itN++; } });
+  }
+  function adaptHands() {
+    if (!fastOk || itN < 5) return;
+    var E = P.Elite.CONFIG, to = E.v3cHands === 'fast' ? (itAvg < CFG.adaptLo ? 'std' : 'fast') : itAvg > CFG.adaptHi ? 'fast' : E.v3cHands;
+    if (to !== E.v3cHands) { E.v3cHands = to; itN = 0; if (PERF) console.log('PERFHANDS ' + to + ' (avg ' + Math.round(itAvg) + ' iterations)'); }
+  }
   // v3-compute: a desktop with a worker pool solves with (nearly) whole ranges, CONFIG.v3cHands in elite.js
-  if (mode === 'worker' && POOL && P.Elite && P.Elite.CONFIG.v3cTab && !/[?&]hands=std\b/.test(Q)) P.Elite.CONFIG.v3cHands = 'fast';
+  if (mode === 'worker' && POOL && P.Elite && P.Elite.CONFIG.v3cTab && !/[?&]hands=std\b/.test(Q)) { P.Elite.CONFIG.v3cHands = 'fast'; fastOk = true; }
   if (mode === 'worker') startWorker(); else console.log('COMPUTE mode=' + mode + ' (' + modeWhy + ')');
   P.Compute = { CFG: CFG, decideBot: decideBot, prefetchApply: prefetchApply, apply: apply, thinking: thinking,
     ponder: ponder, ponderStop: ponderStop, ponderStats: function () { return PST; }, pondering: function () { return PON; },

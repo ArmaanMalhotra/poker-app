@@ -1,22 +1,24 @@
-"""Summarise compute_gain.js: python3 sim/bench/diag/compute_gain.py out/*.txt -> mean root loss (bb) by solver time, per kind and street."""
+"""Summarise compute_gain.js: python3 sim/bench/diag/compute_gain.py out/*.txt
+Mean root loss (bb per decision) by solver WORK, per kind and street. Work is in iterations of the standard 300-hand solve of the
+same spot (a setting whose iteration costs 4x gets a quarter of them), so the table does not depend on machine load."""
 import sys, json, collections, statistics as S
 rows = [json.loads(l[3:]) for f in sys.argv[1:] for l in open(f) if l.startswith('CG ')]
 by = collections.defaultdict(lambda: collections.defaultdict(list))
 for r in rows: by[(r['k'], r['st'], r['name'])][r['sp']].append(r)
-T = [100, 200, 400, 800, 1600, 3200, 6400]
-def at(c, t, f):
-    c = sorted(c, key=lambda r: r['ms']); b = [r for r in c if r['ms'] <= t]
-    return (b[-1] if b else c[0])[f]
+W = [60, 120, 240, 480, 960, 1920]
+def msit(c): r = max(c, key=lambda r: r['it']); return max(r['ms'], 1) / r['it']
+def at(c, w, rel, f):
+    b = [r for r in c if r['it'] * rel <= w * 1.05]
+    return (max(b, key=lambda r: r['it']) if b else min(c, key=lambda r: r['it']))[f]
+def ci(x): return 1.96 * S.stdev(x) / len(x) ** .5 if len(x) > 1 else 0
 for f in ('loss', 'dbr', 'l1'):
-    print('==', f, 'at solver ms:', T)
+    print('==', f, 'at work =', W)
     for k in sorted(by):
         if k[2].startswith('ens') or (f == 'dbr' and k[0] == 'decide3'): continue
-        cs = by[k]; ms = S.median(max(c, key=lambda r: r['it'])['ms'] / max(r['it'] for r in c) for c in cs.values())
-        print('%-8s st%d %-6s n%-3d %6.2f ms/it ' % (k[0], k[1], k[2], len(cs), ms), ' '.join('%.4f' % S.mean(at(c, t, f) for c in cs.values()) for t in T))
-print('== ensembles of 3 (own seeds) vs one solve at the same iterations (loss, l1)')
-for k in sorted(by):
-    if not k[2].startswith('ens'): continue
-    for it in sorted({r['it'] for c in by[k].values() for r in c}):
-        e = [(r, next((b for b in by[(k[0], k[1], 'base')][sp] if b['it'] == it), None)) for sp, c in by[k].items() for r in c if r['it'] == it]
-        e = [x for x in e if x[1]]
-        if e: print('%-8s st%d it%-4d n%d  one %.4f %.3f  ens %.4f %.3f' % (k[0], k[1], it, len(e), S.mean(b['loss'] for _, b in e), S.mean(b['l1'] for _, b in e), S.mean(a['loss'] for a, _ in e), S.mean(a['l1'] for a, _ in e)))
+        base = by[(k[0], k[1], 'base')]; cs = [(c, msit(c) / msit(base[sp])) for sp, c in by[k].items() if sp in base]
+        if not cs: continue
+        print('%-8s st%d %-6s n%-3d cost x%.1f ' % (k[0], k[1], k[2], len(cs), S.median(r for _, r in cs)), ' '.join('%.4f' % S.mean(at(c, w, r, f) for c, r in cs) for w in W), end='')
+        if k[2] != 'base':
+            d = [at(base[sp], 1920, 1, f) - at(c, 1920, msit(c) / msit(base[sp]), f) for sp, c in by[k].items() if sp in base]
+            print('   gain at 1920: %.4f +- %.4f' % (S.mean(d), ci(d)))
+        else: print()

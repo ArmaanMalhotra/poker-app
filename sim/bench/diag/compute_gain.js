@@ -55,6 +55,7 @@ specs.forEach(function (x, si) {
     curve('big', { maxHands: 180, resid: 18, flopRunouts: 49, rivers: 24 }, [15, 30, 60, 120]);
   } else {
     curve('base', {}, [60, 120, 240, 480, 960, 1920]);
+    curve('mh450', { maxHands: 450, resid: 32 }, [30, 60, 120, 240, 480, 960]);
     curve('mh600', { maxHands: 600, resid: 40 }, [30, 60, 120, 240, 480, 960]);
     curve('all', { maxHands: 1326, resid: 0 }, [15, 30, 60, 120, 240, 480]);
     if (st === 1) curve('ro98', { flopRunouts: 98 }, [60, 120, 240, 480, 960]);
