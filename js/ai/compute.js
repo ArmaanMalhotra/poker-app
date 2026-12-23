@@ -619,7 +619,8 @@
     var T = tally.game === game ? tally.f[seat] : null;
     return T ? Object.keys(T).sort(function (a, b) { return T[b] - T[a]; }).slice(0, CFG.ponderSizes).map(Number) : [];
   }
-  function hypoActions(game, actor, E, multi) {
+  /* sizes: exact raise-to amounts tried first (the sizes of the pondering bot's own solve tree for this node) */
+  function hypoActions(game, actor, E, multi, sizes) {
     var En = P.Engine, st = game.state, L = En.legal(st), out = [], seen = {};
     if (!L || L.seat !== actor) return out;
     function add(a) {
@@ -634,6 +635,8 @@
     if (multi && L.toCall > 0) { add({ type: 'fold' }); add({ type: 'call' }); } // (3+ players: these can leave the round open)
     if (L.canCheck) add({ type: 'check' });
     if (L.canRaise) {
+      if (sizes) sizes.forEach(function (t) { t = Math.round(t); add({ type: 'raise', to: t >= 0.9 * L.maxTo ? L.maxTo : Math.max(t, L.minTo) }); });
+      if (sizes && !multi) return out; // a bot that bets solver sizes: nothing else is worth the time
       var RS = raiseStep(st.bb), potAfterCall = L.pot + L.toCall;
       usualSizes(game, actor).concat([0.75, 0.5, 1]).forEach(function (f) { // the table's preset buttons (ui.js preset / snapRaise)
         var v = Math.round((L.currentBet + f * potAfterCall) / RS) * RS;
@@ -662,9 +665,9 @@
   function ponderObs(m, E, tag, prio) {
     if (pobs[m.pkey]) return Promise.resolve(pobs[m.pkey]);
     if (pinfl[m.pkey]) return pinfl[m.pkey];
-    return (pinfl[m.pkey] = new Promise(function (resolve) {
+    var prom = pinfl[m.pkey] = new Promise(function (resolve) {
       var done = false, fin = function (r) {
-        if (done) return; done = true; delete pinfl[m.pkey];
+        if (done) return; done = true; if (pinfl[m.pkey] === prom) delete pinfl[m.pkey];
         var sol = r ? new Remote(r, m.spec) : null; if (sol) { pobs[m.pkey] = sol; PST.obsPondered++; if (preg[m.pkey]) preg[m.pkey].done = true; } resolve(sol);
       };
       pwait[m.pkey] = fin;
@@ -673,7 +676,8 @@
       preg[m.pkey] = { owner: E, kind: 'obs', tag: tag, w: w };
       pws[w].postMessage({ cmd: 'ponder', key: m.pkey, owner: E, kind: 'obs', tag: tag, prio: prio, spec: wire(m.spec), rng: m.spec.rng ? m.spec.rng.s : null,
         iters: Math.round((m.spec.iters || 200) * mul), ms: (m.spec.msBudget || 400) * mul, minIt: m.spec.msBudget ? 9 : 1, wantEV: true, chunk: CFG.workerChunkMs, max: CFG.ponderMax });
-    }));
+    });
+    return prom;
   }
   /* a pondered decision solve; onNoOwn: called when E's own hand is not in its hand list (a forced re-solve will follow) */
   function ponderDec(m, E, tag, prio, load, onNoOwn) {
@@ -695,6 +699,7 @@
       ctx.k = 0; ctx.miss = null; cur = ctx;
       var err = null;
       try { hypoRun(game, E, a, ctx); } catch (e) { err = e; } finally { cur = null; }
+      if (obsOnly && !err) return ctx.cache.length ? ctx.cache[0].sol : null;
       if (err !== NEED) { if (err && PERF) console.warn('COMPUTE ponder branch failed: ' + (err.stack || err)); return; }
       var m = ctx.miss;
       if (!m.pkey) return;
@@ -716,7 +721,7 @@
       ctx.cache[m.k] = { fp: m.fp, sol: sol };
     }
   }
-  function dropAll() { if (Object.keys(preg).length) { toPonder({ cmd: 'pdrop', hand: -1, idx: 0 }); preg = {}; pobs = {}; nown = {}; } }
+  function dropAll() { if (Object.keys(preg).length) { toPonder({ cmd: 'pdrop', hand: -1, idx: 0 }); preg = {}; pobs = {}; nown = {}; pinfl = {}; } }
   /* The seat `actor` is next to act. Called by ui.js as soon as the previous action is applied (CFG.early: the table is still
      showing it) and again when the turn starts. An Elite actor's own decision solve starts at once; every Elite that would
      act right after it ponders its answers to the actor's likely actions. Only public information plus the pondering bot's
@@ -745,13 +750,19 @@
     if (E < 0 || E === actor || !isElite(game, E)) return;
     await new Promise(function (r) { yieldMain(r); });
     if (stale(game, h, tok, tag.idx)) return;
-    var acts = hypoActions(game, actor, E, multi), L = P.Engine.legal(game.state), jobs2 = [];
-    if (!multi && CFG.ponderClose && L && !acts.some(function (a) { return a.type === 'check'; }))
-      jobs2.push({ a: { type: L.toCall > 0 ? 'call' : 'check' }, obs: true });
-    acts.forEach(function (a) { jobs2.push({ a: a }); });
-    for (i = 0; i < jobs2.length; i++) {
+    var L = P.Engine.legal(game.state), solverSizes = isElite(game, actor), sizes = null, acts, passive = null;
+    if (!L) return;
+    if (!multi && CFG.ponderClose) { // the solve behind every fold / check / call of this node (one spec), closing the street or not
+      passive = branch(game, E, { type: L.toCall > 0 ? 'call' : 'check' }, 20, tok, tag, true);
+      if (!POOL || solverSizes) passive = await passive;
       if (stale(game, h, tok, tag.idx)) return;
-      var b = branch(game, E, jobs2[i].a, jobs2.length - i, tok, tag, jobs2[i].obs);
+    }
+    if (solverSizes && multi && P.Solver.SIZES3) sizes = L.isBet ? P.Solver.SIZES3[h.street].bet.map(function (f) { return f * L.pot; }) : P.Solver.SIZES3[h.street].raise.map(function (x) { return x * L.currentBet; });
+    else if (solverSizes && passive && passive.tree && passive.tree.root.acts.length) sizes = passive.tree.root.acts.filter(function (a) { return a.kind !== 'fold' && a.kind !== 'check' && a.kind !== 'call'; }).map(function (a) { return a.to; });
+    acts = hypoActions(game, actor, E, multi, sizes);
+    for (i = 0; i < acts.length; i++) {
+      if (stale(game, h, tok, tag.idx)) return;
+      var b = branch(game, E, acts[i], acts.length - i, tok, tag);
       if (!POOL) await b;
       await new Promise(function (r) { yieldMain(r); });
     }
@@ -779,6 +790,8 @@
     } catch (e) { console.log('LONGTASK observer unavailable: ' + e.message); }
   }
 
+  // v3-compute: a desktop with a worker pool solves with (nearly) whole ranges, CONFIG.v3cHands in elite.js
+  if (mode === 'worker' && POOL && P.Elite && P.Elite.CONFIG.v3cTab && !/[?&]hands=std\b/.test(Q)) P.Elite.CONFIG.v3cHands = 'fast';
   if (mode === 'worker') startWorker(); else console.log('COMPUTE mode=' + mode + ' (' + modeWhy + ')');
   P.Compute = { CFG: CFG, decideBot: decideBot, prefetchApply: prefetchApply, apply: apply, thinking: thinking,
     ponder: ponder, ponderStop: ponderStop, ponderStats: function () { return PST; }, pondering: function () { return PON; },
