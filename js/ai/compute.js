@@ -278,6 +278,22 @@
     Object.keys(pwait).forEach(function (k) { var w = pwait[k]; delete pwait[k]; w(null); });
     console.log('COMPUTE ponder off (' + why + ')');
   }
+  /* the ponder workers are made at the first Elite postflop pot, so tables without Elites never pay for them */
+  var workerUrl = null;
+  function makePool() {
+    if (pws.length || !PON || !workerUrl) return;
+    try {
+      for (var i = 0; i < Math.max(1, POOL); i++) {
+        var W = new Worker(workerUrl);
+        W.onmessage = onWorkerMsg; W.onerror = function (e) { ponderOff('ponder worker error: ' + (e && e.message)); };
+        pws.push(W);
+      }
+    } catch (e) { ponderOff('no ponder worker: ' + e.message); return; }
+    if (!POOL && holds > 0) toPonder({ cmd: 'hold', on: true });
+    if (P.BPLeaf && P.BPLeaf.listen) P.BPLeaf.listen(function (w) { // (tables registered before now are replayed)
+      try { toPonder({ cmd: 'bp', data: w }); } catch (e) { console.warn('COMPUTE: blueprint table not sent: ' + e.message); }
+    });
+  }
   function startWorker() {
     var url;
     try {
@@ -286,17 +302,12 @@
     } catch (e) { toFallback('no worker: ' + e.message); wReady = Promise.resolve(false); return; }
     worker.onmessage = onWorkerMsg;
     worker.onerror = function (e) { toFallback('worker error: ' + (e && e.message)); };
-    if (PON) {
-      try {
-        for (var pi = 0; pi < Math.max(1, POOL); pi++) { var W0 = new Worker(url); W0.onmessage = onWorkerMsg; W0.onerror = function (e) { ponderOff('ponder worker error: ' + (e && e.message)); }; pws.push(W0); }
-      }
-      catch (e2) { ponderOff('no ponder worker: ' + e2.message); }
-    }
-    // M1: every blueprint leaf table the page registers (js/ai/bp/, loaded on demand by elite.js) goes to both workers, before
+    workerUrl = url;
+    // M1: every blueprint leaf table the page registers (js/ai/bp/, loaded on demand by elite.js) goes to the workers, before
     // any solve that uses it (elite.js only picks leaf 'bp' once the table is registered here, and messages arrive in order)
     if (P.BPLeaf && P.BPLeaf.listen) P.BPLeaf.listen(function (w) {
       var t0 = now();
-      [worker].concat(pws).forEach(function (W) { if (W) try { W.postMessage({ cmd: 'bp', data: w }); } catch (e) { console.warn('COMPUTE: blueprint table not sent: ' + e.message); } });
+      if (worker) try { worker.postMessage({ cmd: 'bp', data: w }); } catch (e) { console.warn('COMPUTE: blueprint table not sent: ' + e.message); }
       if (PERF) console.log('PERFBP ' + JSON.stringify({ stack: w.stack, post: now() - t0 }));
     });
     wReady = new Promise(function (res) {
@@ -735,7 +746,7 @@
      drawn plan), only how many iterations its solve has done by then. */
   var pcall = null;
   async function ponder(game, actor, early) {
-    if (!PON || !pws.length || !active()) return;
+    if (!PON || mode !== 'worker') return;
     if (early && !CFG.early) return;
     var h = game.state.hand;
     if (!h || h.done || h.street === 0 || !P.Elite) { dropAll(); return; }
@@ -748,8 +759,10 @@
     Object.keys(pobs).forEach(function (k) { if (!preg[k]) delete pobs[k]; });
     var live = liveSeats(h), multi = live.length > 2, CE = P.Elite.CONFIG;
     if (multi && (!CFG.ponder3 || !(live.length === 3 || CE.mwnOn))) return;
+    if (!live.some(function (s) { return isElite(game, s); })) return;
     if (wReady) await wReady;
-    if (stale(game, h, tok, tag.idx)) return;
+    makePool();
+    if (!pws.length || stale(game, h, tok, tag.idx)) return;
     if (CFG.early && isElite(game, actor)) branch(game, actor, null, 1000, tok, tag); // (not awaited: it can run for the whole turn)
     var E = -1, n = h.p.length, i;
     for (i = 1; i < n && E < 0; i++) { var s = (actor + i) % n; if (live.indexOf(s) >= 0 && !h.p[s].allIn) E = s; }
