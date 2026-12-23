@@ -382,7 +382,7 @@
   function fp(spec, three) {
     var s = (three ? '3|' : '2|') + spec.board.join(',') + '|' + spec.pot + '|' + spec.bets.join(',') + '|' + spec.stacks.join(',') + '|' + spec.toAct + '|' +
       (spec.must || []).join(',') + '|' + spec.leaf + '|' + (spec.gadget ? spec.gadget.p : '-') + '|' + (spec.extraTo ? spec.extraTo.join(',') : '') + '|' +
-      (spec.path ? JSON.stringify(spec.path) : '') + '|' + (spec.rng ? spec.rng.s : '') + '|' + (spec.lock ? spec.lock.shift + JSON.stringify(spec.lock.sh || null) + JSON.stringify(spec.lock.fq || null) : '') + '|' +
+      (spec.path ? JSON.stringify(spec.path) : '') + '|' + (spec.rng ? spec.rng.s : '') + '|' + (spec.lock ? spec.lock.shift + JSON.stringify(spec.lock.sh || null) + JSON.stringify(spec.lock.fq || null) + (spec.lock.ps ? JSON.stringify(spec.lock.ps) : '') : '') + '|' +
       (spec.gadget && spec.gadget.pg ? spec.gadget.pg : '') + '|' + (spec.wantBR !== undefined ? spec.wantBR : '');
     var sum = 0;
     spec.ranges.forEach(function (r, q) { if (r) for (var k = q; k < r.length; k += 5) sum += r[k] * (k + 1); });

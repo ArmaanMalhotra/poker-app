@@ -678,6 +678,52 @@
     if (POP.rm !== undefined && POP.rm < 1 && (POP.sets === 'all' || POP.sets === 'flop' ? true : h.street > 1)) { out.r = Math.round((1 - k * (1 - POP.rm)) * 1e4) / 1e4; any = true; }
     return any ? out : null;
   }
+  /* ==== v3-psyche: psychology reads (research/v3/psyche.md; P.PsyRead in js/ai/psyche.js) ====
+     What changes in THIS opponent's play after it loses a big pot, while it is stuck, after we showed it a bluff, when we have
+     been betting a lot, after its own snap / slow check, and what its bet sizes and bet timing have meant at showdown.
+     Every read starts neutral, needs evidence from that opponent, fades, and is capped (PsyRead.CFG).
+       on      use the reads (they are recorded whenever rec is set, at no cost to play)
+       who     'human' = only against seats the table marks as human (isHuman), 'all' = everyone
+       sig     signal names used (null = all of PsyRead's)
+       w       global multiplier on the shifts; pmax: most weight a read of its bets gets against the safe re-solve
+       warm    unlocked iterations before the anchored locks bite (share of the solve's iterations, at most warmMax) */
+  var PSY = CONFIG.psy = { on: false, rec: true, who: 'human', sig: null, w: 1, pmax: 0.6, warm: 0.35, warmMax: 60, min: 0.08 };
+  function psyCfg() { // bench: tgtconf=psyBench:on=1/who=all/sig=loss+shown
+    var o = CONFIG.psyBench;
+    if (!o || typeof o !== 'string') return CONFIG.psy || PSY;
+    if (psyCfg.k === o) return psyCfg.v;
+    var v = {}, k; for (k in PSY) v[k] = PSY[k];
+    o.split('/').forEach(function (kv) { var q = kv.split('='); v[q[0]] = q[0] === 'sig' ? q[1].split('+') : q[0] === 'who' ? q[1] : +q[1]; });
+    psyCfg.k = o; psyCfg.v = v; return v;
+  }
+  /* the reads' advice against opponent `opp` at this moment, or null. idx = the opponent's bet / raise to interpret (-1: none) */
+  function psyAdvice(game, opp, idx) {
+    var c = psyCfg(), st = game.state, seat = st.seats && st.seats[opp];
+    if (!c.on || CONFIG.noExploit || !P.PsyRead || !seat || opp === game.seat || (c.who === 'human' && !seat.isHuman)) return null;
+    var pr = prof(game.world(), opp); if (!pr.psy) return null;
+    var A = P.PsyRead.adjust(pr.psy, { h: st.hand, seat: opp, me: game.seat, handNo: st.handNo, T: store(game.world()).psyT, idx: idx, on: c.sig });
+    A.fold *= c.w; A.bet *= c.w; A.bluff *= c.w;
+    return A;
+  }
+  /* solver lock {f, b, w} for a decision solve, or null */
+  function psyLock(game, opp, iters) {
+    var A = psyAdvice(game, opp, -1), c = psyCfg();
+    if (!A || (Math.abs(A.fold) < c.min && Math.abs(A.bet) < c.min)) return null;
+    if (P.EliteDiag) (P.EliteDiag.psy = P.EliteDiag.psy || []).push({ seat: game.seat, fold: A.fold, bet: A.bet, why: A.why.join(' ') });
+    return { f: Math.round(A.fold * 1e3) / 1e3, b: Math.round(A.bet * 1e3) / 1e3, w: Math.max(6, Math.round(Math.min(c.warmMax, c.warm * iters))) };
+  }
+  /* after an opponent's postflop bet: tilt its range between bluffs and value by the composition reads (and by a
+     state-dependent rise in its betting frequency: the extra bets are mostly weak hands). Returns {f: factor per combo, c} */
+  function psyBetTilt(game, opp, idx) {
+    var A = psyAdvice(game, opp, idx), c = psyCfg();
+    if (!A) return null;
+    var d = clamp(A.bluff + 0.7 * A.bet, -1.5, 1.5);
+    if (Math.abs(d) < c.min) return null;
+    var h = game.state.hand, S = P.Equity.comboStrengths(h.board), v = h.board.length === 5 ? S.made : S.str, f = new Float32Array(NC);
+    for (var k = 0; k < NC; k++) f[k] = Math.exp(d * (0.5 - clamp((v[k] - 0.35) / 0.25, 0, 1))); // full bluff +d/2, value -d/2
+    if (P.EliteDiag) (P.EliteDiag.psyb = P.EliteDiag.psyb || []).push({ seat: game.seat, d: d, why: A.why.join(' ') });
+    return { f: f, c: c.pmax * Math.max(A.conf.bluff, A.conf.bet) };
+  }
   function p3on() { return P3.on && !CONFIG.noExploit && !!P.OppModel; }
   function p2on() { return P2.on && !CONFIG.noExploit && !!P.OppModel; }
   // the model itself (counts, equilibrium EWMAs, showdowns, timing, leak sheet) is kept whenever p2.model is set, even with
@@ -1132,6 +1178,8 @@
     if (lockFor && x3 && x3.fq && spec.lock) spec.lock.fq = x3.fq;
     var pq = lockFor ? popPlan(game, opp) : null; // (ov-pop H4-lite: population fold offsets vs the human seat)
     if (pq) { spec.lock = spec.lock || { player: 1 - me, shift: 0 }; spec.lock.pq = pq; if (P.EliteDiag) P.EliteDiag.pop = (P.EliteDiag.pop || 0) + 1; } // Phase 3 per-spot fold-frequency targets (other nodes: the global shift)
+    var psl = lockFor ? psyLock(game, opp, iters) : null; // (v3-psyche)
+    if (psl) { spec.lock = spec.lock || { player: 1 - me, shift: 0 }; spec.lock.ps = psl; }
     var xp = x2 && x2.xp;
     if (xp && xp.sh) spec.lock = { player: 1 - me, shift: 0, sh: xp.sh }; // Phase 2 budgeted spot locks (exploit solve only)
     if (x2 && x2.br) spec.wantBR = 1 - me;   // one BR pass of the opponent (budget); the worker returns it with the result
@@ -1155,6 +1203,7 @@
       spec.gadget = { p: 1 - me, alt: alt };
       if (xp && xp.pg > 0 && xp.e) { spec.gadget.pg = xp.pg; spec.gadget.e = xp.e; } // Phase 2 confidence-weighted gadget
       else if (x3 && x3.pg > 0 && x3.e) { spec.gadget.pg = x3.pg; spec.gadget.e = x3.e; } // (Phase 3: the same gadget)
+      else if (sf.psy) { spec.gadget.pg = sf.psy.c; spec.gadget.e = sf.psy.e; } // (v3-psyche: what its bets have meant)
       else if (CONFIG.bbTurnPg > 0 && sf.ltT && h.street === 2 && (bbDeepOpp(game, opp) || (CONFIG.turnPgSB && sbDeepOpp(game, opp)))) { spec.gadget.pg = +CONFIG.bbTurnPg; spec.gadget.e = sf.ltT; } // (ov-hu)
       else if (CONFIG.bbGadPg > 0 && sf.lt && bbDeepOpp(game, opp)) { spec.gadget.pg = +CONFIG.bbGadPg; spec.gadget.e = sf.lt; } // (bb-belief)
     }
@@ -1338,6 +1387,16 @@
       if (lv && hb.safe && hb.safe === pend.safe) hb.safe.lt = normMax(lv); // the gadget's entering model (bbGadPg)
       if (lgT && hb.safe && hb.safe === pend.safe) hb.safe.ltT = normMax(lgT); // (ov-hu) the turn gadget's entering model (bbTurnPg)
     } else if (trLik) for (k = 0; k < NC; k++) w[k] *= trLik[k];
+    if (pend.agg && s !== game.seat) { // (v3-psyche) composition reads of this bet: the belief, and the safe re-solve's entering model
+      var pt = psyBetTilt(game, s, h.actions.length - 1);
+      if (pt) {
+        if (hb.safe && hb.safe === pend.safe && pend.lik) {
+          var ep = new Float32Array(NC); for (k = 0; k < NC; k++) ep[k] = pend.lik[k] * pt.f[k];
+          hb.safe.psy = { c: pt.c, e: normMax(ep) };
+        }
+        for (k = 0; k < NC; k++) w[k] *= pt.f[k];
+      }
+    }
     normMax(w); floorU(w, CONFIG.uniformFloor * 0.5);
   }
 
@@ -2725,6 +2784,11 @@
       P.OppModel.endHand(om3, h, s3, sh3, prof(W, s3).lastBig === st.handNo, oe3);
       if (sh3 >= 0 && S.hand && S.hand.id === h.id && S.hand.gifts) S.hand.gifts.forEach(function (g) { if (g.seat === s3) { var d = g.gap[sh3] - g.est; om3.bud.k += d; om3.bud.g += d; } });
       om3.bud.k = Math.round(om3.bud.k * 100) / 100; om3.bud.g = Math.round(om3.bud.g * 100) / 100; om3.bud.s = Math.round(om3.bud.s * 100) / 100;
+    }
+    if (P.PsyRead && psyCfg().rec) { // (v3-psyche) psychology reads of every opponent dealt in, then the table-level reads
+      var psT = S.psyT || (S.psyT = {}), strsF = P.Equity.comboStrengths, cbi = function (q) { return C.comboIndex(h.holes[q][0], h.holes[q][1]); };
+      for (var s4 = 0; s4 < h.p.length; s4++) if (s4 !== game.seat && h.p[s4].inHand) P.PsyRead.endHand(P.PsyRead.get(prof(W, s4)), h, s4, st.handNo, psT, !res.uncontested && res.shown.indexOf(s4) >= 0 && h.holes[s4] ? cbi(s4) : -1, strsF);
+      P.PsyRead.table(psT, h, st.handNo, res.uncontested ? [] : res.shown, cbi, strsF);
     }
     // image: this bot showed down a river bluff (its own image only)
     if (!res.uncontested && h.board.length === 5) {

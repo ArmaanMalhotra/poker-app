@@ -371,11 +371,12 @@
     // facing-size bucket, null = none]}: at such a node the opponent's reach-weighted fold frequency f is moved to
     // logistic(logit(f) + offset) (one weak-weighted shift found by bisection); other nodes keep the global shift.
     // Key street*10 (+0) = [offset]: the same for its check frequency at nodes where it is not facing a bet
-    if (spec.lock && (spec.lock.shift || spec.lock.sh || spec.lock.fq || spec.lock.pq)) {
+    if (spec.lock && (spec.lock.shift || spec.lock.sh || spec.lock.fq || spec.lock.pq || spec.lock.ps)) {
       var lp = spec.lock.player, Hl = H[lp], made = P.Equity.comboStrengths(spec.board).made, weak = new Float64Array(Hl.n);
       for (var hl = 0; hl < Hl.n; hl++) weak[hl] = Math.max(0, Math.min(1, 1.25 - 1.25 * made[Hl.combo[hl]]));
       this.lock = { p: lp, shift: Math.max(-0.6, Math.min(0.6, spec.lock.shift || 0)), weak: weak, sh: spec.lock.sh || null, fq: spec.lock.fq || null,
-        pq: spec.lock.pq || null }; // (ov-pop H4-lite: population fold offsets, see lockedPop)
+        pq: spec.lock.pq || null, // (ov-pop H4-lite: population fold offsets, see lockedPop)
+        ps: spec.lock.ps || null }; // (v3-psyche: anchored psychology locks, see lockedPsy)
     }
     // run-out sets of boards dealt inside the tree (depth > 0); root-board leaves use this.ro (node.ro = null)
     var rootKey = boardKey(spec.board), cache = {};
@@ -511,6 +512,7 @@
      population fold rate per bucket; the fold frequency moves aw of the way (in log-odds) toward it, upward only */
   Solver.prototype.locked = function (node, st, rO) {
     var L = this.lock, out = this.locked0(node, st, rO);
+    if (L && L.ps && rO && node.p === L.p && !node.fixed) out = this.lockedPsy(node, out, rO);
     if (!L || !L.pq || !rO || node.p !== L.p || node.fixed || node.acts[0].kind !== 'fold') return out;
     var row = L.pq[node.st * 10 + Math.min(2, Math.max(1, node.nb))], fx = node.fx, bk = fx < 0.4 ? 0 : fx < 0.7 ? 1 : fx < 1.0 ? 2 : fx < 1.6 ? 3 : 4;
     var lor = row ? row[bk] : 0;
@@ -534,6 +536,25 @@
       for (a = 2; a < A; a++) o2[h * A + a] = out[h * A + a] * m;
     }
     return o2;
+  };
+  /* v3-psyche (research/v3/psyche.md): spec.lock.ps = { f, b, w }: the locked player's fold frequency facing a single bet
+     is moved by f, its betting frequency where it could check by b (log-odds; weak hands move first, as fqLocked).
+     ANCHORED: a relative offset on the current strategy is undone by the solve itself (the opponent's unlocked part
+     re-adapts until its total frequency is back where it was, research/overnight/pop.md), so the first w iterations run
+     without the offset, the node's own frequency over their second half is the reference, and from then on the node is held
+     at logistic(logit(reference) + offset). */
+  Solver.prototype.lockedPsy = function (node, st, rO) {
+    var L = this.lock.ps, k0 = node.acts[0].kind, d = k0 === 'fold' ? (node.nb === 1 ? L.f || 0 : 0) : k0 === 'check' ? -(L.b || 0) : 0;
+    if (!d) return st;
+    var n = this.H[node.p].n, A = node.acts.length, tw = 0, f0 = 0, h;
+    for (h = 0; h < n; h++) { tw += rO[h]; f0 += rO[h] * st[h * A]; }
+    if (!(tw > 0)) return st;
+    var N = this.psA || (this.psA = new Map()), R = N.get(node);
+    if (!R) N.set(node, R = [0, 0]);
+    if (this.t <= L.w) { if (this.t > L.w / 2) { R[0] += f0; R[1] += tw; } return st; }
+    if (!(R[1] > 0)) return st;
+    var ref = Math.max(0.005, Math.min(0.995, R[0] / R[1])), cur = Math.max(1e-4, Math.min(1 - 1e-4, f0 / tw));
+    return this.fqLocked(node, st, rO, Math.log(ref / (1 - ref)) + d - Math.log(cur / (1 - cur)));
   };
   /* apply the exploit lock to an opponent strategy at a node where it faces a bet (fold is action 0) */
   Solver.prototype.locked0 = function (node, st, rO) {
