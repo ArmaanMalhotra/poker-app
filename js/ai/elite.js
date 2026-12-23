@@ -129,7 +129,15 @@
     // being the observation likelihood ^ bbTurnTau (flatter = more bluffs believed). Beliefs themselves are not changed.
     // 0 = off. Flop, river, the SB and every other format are untouched.
     // turnPgSB: the same turn gadget when Elite is the SB facing the BB's turn bet (its turn folds: +2.0 +- 1.9 / +1.0 +- 1.7 bb, n.s.)
-    bbTurnPg: 0, bbTurnTau: 1, turnPgSB: false
+    bbTurnPg: 0, bbTurnTau: 1, turnPgSB: false,
+    // ---- v3-turnfix (research/v3/turnfix.md): scope and safety of the turn gadget above
+    //   turnPgFull / turnPgMax   the entering-model weight is bbTurnPg for bets up to turnPgFull x the pot and falls linearly to 0
+    //             (the safe gadget) at turnPgMax: against big overbets and jams the flat model is exploitable (LBR), against
+    //             ordinary sizes it is not. Infinity = every size (ov-hu's version).
+    //   turnAdapt null = off (the weight above for everyone). {L0, decay, clip, cap}: weight x P(this opponent's turn bets are as
+    //             bluffy as the flat model), from its SHOWN hands only: log odds = L0 + sum of decay^age x
+    //             clamp(log P(hand | flat model) - log P(hand | plain model), +-clip), clamped to +-cap.
+    turnPgFull: Infinity, turnPgMax: Infinity, turnAdapt: null
   };
 
   /* ------------------------------------------------------------------ preflop chart lookup */
@@ -1076,6 +1084,26 @@
     for (i = 0; i < h.p.length; i++) if (h.p[i].inHand) { n++; e = Math.min(e, h.startStacks[i] / st.bb); }
     return n === 2 && e > CONFIG.deepBB;
   }
+  /* v3-turnfix: weight of the turn gadget's entering model against this opponent's bet of frac x pot */
+  function turnPg(game, opp, frac) {
+    var pg = +CONFIG.bbTurnPg, lo = CONFIG.turnPgFull, hi = CONFIG.turnPgMax, A = CONFIG.turnAdapt;
+    if (frac > lo) pg *= hi > lo ? clamp((hi - frac) / (hi - lo), 0, 1) : 0;
+    if (A && pg > 0) { var t = prof(game.world(), opp).tbl, l = A.L0 + (t ? t.L : 0); pg *= 1 / (1 + Math.exp(-l)); }
+    return pg;
+  }
+  /* v3-turnfix (turnAdapt): after a hand whose turn bettor showed its cards, how much better the flat entering model explains
+     the shown hand than the plain one, both as a distribution over the hands it could hold (our own cards removed) */
+  function turnEvidence(game, S, h, res, W) {
+    var A = CONFIG.turnAdapt, T = S.hand && S.hand.id === h.id ? S.hand.tbet : null;
+    if (!A || !T || res.uncontested || res.shown.indexOf(T.seat) < 0 || !h.holes[T.seat]) return;
+    var my = h.holes[game.seat], x = C.comboIndex(h.holes[T.seat][0], h.holes[T.seat][1]), dead = {}, a = 0, b = 0, tau = +CONFIG.bbTurnTau, k;
+    if (!my) return;
+    T.board.concat(my).forEach(function (c) { dead[c] = 1; });
+    for (k = 0; k < NC; k++) if (!dead[CA[k]] && !dead[CB[k]]) { a += T.w[k] * T.lik[k]; b += T.w[k] * Math.pow(T.lik[k], tau); }
+    if (!(a > 0 && b > 0)) return;
+    var d = Math.log(Math.pow(T.lik[x], tau) / b) - Math.log(T.lik[x] / a), t = prof(W, T.seat), q = t.tbl || (t.tbl = { L: 0, n: 0 });
+    q.L = clamp(q.L * A.decay + clamp(d, -A.clip, A.clip), -A.cap, A.cap); q.n++;
+  }
   function oopIp(h, two) {
     var N = h.p.length, a = two[0], b = two[1], da = (a - h.btn + N - 1) % N, db = (b - h.btn + N - 1) % N; // seat after button acts first
     return da < db ? [a, b] : [b, a];
@@ -1155,7 +1183,10 @@
       spec.gadget = { p: 1 - me, alt: alt };
       if (xp && xp.pg > 0 && xp.e) { spec.gadget.pg = xp.pg; spec.gadget.e = xp.e; } // Phase 2 confidence-weighted gadget
       else if (x3 && x3.pg > 0 && x3.e) { spec.gadget.pg = x3.pg; spec.gadget.e = x3.e; } // (Phase 3: the same gadget)
-      else if (CONFIG.bbTurnPg > 0 && sf.ltT && h.street === 2 && (bbDeepOpp(game, opp) || (CONFIG.turnPgSB && sbDeepOpp(game, opp)))) { spec.gadget.pg = +CONFIG.bbTurnPg; spec.gadget.e = sf.ltT; } // (ov-hu)
+      else if (CONFIG.bbTurnPg > 0 && sf.ltT && h.street === 2 && (bbDeepOpp(game, opp) || (CONFIG.turnPgSB && sbDeepOpp(game, opp)))) { // (ov-hu, v3-turnfix)
+        var tpg = turnPg(game, opp, L.toCall / Math.max(1, L.pot - L.toCall));
+        if (tpg > 0.02) { spec.gadget.pg = tpg; spec.gadget.e = sf.ltT; }
+      }
       else if (CONFIG.bbGadPg > 0 && sf.lt && bbDeepOpp(game, opp)) { spec.gadget.pg = +CONFIG.bbGadPg; spec.gadget.e = sf.lt; } // (bb-belief)
     }
     var sol;
@@ -1336,6 +1367,10 @@
         w[k] *= (1 - alpha) * le + alpha * lt;
       }
       if (lv && hb.safe && hb.safe === pend.safe) hb.safe.lt = normMax(lv); // the gadget's entering model (bbGadPg)
+      if (lgT && CONFIG.turnAdapt && !hb.tbet) { // (v3-turnfix) kept for turnEvidence: the first turn bet, belief before it and the plain likelihood
+        var tb = hb.tbet = { seat: s, board: h.board.slice(), w: new Float32Array(NC), lik: new Float32Array(NC) };
+        for (k = 0; k < NC; k++) { tb.lik[k] = Math.max(1e-4, (1 - eps) * pend.lik[k] + eps * ag); tb.w[k] = pend.safe && pend.safe.prior ? pend.safe.prior[k] : 1; }
+      }
       if (lgT && hb.safe && hb.safe === pend.safe) hb.safe.ltT = normMax(lgT); // (ov-hu) the turn gadget's entering model (bbTurnPg)
     } else if (trLik) for (k = 0; k < NC; k++) w[k] *= trLik[k];
     normMax(w); floorU(w, CONFIG.uniformFloor * 0.5);
@@ -2726,6 +2761,7 @@
       if (sh3 >= 0 && S.hand && S.hand.id === h.id && S.hand.gifts) S.hand.gifts.forEach(function (g) { if (g.seat === s3) { var d = g.gap[sh3] - g.est; om3.bud.k += d; om3.bud.g += d; } });
       om3.bud.k = Math.round(om3.bud.k * 100) / 100; om3.bud.g = Math.round(om3.bud.g * 100) / 100; om3.bud.s = Math.round(om3.bud.s * 100) / 100;
     }
+    turnEvidence(game, S, h, res, W); // (v3-turnfix)
     // image: this bot showed down a river bluff (its own image only)
     if (!res.uncontested && h.board.length === 5) {
       var strs = P.Equity.comboStrengths(h.board);
