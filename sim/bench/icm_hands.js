@@ -10,11 +10,12 @@
    ICM is a model, and the hands are those the base configuration reaches.
    opp=elite: every seat is Elite and every seat takes its turn as hero (one control serves all). opp=<tier>[,<tier>...]:
    one Elite hero (seat = seed mod players) against those tiers; the control is the base hero in the same seat.
+   format=day: a rising-blind day instead (no rebuys, `hands` hands), scored in chips.
    CIs are over tournaments. Results are split by players left and by the hero's effective stack. */
 load('sim/bench/lib.js');
 (function () {
   var P = BENCH.loadAll(), A = BENCH.args, CFG = P.Elite.CONFIG, I = P.IcmPf, mix = BENCH.mix;
-  var N = +(A.n || 4), SEED = +(A.seed || 1), NP = +(A.players || 5), CAPS = +(A.caps || 0.3), RUNS = +(A.runs || 300), OPP = A.opp || 'elite', MAXBB = +(A.maxbb || 1e9);
+  var N = +(A.n || 4), SEED = +(A.seed || 1), NP = +(A.players || 5), CAPS = +(A.caps || 0.3), RUNS = +(A.runs || 300), OPP = A.opp || 'elite', DAY = A.format === 'day', HMAX = +(A.hands || (DAY ? 60 : 500)), MAXBB = +(A.maxbb || 1e9);
   function merged(c) { var o = {}, k, q; for (k in c) { var v = c[k], d = CFG[k]; if (v && typeof v === 'object' && !Array.isArray(v) && d && typeof d === 'object') { o[k] = {}; for (q in d) o[k][q] = d[q]; for (q in v) o[k][q] = v[q]; } else o[k] = v; } return o; }
   function parse(x) { return x[0] === '{' ? JSON.parse(x) : BENCH.parseKV(x); } // (JSON when more than one key changes)
   var TGT = merged(parse(A.tgtconf || '{"icm":{"pf":true,"post":true}}')), BASE = merged(parse(A.base || '{"icm":{"pf":false,"post":false}}')), k0;
@@ -23,13 +24,13 @@ load('sim/bench/lib.js');
   BENCH.installSeatConf();
   function lineup(hero) { if (OPP === 'elite') return Array(NP).fill('elite'); var t = OPP.split(','), o = [], j = 0; for (var s = 0; s < NP; s++) o.push(s === hero ? 'elite' : t[j++ % t.length]); return o; }
   function game(seed, hero, tgt) {
-    var g = new P.Game({ mode: 'sim', format: 'tourney', seed: seed, humanSeat: -1, tiers: lineup(hero), trialScale: 0.3, eliteBench: { iterCap: true, capScale: CAPS } });
+    var g = new P.Game({ mode: 'sim', format: DAY ? 'day' : 'tourney', risingBlinds: DAY, seed: seed, humanSeat: -1, tiers: lineup(hero), trialScale: 0.3, eliteBench: { iterCap: true, capScale: CAPS } });
     if (tgt) g.bots[hero].eliteConf = TGT;
     return g;
   }
   /* prize equity of every seat after the finished hand, run-outs averaged when the money went in early */
   function value(g, seed) {
-    var st = g.state, h = st.hand, n = NP, start = h.startStacks, pz = st.tour.prizes, snap = h.allinSnapshot, q, fin = st.seats.map(function (s) { return s.stack; });
+    var st = g.state, h = st.hand, n = NP, start = h.startStacks, pz = st.tour ? st.tour.prizes : null, snap = h.allinSnapshot, q, fin = st.seats.map(function (s) { return s.stack; });
     if (!snap || snap.board.length >= 5 || snap.seats.length < 2) return I.equity(fin, start, pz);
     var tot = h.p.map(function (p) { return p.total; }), ante = h.p.map(function () { return 0; }), dead = 0;
     h.actions.forEach(function (a) { if (a.type === 'ante') { ante[a.seat] += a.add; dead += a.add; } });
@@ -67,7 +68,7 @@ load('sim/bench/lib.js');
     var seed = SEED * 100003 + d, heroes = [], q;
     if (OPP === 'elite') for (q = 0; q < NP; q++) heroes.push(q); else heroes.push(d % NP);
     var ctl = game(seed, heroes[0], false), snaps = [], guardH = 0;
-    while (ctl.liveCount() > 1 && guardH++ < 500) {
+    while (ctl.liveCount() > 1 && guardH++ < HMAX) {
       var sn = snapOf(ctl.state), v = playHand(ctl, seed, OPP === 'elite' ? null : pathsB, heroes[0]);
       snaps.push({ s: sn, v: v, start: ctl.state.hand.startStacks.slice(), bb: ctl.state.bb });
     }
