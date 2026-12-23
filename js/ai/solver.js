@@ -1736,6 +1736,9 @@
       W0.push(w); act.push(ix);
     }
     nodes.forEach(function (nd) { var A = nd.acts.length; nd.reg = new Float64Array(169 * A); nd.sum = new Float64Array(169 * A); nd.sig = new Float64Array(169 * A).fill(1 / A); });
+    var rowsOf = [], foldOf = new Array(nseq);
+    for (i = 0; i < n; i++) { var un = new Uint8Array(169); for (j = 0; j < n; j++) if (j !== i) act[j].forEach(function (x) { un[x] = 1; }); rowsOf.push([]); for (c = 0; c < 169; c++) if (un[c]) rowsOf[i].push(c); }
+    nodes.forEach(function (nd) { if (nd.acts[0].t === 'f') foldOf[nd.sq[0]] = nd; });
     var V = new Array(nseq), A0 = new Array(nseq), A1 = new Array(nseq), GV = new Array(nseq);
     for (i = 0; i < n; i++) V[i] = W0[i];
     function spread(who) { // class vectors of every sequence of one player (parents are created before their children)
@@ -1745,10 +1748,25 @@
         for (var a = 0; a < A; a++) { var id = nd.sq[a], o = V[id] || (V[id] = new Float64Array(169)); for (var k = 0; k < 169; k++) o[k] = v[k] * nd.sig[k * A + a]; A0[id] = A1[id] = GV[id] = null; }
       });
     }
-    function mul(M, v, jx) { var o = new Float64Array(169), m = jx.length, r, k, s; for (r = 0; r < 169; r++) { s = 0; var b = r * 169; for (k = 0; k < m; k++) s += M[b + jx[k]] * v[jx[k]]; o[r] = s; } return o; }
-    function mass(id) { return A0[id] || (A0[id] = mul(CR, V[id], act[seqP[id]])); }
-    function emass(id) { return A1[id] || (A1[id] = mul(CM, V[id], act[seqP[id]])); }
-    function smass(id, T, a, b) { var g = GV[id] || (GV[id] = {}), k = T.d + '|' + T.pos[a] + '|' + T.pos[b]; return g[k] || (g[k] = mul(shareMat(T.d, T.pos[a], T.pos[b]), V[id], act[seqP[id]])); }
+    var JX = new Int32Array(169), VX = new Float64Array(169);
+    function mul(M, v, jx, rows) { // only the classes the range still holds, only the rows somebody else can hold
+      var o = new Float64Array(169), m = 0, k, q, s, R1 = rows.length;
+      for (k = 0; k < jx.length; k++) if (v[jx[k]] > 1e-9) { JX[m] = jx[k]; VX[m++] = v[jx[k]]; }
+      for (q = 0; q < R1; q++) { var r = rows[q], b = r * 169; s = 0; for (k = 0; k < m; k++) s += M[b + JX[k]] * VX[k]; o[r] = s; }
+      return o;
+    }
+    function mass(id) {
+      if (A0[id]) return A0[id];
+      var F = foldOf[id];
+      if (F) { // a fold: what is left of the parent's mass after the other actions
+        var o = Float64Array.from(mass(F.seq)); for (var a = 1; a < F.sq.length; a++) { var z = mass(F.sq[a]); for (var k = 0; k < 169; k++) o[k] -= z[k]; }
+        for (k = 0; k < 169; k++) if (o[k] < 0) o[k] = 0;
+        return A0[id] = o;
+      }
+      return A0[id] = mul(CR, V[id], act[seqP[id]], rowsOf[seqP[id]]);
+    }
+    function emass(id) { return A1[id] || (A1[id] = mul(CM, V[id], act[seqP[id]], rowsOf[seqP[id]])); }
+    function smass(id, T, a, b) { var g = GV[id] || (GV[id] = {}), k = T.d + '|' + T.pos[a] + '|' + T.pos[b]; return g[k] || (g[k] = mul(shareMat(T.d, T.pos[a], T.pos[b]), V[id], act[seqP[id]], rowsOf[seqP[id]])); }
     function lg(x) { x = x < 0.005 ? 0.005 : x > 0.995 ? 0.995 : x; return Math.log(x / (1 - x)); }
     var EB = {};
     function eqBar(T, a, b) { // mean equity of player a's range vs b's
@@ -1800,7 +1818,7 @@
       return o;
     }
     for (i = 0; i < n; i++) spread(i);
-    var IT = spec.iters || Math.max(40, Math.min(150, Math.round(9000 / (terms.length + 20)))), hasN = []; for (i = 0; i < n; i++) hasN.push(nodes.some(function (nd) { return nd.p === i; }));
+    var IT = spec.iters || Math.max(40, Math.min(120, Math.round(6000 / (terms.length + 20)))), hasN = []; for (i = 0; i < n; i++) hasN.push(nodes.some(function (nd) { return nd.p === i; }));
     for (it = 1; it <= IT; it++) for (i = 0; i < n; i++) {
       if (!hasN[i]) continue;
       EB = {}; walk(root, i, true);

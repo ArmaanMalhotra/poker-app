@@ -129,7 +129,16 @@
     // being the observation likelihood ^ bbTurnTau (flatter = more bluffs believed). Beliefs themselves are not changed.
     // 0 = off. Flop, river, the SB and every other format are untouched.
     // turnPgSB: the same turn gadget when Elite is the SB facing the BB's turn bet (its turn folds: +2.0 +- 1.9 / +1.0 +- 1.7 bb, n.s.)
-    bbTurnPg: 0, bbTurnTau: 1, turnPgSB: false
+    bbTurnPg: 0, bbTurnTau: 1, turnPgSB: false,
+    // ---- v3-preflop (research/v3/preflop.md): every switch of that branch is in this block
+    // pfRS: preflop spots the charts do not have are solved on the fly (rsWhy / rsAt / P.PreSolver) instead of being read off
+    // the nearest chart node or handed to the reads fallback. on false = the old behaviour everywhere.
+    //   limp       also use it whenever someone has open-limped (false = the chart with limpers as dead money)
+    //   up / down  a raise more than `up` x / less than `down` x the chart's size counts as a different spot
+    //   short      a raiser with less than this share of the depth the chart is read at counts as a different spot
+    //   openTight  a bigger open means a tighter range: top (2.5 / size)^openTight of the chart's opens
+    //   oop        out-of-position realisation penalty (as in the 6-max charts); maxNodes: size at which the tree is trimmed
+    pfRS: { on: true, limp: true, up: 1.18, down: 0.8, short: 0.7, openTight: 0.5, oop: 0.1, maxNodes: 160 }
   };
 
   /* ------------------------------------------------------------------ preflop chart lookup */
@@ -290,7 +299,7 @@
     var h = state.hand, K = pfSize(state), n = seatOrder(h).length, i;
     var toks = [], off = false, spare = Math.max(0, n - K), nb = Math.max(0, K - n), seen = {}, entered = false, mapped = false;
     for (i = 0; i < K - n; i++) toks.push({ t: 'f', seat: -1 });
-    h.actions.forEach(function (a) {
+    h.actions.forEach(function (a, ai) {
       if (off || a.street !== 0 || a.seat < 0) return;
       if (a.type === 'sb' || a.type === 'bb' || a.type === 'ante' || a.type === 'return' || a.type === 'deal') return;
       var t = a.type === 'fold' ? 'f' : (a.type === 'call' || a.type === 'check') ? 'c' : (a.allIn ? 'a' : 'r');
@@ -304,7 +313,7 @@
         else { nb++; if (spare > 0) mapped = true; } // an entrant ahead of an unabsorbed spare seat: shifted onto the chart
       }
       if (t !== 'f') entered = true;
-      toks.push({ t: limp ? 'f' : t, limp: limp, ghost: ghost, seat: a.seat, to: a.to, pot: a.pot, cur: a.to - (a.add || 0), stack: h.startStacks[a.seat], facing: a.facing, raiseNum: a.raiseNum });
+      toks.push({ t: limp ? 'f' : t, limp: limp, ghost: ghost, seat: a.seat, to: a.to, pot: a.pot, cur: a.to - (a.add || 0), stack: h.startStacks[a.seat], facing: a.facing, raiseNum: a.raiseNum, ai: ai });
     });
     if (off) return null;
     toks.K = K; toks.spare = spare; toks.entered = entered; toks.mapped = mapped;
@@ -327,7 +336,7 @@
   /* Strategy for a class at preflop decision index `upto` of the history (the decision *after* toks[0..upto-1]).
      If the last opponent raise was a non-standard size, blend the "raise" and "all-in" branches. */
   function pfStrategyAt(state, toks, upto, cls, effBB, ante) {
-    var K = toks.K || 5, k0 = key(toks, upto), oz = toks.oz, base = chart(ante, effBB, k0, K, oz);
+        var K = toks.K || 5, k0 = key(toks, upto), oz = toks.oz, base = chart(ante, effBB, k0, K, oz);
     // find the most recent aggressive token before upto
     var j = -1;
     for (var q = upto - 1; q >= 0; q--) if (toks[q].t === 'r' || toks[q].t === 'a') { j = q; break; }
@@ -356,8 +365,167 @@
     return o;
   }
 
+  /* ------------------------------------------------------------------ v3-preflop: on-the-fly preflop solve (CONFIG.pfRS)
+     The charts cover one raise size per node, at most one cold caller, no limpers and equal stacks. Everything else people do
+     (4-5x opens, an open with callers in front, limps and limp-raises, small 3-bets, a short raiser) used to be answered by
+     the nearest chart node (a 5bb open at 20bb was read as a 2.1bb one, because the all-in branch the size mapping needs is
+     pruned from the chart; an open plus a caller had no call at all) or by the reads fallback, which squeezed K8o and T4o.
+     rsWhy() decides whether a decision is such a spot; rsAt() then solves the remaining preflop betting from the real bets,
+     stacks and dead money with P.PreSolver (js/ai/solver.js), both sides from the ranges their actions imply (rsRange).
+     Public information only; the same line gives the same solution in every seat, so the result is cached by line. */
+  function rsOn() { return !!CONFIG.pfRS && CONFIG.pfRS.on !== false && !!P.PreSolver; }
+  function rsVol(a) { return a.street === 0 && a.seat >= 0 && (a.type === 'fold' || a.type === 'call' || a.type === 'check' || a.type === 'raise' || a.type === 'bet'); }
+  function rsPB(h, seat) { var o = seatOrder(h); return Math.max(1, o.length - 1 - o.indexOf(seat)); } // players behind, before anyone acts
+  /* why the chart cannot answer decision `upto` (null = it can). toks null = the line does not fit any chart */
+  function rsWhy(st, toks, upto, seat, ante) {
+    var h = st.hand, R0 = CONFIG.pfRS, i, lvl = 0, callers = 0, limps = 0, lastR = -1, own = false;
+    if (!toks) return 'line';
+    var idx = upto < toks.length ? toks[upto].ai : h.actions.length;
+    for (i = 0; i < upto; i++) {
+      var t = toks[i]; if (t.seat < 0) continue;
+      if (t.t === 'r' || t.t === 'a') { lvl++; callers = 0; lastR = i; } else if (t.limp) limps++; else if (t.t === 'c' && lvl > 0) callers++;
+      if (t.seat === seat) own = true;
+    }
+    if (!lvl) return limps && R0.limp ? 'limp' : null;
+    if (toks[lastR].t === 'a') return null; // facing an all-in: chartCallOff / tinyAllInCall / allInCall
+    if (limps) return R0.limp || toks[upto - 1] === undefined ? 'limp' : null;
+    var eff = 0, me = h.startStacks[seat], K = toks.K || 5; // depth the chart would be read at
+    for (i = 0; i < h.p.length; i++) if (i !== seat && h.p[i].inHand && !rsFolded(h, i, idx)) eff = Math.max(eff, h.startStacks[i]);
+    eff = Math.min(eff, me) / st.bb;
+    if (callers) { var nd = chart(ante, eff, key(toks, upto), K, toks.oz); if (!nd || !nd.near.acts.some(function (a) { return a.t === 'c'; })) return 'callers'; }
+    if (h.startStacks[toks[lastR].seat] / st.bb < R0.short * eff) return 'short raiser';
+    for (i = 0; i <= lastR; i++) {
+      if (toks[i].t !== 'r' || toks[i].seat < 0) continue;
+      var par = chart(ante, eff, key(toks, i), K, toks.oz), rt = null;
+      if (par) par.near.acts.forEach(function (a) { if (a.t === 'r') rt = a.to; });
+      if (rt === null) return 'no raise on the chart';
+      var x = toks[i].to / st.bb;
+      if (K === 2 && i === 0 && CONFIG.pfOpenFam !== false && toks.oz) rt = clamp(x, 2, 3); // heads-up open-size families
+      if (lvl > 1 && i > 0) { var pc = 0, q; for (q = i - 1; q >= 0; q--) if (toks[q].t === 'r') { pc = toks[q].to / st.bb; break; } if (pc) { var p0 = chart(ante, eff, key(toks, q), K, toks.oz), r0 = null; if (p0) p0.near.acts.forEach(function (a) { if (a.t === 'r') r0 = a.to; }); if (r0) rt *= pc / r0; } }
+      if (x / rt > R0.up || x / rt < R0.down) return 'raise size';
+    }
+    if (!chart(ante, eff, key(toks, upto), K, toks.oz)) return 'pruned';
+    return null;
+  }
+  function rsFolded(h, s, idx) { for (var i = 0; i < idx; i++) if (h.actions[i].seat === s && h.actions[i].type === 'fold') return true; return false; }
+  var RS_LIMP = null;
+  function rsLimpRange(sb) { // population open-limp range by playability percentile: capped, few premiums (sb: the small blind completing behind limpers)
+    if (!RS_LIMP) RS_LIMP = [0, 1].map(function (b) {
+      var w = new Float64Array(169);
+      for (var c = 0; c < 169; c++) { var p = R.PLAY.pct[c]; w[c] = b ? (p < 0.1 ? 0.5 : p < 0.7 ? 1 : 0.35) : p < 0.04 ? 0.35 : p < 0.12 ? 0.6 : p < 0.5 ? 1 : p < 0.75 ? 1 - 3.4 * (p - 0.5) : 0.1; }
+      return w;
+    });
+    return RS_LIMP[sb ? 1 : 0];
+  }
+  /* range of a seat after its voluntary actions among h.actions[0..idx): chart strategies where the chart covers the spot, a
+     limp range, and simple continuing ranges for actions at spots the chart does not have. null = nothing special in its line
+     (use the plain chart path) when idx is the end of preflop. */
+  function rsRange(st, seat, idx, ante, own, all) { // all: also return a plain chart range
+    var h = st.hand, toks = pfHistory(st), bb = st.bb, w = null, k, c, special = false, lvl = 0, callers = 0, opener = -1, tix = {};
+    if (toks) toks.forEach(function (t, i) { if (t.seat >= 0) tix[t.ai] = i; });
+    for (k = 0; k < idx && k < h.actions.length; k++) {
+      var a = h.actions[k]; if (!rsVol(a)) continue;
+      var rz = a.type === 'raise' || a.type === 'bet';
+      if (a.seat === seat && a.type !== 'fold' && !(a.type === 'check' && !rz && lvl === 0 && !anyLimp(h, k))) {
+        w = w || new Float64Array(169).fill(1);
+        var ti = toks ? tix[k] : undefined, limp = !rz && lvl === 0 && seat !== h.bbSeat && !(seat === h.sbSeat && !anyLimp(h, k)), pv = null, why = null;
+        if (limp) { pv = rsLimpRange(seat === h.sbSeat); special = true; }
+        else {
+          why = ti === undefined ? 'line' : lastAggAllInAt(h, k) ? null : rsWhy(st, toks, ti, seat, ante);
+          if (why) special = true;
+          if (why && own) { var so = rsAt(st, toks, ti === undefined ? -1 : ti, ante, k, seat); if (so) { pv = new Float64Array(169); for (c = 0; c < 169; c++) { var o = so.probs(c); pv[c] = rz ? (a.allIn ? o.a : o.r + (so.hasR ? 0 : o.a)) : o.c; } } }
+          else if (!why && ti !== undefined) {
+            var eff = Math.min(h.startStacks[seat], maxOther(h, seat, k)) / bb, m = 0, mr = 0, vr = new Float64Array(169), va = new Float64Array(169), ok = true;
+            for (c = 0; c < 169; c++) { var q = pfStrategyAt(st, toks, ti, c, eff, ante); if (!q) { ok = false; break; } vr[c] = rz ? (a.allIn ? q.a : q.r) : q.c; va[c] = rz ? q.r + q.a : q.c; m += C.CLASS_COMBOS[c] * w[c]; mr += C.CLASS_COMBOS[c] * w[c] * vr[c]; }
+            if (ok && m > 0) { pv = mr / m < 0.01 && rz ? va : vr; if (rz && lvl === 0 && !a.allIn) pv = rsOpenSize(pv, a.to / bb, pv === va); }
+          }
+          if (!pv) { pv = rsGuess(st, h, seat, w, a, rz, lvl, callers, opener); special = true; }
+        }
+        var tot = 0; for (c = 0; c < 169; c++) tot += w[c] * pv[c] * C.CLASS_COMBOS[c];
+        if (tot > 0.5) for (c = 0; c < 169; c++) w[c] *= pv[c]; else { pv = rsGuess(st, h, seat, w, a, rz, lvl, callers, opener); for (c = 0; c < 169; c++) w[c] *= pv[c]; special = true; }
+      }
+      if (rz) { lvl++; callers = 0; if (lvl === 1) opener = a.seat; } else if (a.type === 'call' && lvl > 0) callers++;
+    }
+    if (!all && !special) return null;
+    if (!w) return null;
+    var mx = 0; for (c = 0; c < 169; c++) mx = Math.max(mx, w[c]);
+    if (!(mx > 0)) return null;
+    for (c = 0; c < 169; c++) w[c] /= mx;
+    return Float32Array.from(w);
+  }
+  function anyLimp(h, k) { for (var i = 0; i < k; i++) { var a = h.actions[i]; if (a.street === 0 && a.type === 'call' && a.raiseNum === 0) return true; } return false; }
+  function lastAggAllInAt(h, k) { for (var i = k - 1; i >= 0; i--) { var a = h.actions[i]; if (a.type === 'raise' || a.type === 'bet') return !!a.allIn; } return false; }
+  function maxOther(h, seat, k) { var m = 0; for (var i = 0; i < h.p.length; i++) if (i !== seat && h.p[i].inHand && !rsFolded(h, i, k)) m = Math.max(m, h.startStacks[i]); return m; }
+  function rsOpenSize(v, x) { // a bigger open is a tighter range: keep the top (2.5 / size)^openTight of the chart's opens
+    var sh = x > 2.6 ? Math.pow(2.5 / x, CONFIG.pfRS.openTight) : 1;
+    return sh < 1 ? R.topOf(v, sh, false) : v;
+  }
+  function rsGuess(st, h, seat, w, a, rz, lvl, callers, opener) { // multiplier on w for an action no chart node describes
+    var isBB = seat === h.bbSeat, isSB = seat === h.sbSeat, prior = w.map(function (x) { return x; }), f, out, c, tm = 0, to = 0;
+    for (c = 0; c < 169; c++) tm += prior[c] * C.CLASS_COMBOS[c]; tm /= 1326;
+    if (lvl === 0) { f = rz ? R.openPct(rsPB(h, seat), h.startStacks[seat] / st.bb) : 1; out = R.topOf(prior, Math.min(1, f / Math.max(1e-6, tm)), false); }
+    else if (rz) { f = lvl === 1 ? R.threeBetPct(isBB, opener >= 0 ? rsPB(h, opener) : 2) * (a.allIn ? 1.1 : 0.9) : 0.03; f = Math.max(f, lvl === 1 ? 0 : 0.25 * tm); out = R.topOf(prior, Math.min(1, f / Math.max(1e-6, tm)), true); }
+    else { // a flat: wide by price and position, premiums mostly re-raise
+      var need = (a.facing || 0) / Math.max(1, (a.pot || 0) + (a.facing || 0));
+      f = lvl === 1 ? R.defendPct(isBB, isSB, opener >= 0 ? rsPB(h, opener) : 2, a.to / st.bb) * (callers ? 1.15 : 1) : clamp(0.75 - 1.1 * need, 0.15, 0.6) * tm;
+      out = R.topOf(prior, Math.min(1, f / Math.max(1e-6, tm)), false);
+      var top = R.topOf(prior, Math.min(1, 0.035 / Math.max(1e-6, tm)), true);
+      for (c = 0; c < 169; c++) if (top[c] > 0 && lvl === 1) out[c] = Math.max(out[c], prior[c]) * 0.3;
+    }
+    var v = new Float64Array(169); for (c = 0; c < 169; c++) v[c] = prior[c] > 0 ? Math.min(1, out[c] / prior[c]) : 0;
+    return v;
+  }
+  var rsCache = {}, rsKeys = [];
+  /* the solution of the preflop decision at token `upto` (or at action index k of `seat` when the line has no tokens) */
+  function rsAt(st, toks, upto, ante, k, seat) {
+    var h = st.hand, bb = st.bb, N = h.p.length, i, s;
+    var idx = k !== undefined ? k : upto >= 0 && toks && upto < toks.length ? toks[upto].ai : h.actions.length;
+    if (seat === undefined) seat = idx < h.actions.length ? h.actions[idx].seat : h.toAct;
+    var ck = N + '|' + (st.ante || 0) / bb + '|' + (h.btn - h.bbSeat + N) % N + '|', rel = function (x) { return (x - h.bbSeat + N) % N; };
+    for (i = 0; i < N; i++) { s = (h.bbSeat + i) % N; ck += (h.p[s].inHand ? Math.round(10 * h.startStacks[s] / bb) : 'x') + ','; }
+    for (i = 0; i < idx; i++) if (rsVol(h.actions[i])) ck += h.actions[i].type[0] + rel(h.actions[i].seat) + (h.actions[i].type === 'raise' || h.actions[i].type === 'bet' ? Math.round(20 * h.actions[i].to / bb) : '');
+    if (rsCache[ck] !== undefined) return rsCache[ck];
+    // public state just before action idx
+    var bet = [], tot = [], fold = [], acted = [], vol = [], cur = bb, inc = bb, lvl = 0;
+    for (s = 0; s < N; s++) { bet.push(0); tot.push(0); fold.push(!h.p[s].inHand); acted.push(false); vol.push(false); }
+    for (i = 0; i < idx; i++) {
+      var a = h.actions[i]; if (a.seat < 0 || a.street !== 0) continue;
+      s = a.seat; tot[s] += a.add || 0; if (a.type !== 'ante') bet[s] += a.add || 0;
+      if (!rsVol(a)) continue;
+      acted[s] = true;
+      if (a.type === 'fold') fold[s] = true;
+      else if (a.type === 'raise' || a.type === 'bet') { inc = Math.max(inc, a.to - cur); cur = Math.max(cur, a.to); lvl++; vol[s] = true; for (var z = 0; z < N; z++) if (z !== s) acted[z] = false; }
+      else if (a.type === 'call') vol[s] = true;
+    }
+    var sp = { p: [], dead: 0, cur: cur / bb, level: lvl, lastInc: inc / bb, oop: CONFIG.pfRS.oop, me: -1, maxNodes: CONFIG.pfRS.maxNodes };
+    for (i = 1; i <= N; i++) {
+      s = (h.btn + i) % N; if (!h.p[s].inHand) continue;
+      if (fold[s]) { sp.dead += tot[s] / bb; continue; }
+      sp.dead += (tot[s] - bet[s]) / bb;
+      if (s === seat) sp.me = sp.p.length;
+      sp.p.push({ c: bet[s] / bb, S: (h.startStacks[s] - (tot[s] - bet[s])) / bb, acted: acted[s], vol: vol[s], bb: s === h.bbSeat, blind: s === h.bbSeat || s === h.sbSeat, pos: i, w: rsRange(st, s, idx, ante, s === seat && vol[s], true) });
+    }
+    var res = null;
+    if (sp.me >= 0 && sp.p.length >= 2) {
+      var cal = 0, lim = 0; sp.p.forEach(function (x, j) { if (j !== sp.me && Math.abs(x.c - sp.cur) < 1e-6 && x.vol) cal++; });
+      var blind = seat === h.bbSeat || seat === h.sbSeat;
+      sp.raiseTo = rnd5((lvl === 0 ? (blind ? 3.5 : 2.5) + cal : lvl === 1 ? (blind ? 3.7 : 3) * sp.cur + Math.max(0, cal - 1) * sp.cur : 2.2 * sp.cur) * bb) / bb;
+      sp.raiseTo = Math.max(sp.raiseTo, sp.cur + sp.lastInc);
+      var t0 = Date.now(), r = null; try { r = P.PreSolver.solve(sp); } catch (e) { r = null; if (P.EliteDiag) P.EliteDiag.rsErr = String(e); }
+      if (r) {
+        var A = r.acts.length, ti = r.acts.map(function (x) { return x.t; });
+        res = { sol: r, spec: sp, to: sp.raiseTo, ms: Date.now() - t0, hasR: ti.indexOf('r') >= 0, hasA: ti.indexOf('a') >= 0,
+          probs: function (c) { var o = { f: 0, c: 0, r: 0, a: 0 }; for (var j = 0; j < A; j++) o[ti[j]] = r.pr[c * A + j]; return o; },
+          ev: function (c) { var o = {}; for (var j = 0; j < A; j++) o[ti[j]] = r.ev[c * A + j]; return o; } };
+      }
+    }
+    if (rsKeys.length > 300) delete rsCache[rsKeys.shift()];
+    rsKeys.push(ck); rsCache[ck] = res;
+    return res;
+  }
   /* equilibrium preflop range of a seat implied by its actions (class weights), or null if off the tree */
-  function pfRangeOf(state, seat, effBB, ante) {
+  function pfRangeOf(state, seat, effBB, ante, own) { // own: Elite's own range (its re-solved decisions are looked up, not guessed)
+    if (rsOn()) { var wr = rsRange(state, seat, state.hand.actions.length, ante, own); if (wr) return wr; }
     var toks = pfHistory(state), w = new Float32Array(169), c, any = false;
     if (!toks) return null; // off the tree
     for (c = 0; c < 169; c++) w[c] = 1;
@@ -473,7 +641,7 @@
       for (var s = 0; s < h.p.length; s++) {
         if (!h.p[s].inHand || h.p[s].folded) { b.push(null); continue; }
         var effBB = effStackStart(st, s) / st.bb;
-        var w169 = s === game.seat ? pfRangeOf(st, s, effBB, ante) : pfBeliefRange(game, s, effBB, ante), w;
+        var w169 = s === game.seat ? pfRangeOf(st, s, effBB, ante, true) : pfBeliefRange(game, s, effBB, ante), w;
         var tw = tracker ? normMax(Float32Array.from(tracker.w[s])) : null;
         if (w169) {
           w = normMax(comboFromClass(w169));
@@ -1360,6 +1528,8 @@
     var hole = h.holes[seat], cls = C.classOf(hole[0], hole[1]), ante = st.ante > 0;
     var effBB = effStack(st, seat) / bb;
     var toks = pfHistory(st);
+    var rsY = rsOn() && L.toCall < L.stack && !lastAggAllIn(h) ? rsWhy(st, toks, toks ? toks.length : 0, seat, ante) : null; // (v3-preflop)
+    if (rsY) { var rsD = rsDecide(bot, game, rng, notes, L, cls, ante, rsY); if (rsD) return rsD; }
     if (!toks) { tag('pre:fallback:extra-seat-entered'); return null; } // too many early entrants to map onto the chart
     // a spare early seat (more dealt in than the chart has seats), first in: reads engine (fallback)
     if (toks.spare > 0 && !toks.entered && seat !== h.sbSeat && seat !== h.bbSeat) { notes.push('early seat outside the ' + toks.K + '-max chart'); tag('pre:fallback:early-seat'); return null; }
@@ -1409,6 +1579,20 @@
     else if (t === 'c') out.action = { type: L.toCall > 0 ? 'call' : 'check' };
     else if (t === 'a') out.action = { type: 'raise', to: L.maxTo };
     else out.action = { type: 'raise', to: legalTo(L, raiseSize(st, h, seat, toks, effBB, ante, game, bot)) };
+    return out;
+  }
+  function rsDecide(bot, game, rng, notes, L, cls, ante, why) { // (v3-preflop) a decision from the on-the-fly solve
+    var st = game.state, so = rsAt(st, null, -1, ante);
+    if (!so) return null;
+    var o = so.probs(cls), ks = ['f', 'c', 'r', 'a'].filter(function (t) { return t === 'f' ? L.toCall > 0 : t === 'c' ? true : L.canRaise; }), tot = 0, aggr = gearMods(bot).aggr;
+    o.r *= aggr * (1 + (bot.p.aggTilt || 0)); o.a *= aggr * (1 + 0.5 * (bot.p.aggTilt || 0));
+    ks.forEach(function (t) { tot += o[t] || 0; });
+    if (!(tot > 0)) return null;
+    var probs = ks.map(function (t) { return (o[t] || 0) / tot; }), t = ks[sample(probs, rng)], out = { probs: {}, cls: t };
+    ks.forEach(function (k, i) { out.probs[k === 'f' ? 'fold' : k === 'c' ? (L.toCall > 0 ? 'call' : 'check') : k === 'r' ? 'raise' : 'allin'] = probs[i]; });
+    out.action = t === 'f' ? { type: 'fold' } : t === 'c' ? { type: L.toCall > 0 ? 'call' : 'check' } : { type: 'raise', to: t === 'a' ? L.maxTo : legalTo(L, so.to * st.bb) };
+    tag('pre:solve:' + why.replace(/ /g, '-'));
+    notes.push('solved preflop on the fly (' + why + '): ' + so.spec.p.length + ' players, ' + so.sol.nodes + ' nodes, ' + so.sol.iters + ' it');
     return out;
   }
   function sbV5(st, h, seat, L, cls, pr, notes) {
@@ -2748,5 +2932,5 @@
     }
   }
 
-  P.Elite = { CONFIG: CONFIG, decide: decide, coachSpot: coachSpot, thinkPlan: thinkPlan, preAct: preAct, postAct: postAct, afterHand: afterHand, chart: chart, pfHistory: pfHistory, extraSeats: extraSeats, pfRangeOf: pfRangeOf, pfStrategyAt: pfStrategyAt, deepTree: deepTree, harmonic: harmonic, prof: prof , pfx: { delta: pfxDelta, Q: pfxQ, stat: pfxStat, record: pfxRecord, tilt: pfxTilt }};
+  P.Elite = { CONFIG: CONFIG, decide: decide, coachSpot: coachSpot, thinkPlan: thinkPlan, preAct: preAct, postAct: postAct, afterHand: afterHand, chart: chart, pfHistory: pfHistory, extraSeats: extraSeats, pfRangeOf: pfRangeOf, pfStrategyAt: pfStrategyAt, rsAt: rsAt, rsWhy: rsWhy, rsRange: rsRange, deepTree: deepTree, harmonic: harmonic, prof: prof , pfx: { delta: pfxDelta, Q: pfxQ, stat: pfxStat, record: pfxRecord, tilt: pfxTilt }};
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));
