@@ -129,7 +129,12 @@
     // being the observation likelihood ^ bbTurnTau (flatter = more bluffs believed). Beliefs themselves are not changed.
     // 0 = off. Flop, river, the SB and every other format are untouched.
     // turnPgSB: the same turn gadget when Elite is the SB facing the BB's turn bet (its turn folds: +2.0 +- 1.9 / +1.0 +- 1.7 bb, n.s.)
-    bbTurnPg: 0, bbTurnTau: 1, turnPgSB: false
+    bbTurnPg: 0, bbTurnTau: 1, turnPgSB: false,
+    // ---- v3-sizing (research/v3/sizing.md): postflop bet sizes and off-tree sizes, heads-up pots
+    // capExcess  bug fix: an opponent who covers Elite and bets more than Elite can call. The pot handed to the solver still held the
+    //            part of the bet that is always returned, so Elite saw far better odds than it had (100 pot, 500 behind, facing 2000:
+    //            20% folds instead of 45%). true = the bet counts only up to what Elite can match. Equal stacks: nothing changes.
+    capExcess: true
   };
 
   /* ------------------------------------------------------------------ preflop chart lookup */
@@ -1105,6 +1110,13 @@
   }
   function M() { return P.Model; }
 
+  /* v3-sizing (capExcess): the most either player of a heads-up pot can have matched on this street */
+  function effTo(st, two) { return CONFIG.capExcess ? Math.min(st.hand.p[two[0]].bet + st.seats[two[0]].stack, st.hand.p[two[1]].bet + st.seats[two[1]].stack) : Infinity; }
+  function capBets(spec) { // the unmatchable part of a bet is not in the pot: it goes back to the bettor
+    if (!CONFIG.capExcess) return;
+    var e = Math.min(spec.bets[0] + spec.stacks[0], spec.bets[1] + spec.stacks[1]);
+    for (var q = 0; q < 2; q++) if (spec.bets[q] > e) { spec.pot -= spec.bets[q] - e; spec.bets[q] = e; spec.stacks[q] = 0; }
+  }
   /* forceOwn: put the bot's real combo into the hand list even if the cut would drop it. Without it the solve
      depends only on public information (beliefs, stats, the bot's private seed), so it can also serve as this bot's
      observation of its own action; a forced solve is used for the decision only. */
@@ -1126,6 +1138,7 @@
       bb: st.bb, noRaise: !L.canRaise, rng: new P.RNG((game.botSeed ^ (h.id * 2654435761) ^ (h.actions.length * 97)) >>> 0),
       owner: game.seat // (M2 pondering, js/ai/compute.js: a pre-solved result is only ever handed to the bot that pondered it)
     };
+    capBets(spec);
     if (CONFIG.benchNoLead && h.street === 1 && me === 0 && L.toCall === 0 && !spec.checked && pfLastRaiser(h) === opp) spec.noRaise = true; // (experiment 4, bench only)
     if (lockFor && (!p2on() || P2.legacy)) spec.lock = { player: 1 - me, shift: foldShift(game.world(), lockFor, opp) }; // (p2.legacy: keep the global fold shift)
     var x3 = x2 && x2.p3;
@@ -1197,7 +1210,7 @@
     streetSnap(hb, h);
     var pend = { actor: actor, two: !!two, agg: action.type === 'raise' || action.type === 'bet' };
     if (two) {
-      var L = En.legal(st), extra = action.type === 'raise' ? [Math.min(action.to, L.maxTo)] : null, sol = null;
+      var L = En.legal(st), extra = action.type === 'raise' ? [Math.min(action.to, L.maxTo, effTo(st, two))] : null, sol = null;
       // our own action: the unforced decision solve we just ran is already a public-information solve of this node
       var last = actor === game.seat ? store(game.world()).lastSolve : null;
       if (last && last.handId === h.id && last.actionIndex === h.actions.length && last.actor === actor && last.sol && !last.sol.forced) sol = last.sol;
@@ -1205,7 +1218,7 @@
       if (sol) {
         var a = matchAction(sol, action, En.legal(st));
         if (a >= 0) pend.lik = actionLikelihood(sol, a, h.board);
-        if (a >= 0 && actor !== game.seat && action.type === 'raise' && SEARCH.safe !== 'off') pend.safe = safeInfo(sol, a, action, L, h, actor);
+        if (a >= 0 && actor !== game.seat && action.type === 'raise' && SEARCH.safe !== 'off') pend.safe = safeInfo(sol, a, action, L, h, actor, game);
         if (a >= 0 && actor !== game.seat && p2model() && !sol.empty) pend.p2 = p2Pre(game, sol, a, L, h, actor);
         if (a >= 0 && CONFIG.bbGift > 0 && !sol.empty && bbDeepOpp(game, actor)) pend.gift = giftOf(sol, a); // (turn-fix)
       }
@@ -1244,7 +1257,7 @@
   /* safe re-solving data for an observed bet/raise (action index a of the observation solve): the actor's prior range,
      and per combo the value (chips relative to the actor's node, per unit of compatible mass) of its best other root
      action - what the hand was guaranteed without taking this one. off = the size is not one of the tree's sizes. */
-  function safeInfo(sol, a, action, L, h, actor) {
+  function safeInfo(sol, a, action, L, h, actor, game) {
     var ev = evOf(sol), R = sol.tree.root, Hh = sol.H[R.p], alt = new Float64Array(NC), k, x, best;
     var bestH = new Float64Array(Hh.n);
     for (x = 0; x < Hh.n; x++) { best = -1e18; for (k = 0; k < R.acts.length; k++) if (k !== a && ev[k][x] > best) best = ev[k][x]; bestH[x] = best; }
@@ -1252,7 +1265,7 @@
     var sp = {}, q; for (q in sol.spec) sp[q] = sol.spec[q];
     sp.extraTo = null; sp.leaf = 'eq';
     var tos = P.Solver.buildTree(sp).root.acts.filter(function (A) { return A.kind !== 'fold' && A.kind !== 'check' && A.kind !== 'call'; }).map(function (A) { return A.to; });
-    var to = Math.min(action.to, L.maxTo), dmin = 1e18;
+    var two = hu(h), to = Math.min(action.to, L.maxTo, two ? effTo(game.state, two) : Infinity), dmin = 1e18;
     tos.forEach(function (t) { dmin = Math.min(dmin, Math.abs(t - to)); });
     return { seat: actor, prior: null, alt: alt, added: to - h.p[actor].bet, off: dmin > SEARCH.safeTol * L.pot, dist: dmin / Math.max(1, L.pot) };
   }
@@ -1276,6 +1289,7 @@
       maxHands: Math.round(CONFIG.maxHands * CONFIG.obsHandsFrac), resid: CONFIG.resid, flopRunouts: CONFIG.flopRunouts, bb: st.bb, noRaise: !L.canRaise, extraTo: extra, owner: game.seat,
       rng: new P.RNG((game.botSeed ^ (h.id * 2246822519) ^ (h.actions.length * 31)) >>> 0)
     };
+    capBets(spec);
     setLeaf(SEARCH.obsLeaf, spec, game);
     bbAggr(spec, game, actor, me, L);
     return P.Solver.solve(spec);
@@ -2600,7 +2614,7 @@
   }
   function coachPost(game, bot, action, L) {
     var st = game.state, h = st.hand, seat = game.seat, hole = h.holes[seat], combo = C.comboIndex(hole[0], hole[1]), two = hu(h);
-    var extra = action && action.type === 'raise' ? [Math.min(action.to, L.maxTo)] : null;
+    var extra = action && action.type === 'raise' ? [Math.min(action.to, L.maxTo, two ? effTo(st, two) : Infinity)] : null;
     if (two) {
       var bd = budget(game, 'decide', h.street);
       var sol = solveFor(game, seat, bd.iters, bd.ms, bot, true, { coach: { extraTo: extra } });

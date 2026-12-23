@@ -314,9 +314,9 @@
       }
       if (canRaise) {
         var tos = [], minTo = cur === 0 ? Math.max(bb, ROUND) : cur + Math.max(lastRaise, bb);
-        var list = cur === 0 ? sz.bet : sz.raise, jamMax = spec.jamMax !== undefined ? spec.jamMax : JAM_MAX;
+        var list = cur === 0 ? sz.bet : sz.raiseP || sz.raise, byPot = cur > 0 && !!sz.raiseP, jamMax = spec.jamMax !== undefined ? spec.jamMax : JAM_MAX;
         if (raises < MAX_RAISES || isRoot) list.forEach(function (f) {
-          var to = cur === 0 ? rnd(f * pot) : rnd(f * cur);
+          var to = cur === 0 ? rnd(f * pot) : byPot ? rnd(cur + f * (pot + toCall)) : rnd(f * cur); // (v3-sizing raiseP: raise by f x the pot after the call)
           to = Math.max(to, minTo);
           if (to >= 0.67 * capTo) to = capTo;                   // big relative to the stack: just shove
           tos.push(to);
@@ -354,7 +354,7 @@
     var H = this.H, self = this;
     // (every instance field is created here, in this order, so all solvers share one object shape; see TN)
     this.lock = null; this.alt = null; this.gp = -1; this.gmix = null; this.ms = 0; this.cancelled = false; this.stage = 0;
-    this.bufs = null;
+    this.bufs = null; this.pruned = false;
     this.same = [new Int16Array(H[0].n), new Int16Array(H[1].n)];
     for (var q = 0; q < 2; q++) for (var h = 0; h < H[q].n; h++) this.same[q][h] = H[1 - q].pos[H[q].combo[h]];
     this.tree = buildTree(spec);
@@ -793,12 +793,43 @@
     return v;
   };
 
+  /* v3-sizing: spec.prune = {at, keep, tol}. The root starts with a wide size menu; after `at` iterations only up to `keep`
+     bet/raise sizes stay (sizes in spec.extraTo always), so the rest of the budget is spent on the sizes that suit this
+     spot. The set is picked greedily: each step adds the size that raises the range's value (every hand playing its best kept
+     action against the current average responses) the most, until the gain is below tol x pot. Regrets and averages carry over. */
+  Solver.prototype.pruneRoot = function () {
+    var pr = this.spec.prune, R = this.tree.root, A = R.acts.length, n = this.H[R.p].n, w = this.H[R.p].w, a, h, x;
+    this.pruned = true;
+    if (R.fixed) return;
+    var ex = this.spec.extraTo || [], sized = [], keep = [];
+    for (a = 0; a < A; a++) { var k = R.acts[a].kind; if (k === 'fold' || k === 'check' || k === 'call' || ex.indexOf(R.acts[a].to) >= 0) keep.push(a); else sized.push(a); }
+    if (sized.length <= 1) return;
+    var i = R.p, rO = this.rootReach(1 - i), cm = this.compat(i, rO), pot = this.potCommon + this.spec.bets[0] + this.spec.bets[1], tol = (pr.tol || 0) * pot, V = [], cur = new Float64Array(n).fill(-1e18), W = 0;
+    for (h = 0; h < n; h++) W += w[h] * cm[h];
+    for (a = 0; a < A; a++) V.push(this.ev(R.kids[a], i, rO));
+    keep.forEach(function (q) { for (h = 0; h < n; h++) if (V[q][h] > cur[h]) cur[h] = V[q][h]; });
+    for (var step = 0; step < pr.keep && sized.length; step++) {
+      var bg = -1, bx = -1;
+      for (x = 0; x < sized.length; x++) { var g = 0, v = V[sized[x]]; for (h = 0; h < n; h++) if (v[h] > cur[h]) g += w[h] * (v[h] - cur[h]); if (g > bg) { bg = g; bx = x; } }
+      if (step > 0 && bg < tol * W) break;
+      var q2 = sized.splice(bx, 1)[0]; keep.push(q2);
+      for (h = 0; h < n; h++) if (V[q2][h] > cur[h]) cur[h] = V[q2][h];
+    }
+    if (keep.length === A) return;
+    keep.sort(function (p, q) { return p - q; });
+    var B = keep.length, reg = new Float32Array(n * B), sum = new Float32Array(n * B);
+    for (h = 0; h < n; h++) for (a = 0; a < B; a++) { reg[h * B + a] = R.reg[h * A + keep[a]]; sum[h * B + a] = R.sum[h * A + keep[a]]; }
+    R.reg = reg; R.sum = sum; R.acts = keep.map(function (p) { return R.acts[p]; }); R.kids = keep.map(function (p) { return R.kids[p]; });
+    R.bx = null; R.bv = null; R.bs = null;
+  };
+
   /* anytime run: iterations accumulate across calls; stops at `iters`, after msBudget ms, or when spec.cancel() */
   Solver.prototype.run = function (iters, msBudget, cancel) {
     var t0 = Date.now(), H = this.H, top = this.tree.top, stop = cancel || this.spec.cancel;
     for (var it = 0; it < iters; it++) {
       this.t++;
       for (var i = 0; i < 2; i++) this.cfr(top, i, H[i].w, H[1 - i].w);
+      if (this.spec.prune && !this.pruned && this.t >= this.spec.prune.at) this.pruneRoot();
       if (msBudget && it >= 8 && Date.now() - t0 > msBudget) { it++; break; }
       if (stop && stop()) { it++; this.cancelled = true; break; }
     }
