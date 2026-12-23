@@ -22,8 +22,9 @@ function rootCost(s, acts) { return cost(s); }
 function mass(s) { var cm = s.compat(0, s.H[1].w), m = 0; for (var h = 0; h < s.H[0].n; h++) m += s.H[0].w[h] * cm[h]; return m; }
 function tot(s, i) { var b = s.br(s.tree.top, i, s.H[1 - i].w), v = 0; for (var h = 0; h < s.H[i].n; h++) v += s.H[i].w[h] * b[h]; return v; }
 function value(s, hero, m) { var pot = s.potCommon + s.spec.bets[0] + s.spec.bets[1], hi = tot(s, hero) / m, lo = pot - tot(s, 1 - hero) / m; return [(lo + hi) / 2, hi - lo]; }
-function save(s) { var o = []; S.eachNode(s.tree.top, function (n) { if (n.reg) o.push(Float32Array.from(n.reg)); }); return o; }
-function restore(s, o) { var i = 0; S.eachNode(s.tree.top, function (n) { if (n.reg) { n.reg.set(o[i++]); n.sum.fill(0); } }); s.t = 15; }
+// warm start: regrets of the free solve; its averages stay with a tiny weight, so nodes the warm-started play never visits keep a sane strategy
+function save(s) { var o = []; S.eachNode(s.tree.top, function (n) { if (n.reg) { var u = Float32Array.from(n.sum), i; for (i = 0; i < u.length; i++) u[i] *= 1e-4; o.push(Float32Array.from(n.reg), u); } }); return o; }
+function restore(s, o) { var i = 0; S.eachNode(s.tree.top, function (n) { if (n.reg) { n.reg.set(o[i++]); n.sum.set(o[i++]); } }); s.t = 15; }
 var lines = read(A['in']).split('\n'), k = -1, done = 0;
 for (var li = 0; li < lines.length && done < MAX; li++) {
   if (lines[li][0] !== '{') continue; var o = JSON.parse(lines[li]); if (TY.indexOf(o.ty) < 0) continue;

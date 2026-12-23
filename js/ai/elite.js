@@ -134,7 +134,13 @@
     // capExcess  bug fix: an opponent who covers Elite and bets more than Elite can call. The pot handed to the solver still held the
     //            part of the bet that is always returned, so Elite saw far better odds than it had (100 pot, 500 behind, facing 2000:
     //            20% folds instead of 45%). true = the bet counts only up to what Elite can match. Equal stacks: nothing changes.
-    capExcess: true
+    capExcess: true,
+    // raisePot   raise sizes of every heads-up postflop tree as fractions of the pot after the call (the way GTO Wizard's raise menu works)
+    //            instead of 3x the bet. 3x suits bets near 1/2 pot only: against a 10% pot bet it raised to 30% pot, so tiny bets were
+    //            nearly free. null = 3x the bet (the old tree). Read by sizeMenus().
+    raisePot: null,
+    // sizeMenu   the root bet menus of Elite's own decisions: null = the tree sizes for everything (the old behaviour); see sizeMenus().
+    sizeMenu: null
   };
 
   /* ------------------------------------------------------------------ preflop chart lookup */
@@ -1025,8 +1031,26 @@
     var Z = P.Solver.SIZES, sz = h.street === 1 ? CONFIG.sbFlopSizes : h.street === 2 ? CONFIG.sbTurnSizes : CONFIG.sbRivSizes;
     if (sz) spec.rootSizes = { bet: [].concat(sz), raise: Z[h.street].raise };
   }
+  /* v3-sizing: bet and raise menus of a heads-up solve (decision and observation solves alike; root options set later by bbAggr /
+     sbAggr / ownSizes win). CONFIG.raisePot = pot-fraction raises everywhere in the tree. CONFIG.sizeMenu = {street: {o: menu, x: menu,
+     f: menu}} for a root where the actor is first to act / was checked to / faces a bet; menu = {bet: [...], raiseP: [...], prune: {at, keep, tol}}.
+     prune: solve a wide menu briefly, keep the sizes that suit the spot (Solver.pruneRoot). */
+  function sizeMenus(spec) {
+    var Z = P.Solver.SIZES, RP = CONFIG.raisePot, st = spec.board.length - 2, k;
+    if (RP) {
+      var by = spec.sizesBy || {}, o = {};
+      for (k = 1; k <= 3; k++) { var b = by[k] || Z[k]; o[k] = { bet: b.bet, raise: b.raise, raiseP: b.raiseP || [].concat(RP) }; }
+      spec.sizesBy = o;
+    }
+    var M = CONFIG.sizeMenu && CONFIG.sizeMenu[st], m = M && M[spec.bets[0] !== spec.bets[1] ? 'f' : spec.toAct === 1 ? 'x' : 'o'];
+    if (!m) return;
+    var t = (spec.sizesBy && spec.sizesBy[st]) || Z[st];
+    spec.rootSizes = { bet: m.bet || t.bet, raise: t.raise, raiseP: m.raiseP || t.raiseP };
+    if (m.prune) spec.prune = m.prune;
+  }
   function setLeaf(mode, spec, game) {
     deepTree(spec, game);
+    sizeMenus(spec);
     spec.leaf = leafFor(mode, spec); if (spec.leaf === 'eq' && mode === 'k4' && spec.msBudget) spec.msBudget /= SEARCH.msMul;
     if (mode === 'k4' && (spec.board.length === 3 ? spec.leaf === 'k4' || SEARCH.bpFlop : spec.board.length === 4 && SEARCH.bpTurn) && bpGate(game)) spec.leaf = 'bp'; // (M1)
   }

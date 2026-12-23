@@ -321,7 +321,8 @@
           if (to >= 0.67 * capTo) to = capTo;                   // big relative to the stack: just shove
           tos.push(to);
         });
-        if (capTo - cur <= jamMax * (pot + toCall)) tos.push(capTo); // all-in only at a sensible stack-to-pot ratio
+        if (cur === 0 && spec.jamBet !== undefined ? capTo <= spec.jamBet * pot : capTo - cur <= jamMax * (pot + toCall)) tos.push(capTo); // all-in only at a sensible stack-to-pot ratio (v3-sizing jamBet: a separate limit for first bets)
+        if (spec.extraAt && raises === (spec.raises || 0) + 1 && X.street === street0 && cur === spec.extraAt.to && (checked === !!spec.checked)) spec.extraAt.tos.forEach(function (t) { if (t > cur && t <= capTo) tos.push(t); }); // (bench only, sim/bench/diag/offsize.js)
         if (spec.extraTo && isRoot) spec.extraTo.forEach(function (t) { if (t > cur && t <= capTo) tos.push(t); });
         var seen = {};
         tos.forEach(function (to) {
