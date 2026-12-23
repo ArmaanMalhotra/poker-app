@@ -1,0 +1,71 @@
+/* v3 bug hunt regressions (research/v3/bughunt.md): jsc sim/test_bughunt.js
+   Each check shows the old behaviour with its CONFIG switch off and the fixed one with it on. */
+load('sim/bench/diag/bh_lib.js');
+var P = BH.P, CFG = P.Elite.CONFIG, fails = 0;
+P.EliteBench = { iterCap: true, capScale: 0.25 };
+function ok(c, msg) { if (!c) { fails++; print('FAIL ' + msg); } else print('ok   ' + msg); }
+function run(o, conf) { var q = {}; for (var k in o) q[k] = o[k]; q.conf = conf || {}; return BH.spot(q); }
+function p(r, k) { return +(r.probs[k] || 0); }
+function pct(x) { return Math.round(100 * x) + '%'; }
+function rz(r) { return p(r, 'raise') + p(r, 'allin'); }
+function all(d) { return { LJ: d, HJ: d, CO: d, BTN: d, SB: d, BB: d }; }
+var o, a, b;
+
+// bhExcess: a 14bb player facing a covering 100bb river jam plays as against a 15bb jam
+o = { n: 3, stacks: { BTN: 14, SB: 100, BB: 100 }, hero: 'BTN', hole: 'ThTd', board: 'Ks8d4c3s2h', line: [['BTN', 2.2], ['SB', 'f'], ['BB', 'c'], ['BB', 'c'], ['BTN', 'c'], ['BB', 'c'], ['BTN', 'c'], ['BB', 'a']] };
+a = run(o, { bhExcess: false }); b = run(o);
+ok(p(b, 'call') > 0.9 && p(a, 'call') < 0.9, 'bhExcess: TT calls the covering river jam (' + pct(p(a, 'call')) + ' -> ' + pct(p(b, 'call')) + ')');
+o.hole = 'QhJh'; b = run(o); ok(b.pFold > 0.95, 'bhExcess: QJ high folds to it (' + pct(b.pFold) + ')');
+
+// bhJamDepth: a 20bb jam is a 20bb spot even with a 100bb player behind
+o = { n: 6, stacks: { BTN: 20 }, hero: 'SB', hole: 'AhJh', line: [['LJ', 'f'], ['HJ', 'f'], ['CO', 'f'], ['BTN', 'a']] };
+a = run(o, { bhJamDepth: false }); b = run(o); o.stacks = all(20); var c = run(o);
+ok(Math.abs(p(b, 'call') - p(c, 'call')) < 0.1 && p(a, 'call') < p(b, 'call'), 'bhJamDepth: AJs vs a 20bb jam ' + pct(p(a, 'call')) + ' -> ' + pct(p(b, 'call')) + ', all 20bb deep ' + pct(p(c, 'call')));
+
+// bhEffRaise: 100bb raising to 20bb into two 20bb blinds is an all-in, not an open
+o = { n: 6, stacks: { SB: 20, BB: 20 }, hero: 'BB', hole: 'KhTd', line: [['LJ', 'f'], ['HJ', 'f'], ['CO', 'f'], ['BTN', 20], ['SB', 'f']] };
+a = run(o, { bhEffRaise: false }); b = run(o); o.line[3][1] = 'a'; c = run(o);
+ok(p(a, 'call') > 0.9 && Math.abs(p(b, 'call') - p(c, 'call')) < 0.05, 'bhEffRaise: KTo vs a raise for its whole stack ' + pct(p(a, 'call')) + ' -> ' + pct(p(b, 'call')) + ' (vs the jam ' + pct(p(c, 'call')) + ')');
+
+// bhLimpFold: a limper folding to the 3-bet leaves the line on the chart
+o = { n: 6, stacks: all(30), hero: 'CO', hole: 'QhQd', line: [['LJ', 'c'], ['HJ', 'f'], ['CO', 4.5], ['BTN', 'f'], ['SB', 'f'], ['BB', 13], ['LJ', 'f']] };
+a = run(o, { bhLimpFold: false, bhCallers: false }); b = run(o);
+ok(/fallback/.test(a.path) && !/fallback/.test(b.path), 'bhLimpFold: ' + a.path + ' -> ' + b.path);
+
+// bhJamCallers: aces do not fold to a jam and two callers; trash does
+o = { n: 6, stacks: all(12), hero: 'BB', hole: 'AhAd', line: [['LJ', 'f'], ['HJ', 'f'], ['CO', 'a'], ['BTN', 'c'], ['SB', 'c']] };
+a = run(o, { bhJamCallers: false }); b = run(o);
+ok(a.pFold > 0.99 && p(b, 'call') > 0.98, 'bhJamCallers: AA over a jam and two calls ' + pct(p(a, 'call')) + ' -> ' + pct(p(b, 'call')));
+o.hole = '7h2d'; b = run(o); ok(b.pFold > 0.95, 'bhJamCallers: 72o folds (' + pct(b.pFold) + ')');
+
+// bhEarlySeat: first in from the 10th seat
+[['QhQd', 25], ['AhAd', 25], ['QhQd', 50]].forEach(function (x) {
+  function first(conf, hole) {
+    return BH.withConf(conf, function () {
+      var g = new P.Game({ mode: 'sim', seed: 11, humanSeat: -1, tiers: Array(10).fill('elite'), archs: Array(10).fill('machine'), sb: 25, bb: 50, startStack: x[1] * 50 });
+      g.startHand(); var s = g.toAct(); g.state.hand.holes[s] = BH.cards(hole); return g.decideBot().meta;
+    });
+  }
+  a = first({ bhEarlySeat: false }, x[0]); b = first({}, x[0]);
+  ok((a.probs.fold || 0) > 0.5 && (b.probs.fold || 0) < 0.02, 'bhEarlySeat: 10-handed first in ' + x[0] + ' ' + x[1] + 'bb folds ' + pct(a.probs.fold || 0) + ' -> ' + pct(b.probs.fold || 0));
+  b = first({}, '9h4d'); ok((b.probs.fold || 0) > 0.95, 'bhEarlySeat: 94o folds');
+});
+
+// bhCallers: raise + two cold callers / 3-bet + cold call
+o = { n: 6, stacks: all(100), hero: 'CO', hole: '7h6h', line: [['LJ', 'f'], ['HJ', 'f'], ['CO', 2.2], ['BTN', 7], ['SB', 'c'], ['BB', 'f']] };
+a = run(o, { bhCallers: false }); b = run(o);
+ok(rz(a) > 0.9 && rz(b) < 0.3, 'bhCallers: 76s re-raises a 3-bet and a cold call ' + pct(rz(a)) + ' -> ' + pct(rz(b)));
+o.hole = 'AhAd'; b = run(o); ok(rz(b) > 0.8, 'bhCallers: AA still re-raises (' + pct(rz(b)) + ')');
+o = { n: 6, stacks: all(100), hero: 'BB', hole: '5h5d', line: [['LJ', 'f'], ['HJ', 'f'], ['CO', 2.2], ['BTN', 'c'], ['SB', 'c']] };
+a = run(o, { bhCallers: false }); b = run(o);
+ok(rz(a) > 0.9 && p(b, 'call') > 0.6 && b.pFold < 0.05, 'bhCallers: 55 in the BB vs an open and two callers raises ' + pct(rz(a)) + ' -> ' + pct(rz(b)) + ', calls ' + pct(p(b, 'call')));
+o.hole = '7h2d'; b = run(o); ok(b.pFold > 0.6, 'bhCallers: 72o folds (' + pct(b.pFold) + ')');
+
+// bhUneven3: a 12bb bet with a 5bb player in the pot is a 12bb call
+o = { n: 6, stacks: { SB: 7.5, BB: 42.5, BTN: 42.5, CO: 42.5, HJ: 42.5, LJ: 42.5 }, hero: 'BTN', hole: 'ThTd', board: 'Ks8d4c', line: [['LJ', 'f'], ['HJ', 'f'], ['CO', 'f'], ['BTN', 2.5], ['SB', 'c'], ['BB', 'c'], ['SB', 'c'], ['BB', 12]] };
+a = run(o, { bhUneven3: 0 }); b = run(o);
+ok(a.path === 'post:solver3' && b.path === 'post:solverN' && b.pFold > a.pFold + 0.2, 'bhUneven3: TT facing 12bb with a 5bb player in folds ' + pct(a.pFold) + ' -> ' + pct(b.pFold));
+o.stacks.SB = 42.5; b = run(o); ok(b.path === 'post:solver3', 'bhUneven3: even stacks keep the 3-way solver');
+
+print(fails ? fails + ' FAILURES' : 'bughunt: all ok');
+if (fails) quit(1);

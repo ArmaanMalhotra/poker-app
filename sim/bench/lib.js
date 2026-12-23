@@ -169,6 +169,8 @@ var BENCH = (function () {
   function prepHand(g, btn, depth, dealSeed) {
     var st = g.state, N = st.seats.length;
     for (var s = 0; s < N; s++) { st.seats[s].stack = depth * st.bb; st.seats[s].busted = false; st.seats[s].place = 0; }
+    // uneven=<lo>-<hi> (v3-bughunt): each seat of each deal starts with its own log-uniform stack in [lo, hi] bb (the same in every rotation)
+    if (args.uneven) { var ur = args.uneven.split('-').map(Number); for (s = 0; s < N; s++) st.seats[s].stack = Math.max(1, Math.round(st.bb * ur[0] * Math.pow(ur[1] / ur[0], mix(mix(dealSeed >>> 0, 0x57ac), s) / 4294967296))); }
     if (N === 2) { st.bbPos = btn; } // engine: bb = next(bbPos), sb = btn = next(bb)
     else { st.sbPos = btn; st.bbPos = (btn + 1) % N; } // engine: btn = prevSB, sb = prevBB, bb = next(prevBB)
     st.rng = dealSeed >>> 0 || 1;
