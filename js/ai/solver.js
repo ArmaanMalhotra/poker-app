@@ -72,7 +72,43 @@
      belief mass at bucket resolution; card removal of a bucket is approximated by its representative's cards.
      H.map[k] = the solved hand that plays combo k (itself, or its bucket's representative; -1 = not in the range).
      H.pos[k] = the hand that is literally combo k (-1 if k is not itself in the list). */
-  function buildHands(range, dead, must, maxHands, resid, str) {
+  /* suit-twin key of a combo on a board: its class and, per card, how many board cards share its suit (0 and 1 merged where neither can
+     make a flush any more: from the turn on; below 3 on the river). Same key = strategically the same hand but for blockers. */
+  function twinKeys(board) {
+    var ct = [0, 0, 0, 0], nb = board.length; board.forEach(function (c) { ct[c & 3]++; });
+    function mg(n) { return nb === 5 ? (n < 3 ? 0 : n) : nb === 4 && n < 2 ? 0 : n; }
+    return function (k) {
+      var a = CA[k], b = CB[k], x = mg(ct[a & 3]), y = mg(ct[b & 3]), t;
+      if (a >> 2 < b >> 2 || a >> 2 === b >> 2 && x < y) { t = x; x = y; y = t; }
+      return P.Cards.COMBO_CLASS[k] * 64 + x * 8 + y;
+    };
+  }
+  /* (v3 twin lists, spec.twin) the cut to maxHands merges suit-twins first. The old cut keeps the heaviest combos, and in a real range most
+     combos tie at full weight, so which ones survived was decided by card number: low cards stayed, A-K went into a strength bucket.
+     Here every key keeps a representative; spare places go to splitting the heaviest groups; only if there are more keys than places do
+     the lightest groups share strength buckets as before. */
+  function twinCut(idx, range, must, maxHands, resid, str, board) {
+    var key = twinKeys(board), G = {}, L = [], k, i;
+    idx.forEach(function (c) { var q = key(c), g = G[q]; if (!g) L.push(g = G[q] = { m: [], mass: 0 }); g.m.push(c); g.mass += range[c]; });
+    var own = -1; if (must >= 0) L.forEach(function (g, j) { if (g.m.indexOf(must) >= 0) own = j; });
+    if (own >= 0) { var go = L[own]; go.m.splice(go.m.indexOf(must), 1); go.mass -= range[must]; if (!go.m.length) L.splice(own, 1); L.push({ m: [must], mass: range[must], own: true }); }
+    L.forEach(function (g) { g.m.sort(function (a, b) { return range[b] - range[a] || a - b; }); g.n = 1; });
+    L.sort(function (a, b) { return (b.own ? 1 : 0) - (a.own ? 1 : 0) || b.mass - a.mass || a.m[0] - b.m[0]; });
+    var R = L.length > maxHands ? Math.min(resid || 0, maxHands >> 1) : 0, tail = L.slice(maxHands - R), out = [];
+    L.length = Math.min(L.length, maxHands - R);
+    for (i = maxHands - R - L.length; i > 0; i--) { // the group whose representatives carry the most weight each gets another one
+      var b = null; L.forEach(function (g) { if (g.n < g.m.length && (!b || g.mass / g.n > b.mass / b.n)) b = g; });
+      if (!b) break; b.n++;
+    }
+    L.forEach(function (g) { for (i = 0; i < g.n; i++) out.push({ rep: g.m[i], mass: 0, members: [] }); var o = out.length - g.n; g.m.forEach(function (c, j) { var e = out[o + j % g.n]; e.members.push(c); e.mass += range[c]; }); });
+    if (tail.length && R) {
+      var T = []; tail.forEach(function (g) { g.m.forEach(function (c) { T.push(c); }); }); T.sort(function (a, b) { return str[a] - str[b] || a - b; });
+      var tot = 0, cum = 0, g = null; T.forEach(function (c) { tot += range[c]; });
+      T.forEach(function (c) { var gi = Math.min(R - 1, Math.floor(cum / tot * R)); if (!g || g.gi !== gi) out.push(g = { gi: gi, rep: c, mass: 0, members: [] }); g.mass += range[c]; g.members.push(c); if (range[c] > range[g.rep]) g.rep = c; cum += range[c]; });
+    }
+    return out;
+  }
+  function buildHands(range, dead, must, maxHands, resid, str, board) {
     var idx = [], k, i;
     for (k = 0; k < NC; k++) {
       if (dead[CA[k]] || dead[CB[k]]) continue;
@@ -80,7 +116,8 @@
       if (w > 1e-6 || k === must) idx.push(k);
     }
     var groups = null; // [{rep, mass, members}]
-    if (maxHands && idx.length > maxHands) {
+    if (maxHands && idx.length > maxHands && board && range) { groups = twinCut(idx, range, must, maxHands, resid, str, board); idx = groups.map(function (g) { return g.rep; }); }
+    else if (maxHands && idx.length > maxHands) {
       idx.sort(function (a, b) { return (range[b] + (b === must ? 1e9 : 0)) - (range[a] + (a === must ? 1e9 : 0)) || a - b; });
       var R = resid && str ? Math.min(resid, maxHands >> 1) : 0, keepN = maxHands - R;
       var tail = idx.slice(keepN);
@@ -407,7 +444,7 @@
     spec.board.forEach(function (c) { dead[c] = 1; });
     var must = spec.must || [-1, -1];
     var str = spec.resid ? P.Equity.comboStrengths(spec.board).str : null;
-    this.H = [buildHands(spec.ranges[0], dead, must[0], spec.maxHands, spec.resid, str), buildHands(spec.ranges[1], dead, must[1], spec.maxHands, spec.resid, str)];
+    this.H = [buildHands(spec.ranges[0], dead, must[0], spec.maxHands, spec.resid, str, spec.twin && spec.board), buildHands(spec.ranges[1], dead, must[1], spec.maxHands, spec.resid, str, spec.twin && spec.board)];
     var H = this.H, self = this;
     // (every instance field is created here, in this order, so all solvers share one object shape; see TN)
     this.lock = null; this.alt = null; this.gp = -1; this.gmix = null; this.ms = 0; this.cancelled = false; this.stage = 0;
@@ -1523,7 +1560,7 @@
     var dead = new Uint8Array(52), q, j, h, self = this;
     spec.board.forEach(function (c) { dead[c] = 1; });
     var must = spec.must || [-1, -1, -1], str = spec.resid ? P.Equity.comboStrengths(spec.board).str : null;
-    this.H = [0, 1, 2].map(function (k) { return buildHands(spec.ranges[k], dead, must[k], spec.maxHands, spec.resid, str); });
+    this.H = [0, 1, 2].map(function (k) { return buildHands(spec.ranges[k], dead, must[k], spec.maxHands, spec.resid, str, spec.twin && spec.board); });
     var H = this.H;
     this.same = [0, 1, 2].map(function (i) { return [0, 1, 2].map(function (k) { if (k === i) return null; var s = new Int16Array(H[i].n); for (var hh = 0; hh < H[i].n; hh++) s[hh] = H[k].pos[H[i].combo[hh]]; return s; }); });
     this.tree = buildTree3(spec);
@@ -1888,7 +1925,7 @@
     var must = spec.must || [], str = spec.resid ? P.Equity.comboStrengths(spec.board).str : null;
     this.N = N; this.nway = true;
     var H = this.H = [];
-    for (k = 0; k < N; k++) H.push(buildHands(spec.ranges[k], dead, must[k] >= 0 ? must[k] : -1, spec.maxHands, spec.resid, str));
+    for (k = 0; k < N; k++) H.push(buildHands(spec.ranges[k], dead, must[k] >= 0 ? must[k] : -1, spec.maxHands, spec.resid, str, spec.twin && spec.board));
     this.same = [];
     for (i = 0; i < N; i++) { var row = []; for (k = 0; k < N; k++) { if (k === i) { row.push(null); continue; } var sm = new Int16Array(H[i].n); for (var hh = 0; hh < H[i].n; hh++) sm[hh] = H[k].pos[H[i].combo[hh]]; row.push(sm); } this.same.push(row); }
     this.tree = buildTreeN(spec);
@@ -2044,7 +2081,29 @@
     return h;
   }
 
-  P.Solver = { solve: solve, Solver: Solver, utilAt: utilAt, regMatch: regMatch, SIZES: SIZES, CONT: CONT, JAM_MAX: JAM_MAX, buildTree: buildTree, buildRunouts: buildRunouts, eachNode: eachNode, search: search, FIT: FIT,
+  /* A hand that is not in a solve's list almost always has a suit-twin there: the same two ranks, each card's suit with the same number
+     of board cards in it (Ad Kc for Ac Kd). twinPos returns the closest one's position in H, or -1. level 0 = the same board ranks in
+     those suits too (a true isomorphism but for what the ranges block), 1 = the same counts, 2 = counts that no longer matter merged
+     (offsuit hands with 0 / 1 suited board cards; on the turn also suited ones; on the river anything below a 3-flush).
+     Playing the twin's strategy from a finished solve is much closer than a second, unfinished solve (research/v3/twin.md). */
+  function twinPos(H, combo, board, maxLevel) {
+    if (!H || !H.pos || combo < 0) return -1;
+    if (H.pos[combo] >= 0) return H.pos[combo];
+    var C = P.Cards, cls = C.COMBO_CLASS[combo], nb = board.length, sg = [0, 0, 0, 0], ct = [0, 0, 0, 0], i, best = -1, bs = -1, S = C.CLASS_SUITED[cls];
+    for (i = 0; i < nb; i++) { sg[board[i] & 3] |= 1 << (board[i] >> 2); ct[board[i] & 3]++; }
+    function mg(n) { return nb === 5 ? (n < 3 ? 0 : n) : n < 2 && (nb === 4 || !S) ? 0 : n; }
+    function hl(k) { var a = C.COMBO_A[k], b = C.COMBO_B[k]; return a >> 2 > b >> 2 || a >> 2 === b >> 2 && ct[a & 3] * 8192 + sg[a & 3] >= ct[b & 3] * 8192 + sg[b & 3] ? [a & 3, b & 3] : [b & 3, a & 3]; }
+    var me = hl(combo), ml = maxLevel === undefined ? 2 : maxLevel;
+    for (i = 0; i < H.n; i++) {
+      var k = H.combo[i]; if (C.COMBO_CLASS[k] !== cls) continue;
+      var o = hl(k), L = sg[o[0]] === sg[me[0]] && sg[o[1]] === sg[me[1]] ? 0 : ct[o[0]] === ct[me[0]] && ct[o[1]] === ct[me[1]] ? 1 : mg(ct[o[0]]) === mg(ct[me[0]]) && mg(ct[o[1]]) === mg(ct[me[1]]) ? 2 : 3;
+      if (L > ml || L > 2) continue;
+      var sc = (3 - L) * 1e6 + Math.min(1e5, H.w[i]); if (sc > bs) { bs = sc; best = i; }
+    }
+    return best;
+  }
+
+  P.Solver = { twinPos: twinPos, solve: solve, Solver: Solver, utilAt: utilAt, regMatch: regMatch, SIZES: SIZES, CONT: CONT, JAM_MAX: JAM_MAX, buildTree: buildTree, buildRunouts: buildRunouts, eachNode: eachNode, search: search, FIT: FIT,
     wasmReady: wasmReady, WASM: WZ, solve3: solve3, Solver3: Solver3, SIZES3: SIZES3, CONT3: CONT3, buildTree3: buildTree3,
     SolverN: SolverN, buildTreeN: buildTreeN };
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));
