@@ -31,7 +31,7 @@ var BENCH = (function () {
   'use strict';
   var FILES = ['js/core/rng.js', 'js/core/cards.js', 'js/core/evaluator.js', 'js/core/equity.js', 'js/core/engine.js', 'js/tourney.js', 'js/ai/preflop_data.js',
     'js/ai/ranges.js', 'js/ai/opponentModel.js', 'js/ai/psyche.js', 'js/ai/tourneyPsyche.js', 'js/ai/archetypes.js', 'js/ai/leaks.js', 'js/ai/timing.js',
-    'js/ai/chat.js', 'js/ai/brain.js', 'js/ai/solver.js', 'js/ai/elite_preflop.js', 'js/ai/elite.js', 'js/game.js'];
+    'js/ai/chat.js', 'js/ai/brain.js', 'js/ai/solver.js', 'js/ai/elite_preflop.js', 'js/ai/icmpf.js', 'js/ai/elite.js', 'js/game.js'];
   var P = null;
   var args = {};
   if (globalThis.arguments) Array.prototype.slice.call(globalThis.arguments).forEach(function (a) { var kv = String(a).split('='); args[kv[0]] = kv.length > 1 ? kv.slice(1).join('=') : '1'; });
@@ -41,7 +41,7 @@ var BENCH = (function () {
   function loadAll() {
     if (P) return P;
     var root = args.jsroot ? String(args.jsroot).replace(/\/$/, '') : null;
-    FILES.forEach(function (f) { load(root ? root + f.slice(2) : f); });
+    FILES.forEach(function (f) { if (root && /icmpf/.test(f)) { try { load(root + f.slice(2)); } catch (e) { /* older trees have no tournament solver */ } return; } load(root ? root + f.slice(2) : f); });
     P = globalThis.Poker;
     return P;
   }

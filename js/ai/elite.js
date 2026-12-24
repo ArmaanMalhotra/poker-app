@@ -181,6 +181,18 @@
   CONFIG.bhExcess = true; CONFIG.bhJamDepth = true; CONFIG.bhEffRaise = true; CONFIG.bhLimpFold = true; CONFIG.bhNoRaise = true;
 
   /* ------------------------------------------------------------------ preflop chart lookup */
+  /* ---- v3-icm: tournament equity (research/v3/icm.md). Only read when the table is a tournament (state.tour).
+     pf        preflop from the hand's own equilibrium (js/ai/icmpf.js): real stacks, ante, ICM prize equity of every seat. false =
+               the equal-stack chip-EV charts with a bubble factor on the call-off, as before
+     pfMaxBB   ... for seats whose effective stack is at most this many big blinds (deeper: the charts)
+     open      first-in raise size (bb) in that tree
+     post      heads-up and 3-way postflop solves on prize equity instead of chips (solver.js spec.util); no effect with two left
+     bfLost    bug fix: where the bubble factor is still used (call-offs deeper than pfMaxBB, spots off the model) it weighs only the
+               chips lost. Before, it was charged on the call whether it won or lost: with bf 1.25 an even-money call-off
+               needed 62.5% equity instead of 55.6%
+     days      the same solver with chip EV on days with rising blinds (no rebuys, so stacks drift apart): true = rising-blind days,
+               'all' = every cash day */
+  CONFIG.icm = { pf: true, pfMaxBB: 26, open: 2.1, post: true, bfLost: true, days: false };
   var DIG = '0123456789abcdefghijklmnopqrstuvwxyz';
   var cache = {};
   /* Stage 2.1: n-max charts (6, 9, 10-max; sim/solve_preflop.js n=..) live in js/ai/pf/pf<K><a|n><depth>.js, one file per
@@ -586,6 +598,7 @@
   }
   /* equilibrium preflop range of a seat implied by its actions (class weights), or null if off the tree */
   function pfRangeOf(state, seat, effBB, ante, own) { // own: Elite's own range (its re-solved decisions are looked up, not guessed)
+    var iw = icmRange(state, seat); if (iw) return iw; // (v3-icm)
     if (rsOn()) { var wr = rsRange(state, seat, state.hand.actions.length, ante, own); if (wr) return wr; }
     var toks = pfHistory(state), w = new Float32Array(169), c, any = false;
     if (!toks) return null; // off the tree
@@ -618,6 +631,7 @@
      exactly the chart range. Example: an opener who raises 81% where the chart raises 52% (and limps 34%) has the chart's
      limp hands in its raise range too, instead of being believed to hold only the chart's raise range. */
   function pfBeliefRange(game, seat, effBB, ante) {
+    var im = icmBelief(game, seat); if (im) return im; // (v3-icm)
     var st = game.state, w0 = pfRangeOf(st, seat, effBB, ante);
     if (!w0 || !pfxOn() || !PFX.belief) return w0;
     var toks = pfHistory(st);
@@ -643,6 +657,164 @@
     var mx = 0; for (c = 0; c < 169; c++) mx = Math.max(mx, w[c]);
     if (!(mx > 0)) return w0;
     var out = new Float32Array(169); for (c = 0; c < 169; c++) out[c] = w[c] / mx;
+    return out;
+  }
+
+  /* ------------------------------------------------------------------ v3-icm: tournament preflop (js/ai/icmpf.js)
+     In a tournament (CONFIG.icm.pf), when the deciding seat's effective stack is at most pfMaxBB, the preflop decision comes
+     from the equilibrium of the hand actually being played (real stacks, blinds, ante, prize equity of every seat) instead
+     of the equal-stack chip-EV charts with a bubble factor on the call-off. The exploitation layer is the same as on the
+     charts (role statistics -> tilted opponent model -> piKL within the pfx budget), on this tree's action values. */
+  function bfLost() { return !!(CONFIG.icm && CONFIG.icm.bfLost); }
+  function icmGame(st) { var I = CONFIG.icm; return !!(I && I.pf && P.IcmPf && (st.tour || I.days && st.sched || I.days === 'all')); }
+  function icmScope(st, seat) { var I = CONFIG.icm; return !!(icmGame(st) && st.hand && effStackStart(st, seat) <= I.pfMaxBB * st.bb); }
+  function icmAt(st) { return P.IcmPf.at(st, { open: CONFIG.icm.open }); }
+  function icmTilt(ctx, node, reach) { // the opponent's strategy at a node under its role model, or null (no gated evidence)
+    var seat = ctx.D.order[node.p], ck = node.id + '#' + (node.tree ? node.tree.uid || (node.tree.uid = ++icmUid) : 0);
+    if (ctx.c[ck] !== undefined) return ctx.c[ck];
+    var out = null, rk = seat + node.role, dl = ctx.dl[rk], A = node.acts.length, c, a;
+    if (dl === undefined) dl = ctx.dl[rk] = seat === ctx.me ? null : pfxRoleDelta(ctx.W, seat, node.role, jamBucket(effStackStart(ctx.st, seat) / ctx.st.bb));
+    if (dl) {
+      var av = P.IcmPf.average(node), pr = new Float64Array(676), has = [0, 0, 0, 0], ix = node.acts.map(function (x) { return TI[x.t]; }), f = [0, 0, 0, 0], ft = [0, 0, 0, 0], W = 0, tot = 0;
+      ix.forEach(function (i) { has[i] = 1; });
+      for (c = 0; c < 169; c++) { W += reach.v[c]; for (a = 0; a < A; a++) { pr[c * 4 + ix[a]] = av[c * A + a]; f[ix[a]] += reach.v[c] * av[c * A + a]; } }
+      if (W > 0 && A > 1) {
+        for (a = 0; a < 4; a++) if (has[a]) { ft[a] = sigm(logit(f[a] / W) + dl.d[a]); tot += ft[a]; }
+        for (a = 0; a < 4; a++) ft[a] /= tot;
+        var q = pfxTilt(pr, has, reach.v, ft);
+        out = new Float64Array(169 * A);
+        for (c = 0; c < 169; c++) for (a = 0; a < A; a++) out[c * A + a] = q[c * 4 + ix[a]];
+        ctx.n = Math.max(ctx.n, dl.n); ctx.moved = true;
+      }
+    }
+    ctx.c[ck] = out;
+    return out;
+  }
+  var icmUid = 0;
+  // (compute.js) the next solve this hand still needs, as a job to run in slices. Any seat in scope counts: a deep seat on the
+  // charts still needs a short opponent's range after the flop
+  function icmJob(game) { var st = game && game.state, h = st && st.hand; return h && icmGame(st) && seatOrder(h).some(function (s) { return icmScope(st, s); }) ? P.IcmPf.job(st, { open: CONFIG.icm.open }) : null; }
+  function icmCtx(game, D) { return { D: D, W: game.world(), st: game.state, me: game.seat, c: {}, dl: {}, n: 0, moved: false }; }
+  function icmModelReach(ctx, i) { // seat index i's range under its role model (combo-share weights)
+    var r = P.IcmPf.fullReach();
+    ctx.D.steps.forEach(function (s) {
+      if (s.i !== i) return;
+      var q = s.j >= 0 ? icmTilt(ctx, s.node, r) : null, A = s.node.acts.length, n = new P.IcmPf.Reach(), c, t = 0;
+      for (c = 0; c < 169; c++) { n.v[c] = q ? r.v[c] * q[c * A + s.j] : s.reach.v[c] > 0 ? r.v[c] * s.after.v[c] / s.reach.v[c] : 0; t += n.v[c]; }
+      if (!(t > 0)) { n = s.after; t = 1; }
+      for (c = 0; c < 169; c++) n.v[c] /= t;
+      n.set(); r = n;
+    });
+    return r;
+  }
+  function icmWeights(r) { var w = new Float32Array(169), mx = 0, c; for (c = 0; c < 169; c++) { w[c] = r.v[c] / C.CLASS_COMBOS[c]; mx = Math.max(mx, w[c]); } if (!(mx > 0)) return null; for (c = 0; c < 169; c++) w[c] /= mx; return w; }
+  function icmRange(st, seat) { // equilibrium range of a seat after its preflop actions (class weights), or null
+    if (!icmScope(st, seat)) return null;
+    var D = icmAt(st), i = D ? D.order.indexOf(seat) : -1;
+    return i >= 0 ? icmWeights(D.R[i]) : null;
+  }
+  function icmBelief(game, seat) { // the same under the opponent's role model
+    if (!icmScope(game.state, seat)) return null;
+    var D = icmAt(game.state), i = D ? D.order.indexOf(seat) : -1;
+    if (i < 0) return null;
+    if (!pfxOn() || !PFX.belief || CONFIG.noExploit) return icmWeights(D.R[i]);
+    return icmWeights(icmModelReach(icmCtx(game, D), i));
+  }
+  function icmRecord(game, st) { // role statistics of this hand (as pfxRecord), expected frequencies from the hand's own solve
+    if (!icmGame(st)) return false;
+    var mx = 0; seatOrder(st.hand).forEach(function (s) { mx = Math.max(mx, effStackStart(st, s)); });
+    if (mx > CONFIG.icm.pfMaxBB * st.bb) return false; // someone was still on the charts: one yardstick per hand
+    var D = icmAt(st); if (!D) return false;
+    var W = game.world(), dec = PFX.decay;
+    D.steps.forEach(function (s) {
+      if (s.j < 0 && s.t !== 'r' && s.t !== 'a') return; // a limp the tree has not
+      var seat = D.order[s.i], pj = prof(W, seat), rk = s.node.role + '@' + jamBucket(effStackStart(st, seat) / st.bb), av = P.IcmPf.average(s.node), A = s.node.acts.length, f = [0, 0, 0, 0], c, a;
+      if (A < 2) return;
+      for (c = 0; c < 169; c++) for (a = 0; a < A; a++) f[TI[s.node.acts[a].t]] += s.reach.v[c] * av[c * A + a];
+      pj.pc = pj.pc || {};
+      var e = pj.pc[rk] || (pj.pc[rk] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), ai = TI[s.t];
+      e[0] = e[0] * dec + 1;
+      for (a = 0; a < 4; a++) { var fa = f[a] / s.reach.m; e[1 + a] = e[1 + a] * dec + (a === ai ? 1 : 0); e[5 + a] = e[5 + a] * dec + fa; e[9 + a] = e[9 + a] * dec + fa * (1 - fa); }
+    });
+    return true;
+  }
+  /* postflop payoffs (CONFIG.icm.post): for each live seat a table chips after the hand -> prize equity (chips-equivalents, scaled as
+     in icmpf.js at the start of the hand), over everything it can end up with: from bust to all the chips in play between
+     the live seats. The chips it does not end up with go to its live opponents in proportion to their stacks (exact heads-up).
+     stacks = chips behind at the solve's root, pot = the pot there. null = chips (cash, two players left, switched off) */
+  function icmUtil(st, seats, stacks, pot) {
+    var I = CONFIG.icm, t = st.tour, h = st.hand;
+    if (!I || !I.post || !t || !t.prizes || !P.IcmPf) return null;
+    var idx = [], q; for (q = 0; q < h.startStacks.length; q++) if (h.startStacks[q] > 0) idx.push(q);
+    if (idx.length <= 2) return null;
+    var g = { start: idx.map(function (x) { return h.startStacks[x]; }), bb: st.bb, prizes: t.prizes }, now = idx.map(function (x) { return st.seats[x].stack; }), M = 48;
+    P.IcmPf.scale(g);
+    var o = { lo: [], dx: [], v: [] }, tot = pot; stacks.forEach(function (x) { tot += x; });
+    seats.forEach(function (s, i) {
+      var me = idx.indexOf(s), rest = tot - stacks[i] - pot, tb = new Float64Array(M + 1), k;
+      for (k = 0; k <= M; k++) {
+        var mine = tot * k / M, fin = now.slice(); fin[me] = mine;
+        seats.forEach(function (z, j) { if (j !== i) fin[idx.indexOf(z)] = (tot - mine) * (rest > 0 ? stacks[j] / rest : 1 / (seats.length - 1)); });
+        tb[k] = P.IcmPf.equity(fin, g.start, g.prizes)[me] * g.unit[me];
+      }
+      var u = { lo: [-stacks[i]], dx: [tot / M], v: [tb] }, u0 = P.Solver.utilAt(u, 0, 0);
+      for (k = 0; k <= M; k++) tb[k] -= u0;
+      o.lo.push(-stacks[i]); o.dx.push(tot / M); o.v.push(tb);
+    });
+    return o;
+  }
+  function icmQ(game, D, cls) { // action values (bb-equivalents) of the hand's class: opponents at equilibrium / under their role models
+    var ctx = icmCtx(game, D), N = D.node, R2 = D.R.slice(), q, live = 0;
+    for (q = 0; q < D.G.n; q++) if (q !== N.p && !N.st.fold[q]) { R2[q] = icmModelReach(ctx, q); live++; }
+    var qm = P.IcmPf.actionValues(D, function (nd, r) { return icmTilt(ctx, nd, r); }, R2, D.F);
+    if (!ctx.moved) return null;
+    var qe = P.IcmPf.actionValues(D), o = { eq: {}, model: {}, acts: [], moved: true, n: ctx.n };
+    N.acts.forEach(function (x, a) { o.acts.push(x.t); o.eq[x.t] = qe[a][cls] / D.G.bb; o.model[x.t] = qm[a][cls] / D.G.bb; });
+    return o;
+  }
+  function icmCoach(game, action, L, cls, effBB) { // Learn-mode review of a tournament hand (coachPre's result, prices in chips-equivalents)
+    var st = game.state, h = st.hand, seat = game.seat;
+    if (!icmScope(st, seat)) return null;
+    var D = icmAt(st), N = D && D.node;
+    if (!N || N.T || D.order[N.p] !== seat) return null;
+    var av = P.IcmPf.average(N), A = N.acts.length, Q = P.IcmPf.actionValues(D), acts = [], probs = [], ev = [], user = -1, myTo = 0, tot = 0;
+    var facing = L.toCall > 0 && (L.toCall >= L.stack || !L.canRaise && othersAllIn(h, seat));
+    var ut = action && action.type === 'raise' ? Math.min(action.to, L.maxTo) : 0, jam = ut && ut >= L.maxTo;
+    N.acts.forEach(function (x, a) {
+      if ((x.t === 'r' || x.t === 'a') && !L.canRaise || x.t === 'f' && !(L.toCall > 0)) return;
+      var to = x.t === 'r' ? legalTo(L, x.to) : x.t === 'a' ? L.maxTo : x.t === 'c' && L.toCall > 0 ? h.currentBet : 0, kind = x.t === 'f' ? 'fold' : x.t === 'c' ? (L.toCall > 0 ? 'call' : 'check') : x.t === 'r' ? 'raise' : 'allin';
+      if (x.t === 'r') myTo = to;
+      acts.push({ kind: kind, to: to }); probs.push(av[cls * A + a]); ev.push(Q[a][cls]); tot += av[cls * A + a];
+      if (action && (action.type === kind || action.type === 'call' && kind === 'check' || action.type === 'check' && kind === 'call' || jam && kind === 'allin' || ut && !jam && kind === 'raise')) user = acts.length - 1;
+    });
+    if (!(tot > 0)) return null;
+    if (ut && !jam && (user < 0 || Math.abs(ut - myTo) > Math.max(st.bb * 0.15, 0.08 * myTo))) { acts.push({ kind: 'raise', to: ut, extra: true }); probs.push(0); ev.push(user >= 0 ? ev[user] : null); user = acts.length - 1; }
+    var bf = facing ? P.Tourney.bubbleFactor(st, seat, h.lastAggressor >= 0 ? h.lastAggressor : -1) : 1;
+    return { street: 0, acts: acts, probs: probs.map(function (p) { return p / tot; }), ev: ev, user: user, chart: 'tournament solve (' + D.G.n + ' left, ' + Math.round(effBB) + 'bb)', myTo: myTo || L.minTo, bf: bf,
+      facingAllIn: facing, limpers: 0, model: null, cls: cls, K: D.G.n };
+  }
+  function icmPre(bot, game, cls, L, effBB, rng, notes) {
+    var st = game.state, seat = bot.seat;
+    if (!icmScope(st, seat)) return null;
+    var D = icmAt(st), N = D && D.node;
+    if (!N || N.T || D.order[N.p] !== seat) return null;
+    var av = P.IcmPf.average(N), A = N.acts.length, pr = { f: 0, c: 0, r: 0, a: 0 }, to = 0;
+    N.acts.forEach(function (x, a) { pr[x.t] = av[cls * A + a]; if (x.t === 'r') to = x.to; });
+    var lean = bot.p.aggTilt || 0, g = gearMods(bot).aggr;
+    if (L.canRaise) { pr.r *= (1 + lean) * g; pr.a *= (1 + lean * 0.5) * g; } else { pr.c += pr.r + pr.a; pr.r = pr.a = 0; }
+    if (L.toCall === 0) { pr.c += pr.f; pr.f = 0; }
+    var keys = ['f', 'c', 'r', 'a'].filter(function (t) { return t === 'f' ? L.toCall > 0 : t === 'c' ? true : L.canRaise; });
+    if (pfxOn() && !CONFIG.noExploit && (bot.p.exploitWeight || 0) > 0.01) {
+      var Q = icmQ(game, D, cls);
+      if (Q) pfxExploit(bot, game, null, cls, effBB, st.ante > 0, pr, keys, notes, Q);
+    }
+    var tot = 0; keys.forEach(function (t) { tot += pr[t] || 0; });
+    if (!(tot > 0)) return null;
+    var probs = keys.map(function (t) { return (pr[t] || 0) / tot; }), t = keys[sample(probs, rng)], out = { probs: {}, cls: t };
+    keys.forEach(function (k, i) { out.probs[k === 'f' ? 'fold' : k === 'c' ? (L.toCall > 0 ? 'call' : 'check') : k === 'r' ? 'raise' : 'allin'] = probs[i]; });
+    tag('pre:icm');
+    notes.push('tournament solve, ' + D.G.n + ' left, ' + Math.round(effBB) + 'bb');
+    out.action = t === 'f' ? { type: 'fold' } : t === 'c' ? { type: L.toCall > 0 ? 'call' : 'check' } : { type: 'raise', to: t === 'a' ? L.maxTo : legalTo(L, to) };
     return out;
   }
 
@@ -1290,7 +1462,7 @@
   }
   function v3Engine() { return !!CONFIG.v3Wasm && !!P.Solver.wasmReady && P.Solver.wasmReady(); }
   function v3Spec(spec, obs) { // (v3-solver: engine and depth of a heads-up solve; after the leaf and tree options are set)
-    if (!v3Engine()) return;
+    if (!v3Engine() || spec.util) return; // (prize-equity payoffs, v3-icm: JS engine only)
     spec.eng = 'wasm'; spec.alg = CONFIG.v3Alg || 'dcfr'; spec.exactRo = !!CONFIG.v3ExactRo;
     if (!CONFIG.v3Turn || spec.board.length !== 4 || Math.min(spec.stacks[0], spec.stacks[1]) > CONFIG.v3TurnSPR * spec.pot) return;
     var q = obs ? 1 : 0, sp = {}, by = {}, k, n;
@@ -1430,6 +1602,7 @@
     if (x2 && x2.br) spec.wantBR = 1 - me;   // one BR pass of the opponent (budget); the worker returns it with the result
     if (xp) spec.wantEV = true;
     if (x2 && x2.coach) { spec.wantEV = true; if (x2.coach.extraTo) spec.extraTo = x2.coach.extraTo; } // Learn-mode review only (coachSpot)
+    spec.util = icmUtil(st, oi, spec.stacks, spec.pot) || undefined; // (v3-icm)
     setLeaf(SEARCH.leaf, spec, game);
     v3cHands(spec, 'dec');
     var own = SEARCH.ownSizes && SEARCH.ownSizes[h.street];
@@ -1440,7 +1613,7 @@
     // action) or opt out at the value of its best in-tree alternative from the observation solve (Resolve gadget)
     var sf = hb.safe;
     if (sf && sf.idx === h.actions.length && sf.seat === opp && SEARCH.safe !== 'off' && (SEARCH.safe === 'all' || sf.off)) {
-      var alt = new Float64Array(NC); for (var k = 0; k < NC; k++) alt[k] = sf.alt[k] + sf.added;
+      var alt = new Float64Array(NC); for (var k = 0, add = spec.util ? P.Solver.utilAt(spec.util, 1 - me, sf.added) : sf.added; k < NC; k++) alt[k] = sf.alt[k] + add; // (v3-icm: the same shift in prize equity)
       if (CONFIG.bbGift > 0 && sf.gift && CONFIG.bbGiftSt.indexOf(h.street) >= 0 && bbDeepOpp(game, opp)) { // (turn-fix) Reach gadget
         var gcap = CONFIG.bbGiftCap * L.pot, gl = +CONFIG.bbGift;
         for (k = 0; k < NC; k++) if (sf.gift[k] > 0) alt[k] -= Math.min(gcap, gl * sf.gift[k]);
@@ -1588,6 +1761,7 @@
       rng: new P.RNG((game.botSeed ^ (h.id * 2246822519) ^ (h.actions.length * 31)) >>> 0)
     };
     trimExcess(spec);
+    spec.util = icmUtil(st, oi, spec.stacks, spec.pot) || undefined; // (v3-icm)
     setLeaf(SEARCH.obsLeaf, spec, game);
     v3cHands(spec, 'obs');
     bbAggr(spec, game, actor, me, L);
@@ -1679,6 +1853,8 @@
     var st = game.state, h = st.hand, L = En.legal(st), seat = bot.seat, bb = st.bb;
     var hole = h.holes[seat], cls = C.classOf(hole[0], hole[1]), ante = st.ante > 0;
     var effBB = effStack(st, seat) / bb;
+    var icp = icmPre(bot, game, cls, L, effBB, rng, notes); // (v3-icm) tournaments: this hand's own equilibrium, real stacks and prize equity
+    if (icp) return icp;
     var toks = pfHistory(st);
     var rsY = rsOn() && L.toCall < L.stack && !lastAggAllIn(h) ? rsWhy(st, toks, toks ? toks.length : 0, seat, ante) : null; // (v3-preflop)
     if (rsY) { var rsD = rsDecide(bot, game, rng, notes, L, cls, ante, rsY); if (rsD) return rsD; }
@@ -1936,7 +2112,7 @@
     for (var j = 0; j < h.p.length; j++) if (h.p[j].inHand) winPot += j === seat ? myFinal : Math.min(h.p[j].total, myFinal); // (antes are in totals)
     var bf = 1;
     if (st.tour && P.Tourney) { var v = h.lastAggressor >= 0 ? h.lastAggressor : -1; bf = P.Tourney.bubbleFactor(st, seat, v); }
-    var ev = eq * winPot - callAmt * bf - (bf - 1) * 0;
+    var ev = eq * winPot - callAmt - (bf - 1) * callAmt * (bfLost() ? 1 - eq : 1); // (v3-icm: bf weighs only the chips that are lost)
     var evBB = ev / st.bb, pCall = 1 / (1 + Math.exp(-evBB / 0.35));
     // off the chart (Preflop jam hole): an unraised jam the solve never makes (deep first-in or over-a-limp shoves are
     // pruned from the tree). Call no wider than the heads-up push/fold Nash caller at this depth (sim/bench/diag/
@@ -2109,7 +2285,7 @@
     for (var j = 0; j < h.p.length; j++) if (h.p[j].inHand) winPot += j === seat ? myFinal : Math.min(h.p[j].total, myFinal);
     var bf = 1;
     if (st.tour && P.Tourney) bf = P.Tourney.bubbleFactor(st, seat, h.lastAggressor >= 0 ? h.lastAggressor : -1);
-    function soft(w, b) { var rs = [w].concat(others), eq = rs.length === 1 ? R.eqVsClassWeights(cls, w) : mwEq(cls, rs); return 1 / (1 + Math.exp(-((eq * winPot - callAmt * b) / st.bb) / 0.35)); }
+    function soft(w, b) { var rs = [w].concat(others), eq = rs.length === 1 ? R.eqVsClassWeights(cls, w) : mwEq(cls, rs); return 1 / (1 + Math.exp(-((eq * winPot - callAmt - (b - 1) * callAmt * (bfLost() ? 1 - eq : 1)) / st.bb) / 0.35)); }
     if (nc) p0 = soft(J.w0, 1);
     var pCall = p0, fUse = J.f0, lam = CONFIG.noExploit ? 0 : clamp(2 * (bot.p.exploitWeight || 0), 0, 1);
     if (lam > 0) {
@@ -2134,8 +2310,8 @@
       var dx = lam * (soft(model, bf) - sb);
       // budget (pfx): what the extra calls (folds) would lose against the equilibrium jam range
       if (pfxOn() && dx) {
-        var eqE = (R.eqVsClassWeights(cls, J.w0) * winPot - callAmt * bf) / st.bb, eqM = (R.eqVsClassWeights(cls, model) * winPot - callAmt * bf) / st.bb;
-        if (others.length) { eqE = (mwEq(cls, [J.w0].concat(others)) * winPot - callAmt * bf) / st.bb; eqM = (mwEq(cls, [model].concat(others)) * winPot - callAmt * bf) / st.bb; }
+        var evC = function (q) { return (q * winPot - callAmt - (bf - 1) * callAmt * (bfLost() ? 1 - q : 1)) / st.bb; }, eqE = evC(R.eqVsClassWeights(cls, J.w0)), eqM = evC(R.eqVsClassWeights(cls, model));
+        if (others.length) { eqE = evC(mwEq(cls, [J.w0].concat(others))); eqM = evC(mwEq(cls, [model].concat(others))); }
         var Bq = pfxBudget(game, bot), av = PFX.capFrac * (Bq.loan + Math.max(0, Bq.k)), ex = Math.max(0, -dx * eqE);
         if (ex > av) { dx *= av / ex; ex = av; }
         var gn = Math.max(0, dx * eqM);
@@ -2528,13 +2704,13 @@
     return B;
   }
   /* piKL over the chart probabilities pr (f/c/r/a, modified in place) for the legal keys */
-  function pfxExploit(bot, game, toks, cls, effBB, ante, pr, keys, notes) {
+  function pfxExploit(bot, game, toks, cls, effBB, ante, pr, keys, notes, Qx) { // Qx (v3-icm): the action values, already computed
     var w = CONFIG.noExploit ? 0 : bot.p.exploitWeight || 0;
     if (w <= 0.01) return;
     var st = game.state, h = st.hand, L = En.legal(st), myTo = 0;
-    if (keys.indexOf('r') >= 0) myTo = legalTo(L, raiseSize(st, h, bot.seat, toks, effBB, ante, game, bot)) / st.bb;
+    if (!Qx && keys.indexOf('r') >= 0) myTo = legalTo(L, raiseSize(st, h, bot.seat, toks, effBB, ante, game, bot)) / st.bb;
     var Q;
-    try { Q = pfxQ(game, bot.seat, toks, cls, effBB, ante, { myTo: myTo }); } catch (e) { Q = null; }
+    if (Qx) Q = Qx; else try { Q = pfxQ(game, bot.seat, toks, cls, effBB, ante, { myTo: myTo }); } catch (e) { Q = null; }
     if (!Q || !Q.moved) return;
     var ks = keys.filter(function (t) { return Q.acts.indexOf(t) >= 0; });
     if (ks.length < 2) return;
@@ -2585,8 +2761,8 @@
   function pfxRecord(game, st, toks) {
     var W = game.world(), bb = st.bb, dec = PFX.decay, K = toks.K, h = st.hand;
     if (toks.spare > 0 || toks.mapped) return;
-    var arr = {}, sPast = tState(K), limped = {};
-    for (var i = 0; i < toks.length; i++) {
+    var arr = {}, sPast = tState(K), limped = {}, icmRec = icmRecord(game, st); // (v3-icm) expected frequencies from the hand's own solve
+    for (var i = 0; !icmRec && i < toks.length; i++) {
       var tk = toks[i];
       if (tk.ghost) continue;
       if (tk.seat >= 0 && limped[tk.seat]) break; // a dead-money limper acting again: the rest is off the map
@@ -2767,6 +2943,7 @@
       maxHands: SEARCH.threeHands, resid: SEARCH.threeResid, leaf: SEARCH.threeLeaf === 'k4' && (h.street !== 1 || eff >= SEARCH.k4FlopMinBB * st.bb) ? 'k4' : 'eq', flopRunouts: SEARCH.threeRunouts, rivers: SEARCH.threeRivers, bb: st.bb,
       iters: bd.iters, msBudget: bd.ms, rng: new P.RNG((game.botSeed ^ (h.id * 2654435761) ^ (h.actions.length * 193)) >>> 0) };
     if (P.EliteDiag) { P.EliteDiag.kind = 'decide3'; P.EliteDiag.combo = combo; }
+    spec.util = icmUtil(st, order, order.map(function (s) { return st.seats[s].stack + h.p[s].bet; }), pot0) || undefined; // (v3-icm)
     var sol = P.Solver.solve3(spec), cur = sol.tree.cur;
     if (!cur || cur.p !== me) { tag('post:fallback:3way-offpath'); return null; }
     var probs = sol.curProbs(combo);
@@ -2962,6 +3139,7 @@
   function coachPre(game, bot, action, L) {
     var st = game.state, h = st.hand, seat = game.seat, bb = st.bb, hole = h.holes[seat];
     var cls = C.classOf(hole[0], hole[1]), ante = st.ante > 0, effBB = effStack(st, seat) / bb;
+    var ci = icmCoach(game, action, L, cls, effBB); if (ci) return ci; // (v3-icm)
     var toks = pfHistory(st);
     if (!toks) return null;
     if (toks.spare > 0 && !toks.entered && seat !== h.sbSeat && seat !== h.bbSeat) return null; // early seat outside the chart
@@ -3168,5 +3346,5 @@
     }
   }
 
-  P.Elite = { mwEq: mwEq, CONFIG: CONFIG, decide: decide, coachSpot: coachSpot, thinkPlan: thinkPlan, preAct: preAct, postAct: postAct, afterHand: afterHand, chart: chart, pfHistory: pfHistory, extraSeats: extraSeats, pfRangeOf: pfRangeOf, pfStrategyAt: pfStrategyAt, rsAt: rsAt, rsWhy: rsWhy, rsRange: rsRange, deepTree: deepTree, harmonic: harmonic, prof: prof , pfx: { delta: pfxDelta, Q: pfxQ, stat: pfxStat, record: pfxRecord, tilt: pfxTilt }};
+  P.Elite = { mwEq: mwEq, CONFIG: CONFIG, decide: decide, coachSpot: coachSpot, icmJob: icmJob, thinkPlan: thinkPlan, preAct: preAct, postAct: postAct, afterHand: afterHand, chart: chart, pfHistory: pfHistory, extraSeats: extraSeats, pfRangeOf: pfRangeOf, pfStrategyAt: pfStrategyAt, rsAt: rsAt, rsWhy: rsWhy, rsRange: rsRange, deepTree: deepTree, harmonic: harmonic, prof: prof , pfx: { delta: pfxDelta, Q: pfxQ, stat: pfxStat, record: pfxRecord, tilt: pfxTilt }};
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));

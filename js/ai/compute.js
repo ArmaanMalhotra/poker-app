@@ -534,10 +534,18 @@
 
   /* ------------------------------------------------------------------ public API (ui.js) */
   var pend = null, thinkIv = [], thinkOpen = null;
+  /* v3-icm: a tournament hand's preflop solve (js/ai/icmpf.js, ~0.2-0.5 s on a laptop, once or twice per hand), in slices of
+     sliceMs on the main thread so the page stays responsive; it counts as think time. false = the table was left */
+  async function icmWarm(game, seat, o) {
+    if (!P.Elite || !P.Elite.icmJob) return true;
+    for (var j; (j = P.Elite.icmJob(game.eliteView(seat)));) while (!j.step(CFG.sliceMs)) { await new Promise(yieldMain); if (o && o.alive && !o.alive()) return false; }
+    return true;
+  }
   /* o: {scale: think-time multiplier (table speed), alive: () => false once the table was left} -> the decision */
   async function decideBot(game, o) {
     var seat = game.toAct(), bot = game.bots[seat], h = game.state.hand;
     if (h && h.street === 0) adaptHands();
+    if (active() && bot && h && isElite(game, seat) && !(await icmWarm(game, seat, o))) return null; // (v3-icm)
     if (!active() || !bot || !isElite(game, seat) || !h || h.street === 0 || !P.Elite || !P.Elite.thinkPlan) return game.decideBot();
     var t0 = now(), scale = (o && o.scale) || 1;
     var plan = P.Elite.thinkPlan(bot, game.eliteView(seat));
@@ -565,6 +573,7 @@
   /* compute the observation solves `action` will trigger (other Elites' range updates) before it is applied;
      o.hard: absolute time no solve may pass (the bot's turn cap), o.alive as above */
   async function prefetchApply(game, action, o) {
+    if (active()) for (var ws in game.bots) if (isElite(game, +ws)) { await icmWarm(game, +ws, o); break; } // (v3-icm) the watching bots' ranges
     pend = null;
     var h = game.state.hand;
     if (!active() || !h || h.done || h.street === 0 || !P.Elite) return;

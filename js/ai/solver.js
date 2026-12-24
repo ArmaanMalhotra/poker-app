@@ -358,13 +358,13 @@
     var H = this.H, self = this;
     // (every instance field is created here, in this order, so all solvers share one object shape; see TN)
     this.lock = null; this.alt = null; this.gp = -1; this.gmix = null; this.ms = 0; this.cancelled = false; this.stage = 0;
-    this.bufs = null;
+    this.bufs = null; this.U = spec.util || null; // (v3-icm) spec.util: terminal chips -> prize equity
     this.same = [new Int16Array(H[0].n), new Int16Array(H[1].n)];
     for (var q = 0; q < 2; q++) for (var h = 0; h < H[q].n; h++) this.same[q][h] = H[1 - q].pos[H[q].combo[h]];
     this.tree = buildTree(spec);
     this.potCommon = this.tree.potCommon;
-    this.s0 = spec.stacks.slice();
-    this.we = spec.eng === 'wasm' && wasmReady(); // (v3-solver: WebAssembly engine, see below)
+    this.s0 = spec.stacks.slice(); this.U = spec.util || null;
+    this.we = spec.eng === 'wasm' && !spec.util && wasmReady(); // (v3-solver: WebAssembly engine, see below; it has no prize-equity payoffs, so spec.util keeps the JS engine)
     this.wc = null; this.wl = null; this.wf = 0; this.alg = ALGS[spec.alg] || ALGS.dcfr;
     this._ro = this.we ? null : buildRunouts(spec.board, H, spec.flopRunouts || 49, spec.rng);
     this.t = 0;
@@ -479,6 +479,7 @@
     var pc = node.pc !== undefined ? node.pc : this.potCommon;
     var T = pc + node.b[0] + node.b[1], base = node.s[i] - this.s0[i];
     var cm = this.compat(i, r), n = cm.length, out = new Float64Array(n), h;
+    if (this.U) { var hi0 = utilAt(this.U, i, base + T); base = utilAt(this.U, i, base); T = hi0 - base; }
     if (node.t === 'f') {
       var v = base + (node.w === i ? T : 0);
       for (h = 0; h < n; h++) out[h] = v * cm[h];
@@ -498,6 +499,13 @@
     return this.compat(i, r2);
   };
 
+  /* v3-icm: spec.util = { lo: [l0, l1(, l2)], dx: [..], v: [table, ..] } maps player i's chips after the hand, relative to the
+     solve's root stack, to prize equity in chips-equivalents (concave: a lost chip weighs more than a won one), linearly
+     interpolated. Every terminal and k4-leaf payoff goes through it; the solve is then no longer zero-sum. Absent = chips. */
+  function utilAt(U, i, x) {
+    var t = U.v[i], z = (x - U.lo[i]) / U.dx[i], k = Math.max(0, Math.min(t.length - 2, Math.floor(z))); z -= k;
+    return t[k] * (1 - z) + t[k + 1] * z;
+  }
   function regMatch(src, n, A) { return regMatchInto(src, n, A, new Float64Array(n * A)); }
   function regMatchInto(src, n, A, st) {
     for (var h = 0; h < n; h++) {
@@ -680,7 +688,11 @@
     var T = pc + node.b[0] + node.b[1], E2 = Math.min(node.s[0], node.s[1]), jam = E2 <= CONT.jamSpr * T, cls = jam ? 8 : 0;
     var Bt = jam ? E2 : Math.min(CONT.beta * T, E2), P2 = T + 2 * Bt;
     var so = this.leafStrat(node, o, avgOpp), list = (node.ro || this.ro).list;
-    var acc = new Float64Array(ni * K), msum = new Float64Array(ni);
+    var acc = new Float64Array(ni * K), msum = new Float64Array(ni), base = node.s[i] - this.s0[i];
+    if (this.U) { // pot won at a check-down or fold, pot won / bet lost after a called bet, in prize equity
+      var u0 = utilAt(this.U, i, base), uw = utilAt(this.U, i, base + T), uW = utilAt(this.U, i, base + T + Bt), uL = utilAt(this.U, i, base - Bt);
+      base = u0; T = uw - u0; Bt = u0 - uL; P2 = uW - uL;
+    }
     /* M2: the same arithmetic in the same order as the plain merge sweep, restructured for speed: the run-out's sweep plan
        (planOf), opponent channels X[3q + c] by B-list position and traverser W[3q + c] by A-list position (interleaved),
        per-card sums Sc[3 card + c], the K = 4 loops unrolled (left-to-right sums kept), the traverser branch hoisted */
@@ -742,7 +754,7 @@
         }
       }
     }
-    var base = node.s[i] - this.s0[i], cm = this.compat(i, rO), out = [], j;
+    var cm = this.compat(i, rO), out = [], j;
     for (j = 0; j < K; j++) {
       var arr = new Float64Array(ni);
       for (h = 0; h < ni; h++) arr[h] = cm[h] * (base + (msum[h] > 0 ? acc[h * K + j] / msum[h] : 0.5 * T));
@@ -1380,7 +1392,7 @@
     this.same = [0, 1, 2].map(function (i) { return [0, 1, 2].map(function (k) { if (k === i) return null; var s = new Int16Array(H[i].n); for (var hh = 0; hh < H[i].n; hh++) s[hh] = H[k].pos[H[i].combo[hh]]; return s; }); });
     this.tree = buildTree3(spec);
     this.potCommon = this.tree.potCommon;
-    this.s0 = spec.stacks.slice();
+    this.s0 = spec.stacks.slice(); this.U = spec.util || null;
     this.spec = spec; this.t = 0; this.ms = 0; this.cancelled = false; this.stage = 0;
     this.ro = buildRunouts(spec.board, H, spec.flopRunouts || 25, spec.rng, spec.rivers);
     if (spec.leaf === 'k4') {
@@ -1420,6 +1432,7 @@
   Solver3.prototype.prodCm = function (i, R) { var ot = this.others(i), a = this.compat(i, ot[0], R[ot[0]]), b = this.compat(i, ot[1], R[ot[1]]); for (var h = 0; h < a.length; h++) a[h] *= b[h]; return a; };
   Solver3.prototype.terminal = function (node, i, R) {
     var T = node.pc + node.b[0] + node.b[1] + node.b[2], base = node.s[i] - this.s0[i], pm = this.prodCm(i, R), n = pm.length, out = new Float64Array(n), h;
+    if (this.U) { var hi0 = utilAt(this.U, i, base + T); base = utilAt(this.U, i, base); T = hi0 - base; }
     if (node.t === 'f' || (node.fo & (1 << i))) { var v = base + (node.t === 'f' && node.w === i ? T : 0); for (h = 0; h < n; h++) out[h] = v * pm[h]; return out; }
     // showdown among the live players, factorised over opponents, pooled over run-outs
     var ot = this.others(i), Hi = this.H[i], list = this.ro.list, Sc = new Float64Array(52), num = new Float64Array(n), den = new Float64Array(n);
@@ -1442,6 +1455,7 @@
     if (!(node.fo & (1 << i))) return node.live.length === 2 ? this.leafVals2(node, i, R, avg) : this.leafVals3(node, i, R, avg);
     var Hi = this.H[i], ni = Hi.n, K = KL, T = node.pc + node.b[0] + node.b[1] + node.b[2], base = node.s[i] - this.s0[i], out = [], h, j, q;
     var pm = this.prodCm(i, R);
+    if (this.U) base = utilAt(this.U, i, base);
     if (node.fo & (1 << i)) { for (j = 0; j < K; j++) { var a0 = new Float64Array(ni); for (h = 0; h < ni; h++) a0[h] = pm[h] * base; out.push(a0); } return out; }
     return out;
   };
@@ -1452,7 +1466,9 @@
       var k = node.live[0] === i ? node.live[1] : node.live[0], f = ot[0] === k ? ot[1] : ot[0], Hk = this.H[k], iFirst = i < k;
       var slI = ot.indexOf(k), slK = this.others(k).indexOf(i), so = this.leafStrat(node, k, avg), sm = this.same[i][k];
       Bt = Math.min(CONT.beta * T, Bt);
-      var P2 = T + 2 * Bt, xs = [R[k], new Float64Array(Hk.n), new Float64Array(Hk.n)], W = [0, 1, 2].map(function () { return new Float64Array(ni); }), Cm = [0, 1, 2].map(function () { return new Float64Array(ni); }), Sc = new Float64Array(52 * 3), Sv = new Float64Array(3);
+      var P2 = T + 2 * Bt;
+      if (this.U) { var u0 = utilAt(this.U, i, base), uw = utilAt(this.U, i, base + T), uW = utilAt(this.U, i, base + T + Bt), uL = utilAt(this.U, i, base - Bt); base = u0; T = uw - u0; Bt = u0 - uL; P2 = uW - uL; }
+      var xs = [R[k], new Float64Array(Hk.n), new Float64Array(Hk.n)], W = [0, 1, 2].map(function () { return new Float64Array(ni); }), Cm = [0, 1, 2].map(function () { return new Float64Array(ni); }), Sc = new Float64Array(52 * 3), Sv = new Float64Array(3);
       for (var r = 0; r < list.length; r++) {
         var ro = list[r], A = ro.p[i], Bl = ro.p[k], pk = ro.pol[k], pI = ro.pol[i];
         for (q = 0; q < Bl.h.length; q++) {
@@ -1488,6 +1504,11 @@
     var G = new Float64Array(7), PIl = PATHS3.filter(function (pt) { return pt.S[i]; }), NP = PIl.length;
     var PTi = new Int8Array(NP), PT0 = new Int8Array(NP), PT1 = new Int8Array(NP), PS0 = new Int8Array(NP), PS1 = new Int8Array(NP), PPOT = new Float64Array(NP), PB = new Float64Array(NP);
     PIl.forEach(function (pt, x) { PTi[x] = pt.ty[i]; PT0[x] = pt.ty[ot[0]]; PT1[x] = pt.ty[ot[1]]; PS0[x] = pt.S[ot[0]]; PS1[x] = pt.S[ot[1]]; PPOT[x] = T + (pt.bet ? pt.n * Bt : 0); PB[x] = pt.bet ? Bt : 0; });
+    if (this.U) {
+      var U3 = this.U, ub3 = utilAt(U3, i, base);
+      for (var pu = 0; pu < NP; pu++) { var ul3 = utilAt(U3, i, base - PB[pu]); PPOT[pu] = utilAt(U3, i, base - PB[pu] + PPOT[pu]) - ul3; PB[pu] = ub3 - ul3; }
+      T = utilAt(U3, i, base + T) - ub3; base = ub3;
+    }
     var Wf0 = new Float64Array(7), Wf1 = new Float64Array(7), Cf0 = new Float64Array(7), Cf1 = new Float64Array(7);
     var W00 = WW[0][0], W01 = WW[0][1], W02 = WW[0][2], W03 = WW[0][3], C00 = CC[0][0], C01 = CC[0][1], C02 = CC[0][2], C03 = CC[0][3];
     var W10 = WW[1][0], W11 = WW[1][1], W12 = WW[1][2], W13 = WW[1][3], C10 = CC[1][0], C11 = CC[1][1], C12 = CC[1][2], C13 = CC[1][3];
@@ -1736,7 +1757,7 @@
     for (i = 0; i < N; i++) { var row = []; for (k = 0; k < N; k++) { if (k === i) { row.push(null); continue; } var sm = new Int16Array(H[i].n); for (var hh = 0; hh < H[i].n; hh++) sm[hh] = H[k].pos[H[i].combo[hh]]; row.push(sm); } this.same.push(row); }
     this.tree = buildTreeN(spec);
     this.potCommon = this.tree.potCommon;
-    this.s0 = spec.stacks.slice();
+    this.s0 = spec.stacks.slice(); this.U = spec.util || null;
     this.spec = spec; this.t = 0; this.ms = 0; this.cancelled = false; this.stage = 0;
     this.ro = this.tree.cur ? buildRunouts(spec.board, H, spec.flopRunouts || 25, spec.rng, spec.rivers) : { list: [] };
     if (spec.maxRunouts && this.ro.list.length > spec.maxRunouts) { // flop: an evenly spaced subset of the (turn, river) samples
@@ -1887,7 +1908,7 @@
     return h;
   }
 
-  P.Solver = { solve: solve, Solver: Solver, regMatch: regMatch, SIZES: SIZES, CONT: CONT, JAM_MAX: JAM_MAX, buildTree: buildTree, buildRunouts: buildRunouts, eachNode: eachNode, search: search,
+  P.Solver = { solve: solve, Solver: Solver, utilAt: utilAt, regMatch: regMatch, SIZES: SIZES, CONT: CONT, JAM_MAX: JAM_MAX, buildTree: buildTree, buildRunouts: buildRunouts, eachNode: eachNode, search: search,
     wasmReady: wasmReady, WASM: WZ, solve3: solve3, Solver3: Solver3, SIZES3: SIZES3, CONT3: CONT3, buildTree3: buildTree3,
     SolverN: SolverN, buildTreeN: buildTreeN };
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));
