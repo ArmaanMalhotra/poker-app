@@ -1494,7 +1494,7 @@
           var to = mx === 0 ? rnd(f * potNow) : rnd(f * mx);
           to = Math.max(to, minTo); if (to >= 0.67 * capTo) to = capTo; tos.push(to);
         });
-        if (raises < MAX_RAISES3 && capTo - mx <= (spec.jamMax !== undefined ? spec.jamMax : JAM_MAX) * (potNow + toCall)) tos.push(capTo); // (M0 fixes: as buildTree)
+        if (raises < MAX_RAISES3 && (mx === 0 && spec.jamBet !== undefined ? capTo <= spec.jamBet * potNow : capTo - mx <= (spec.jamMax !== undefined ? spec.jamMax : JAM_MAX) * (potNow + toCall))) tos.push(capTo); // (M0 fixes: as buildTree)
         var wTo = -1;
         if (want && (want.kind === 'bet' || want.kind === 'raise' || want.kind === 'allin')) { wTo = Math.min(want.to, capTo); if (wTo > mx) tos.push(wTo); }
         if (node.cur && spec.extraTo) spec.extraTo.forEach(function (t) { if (t > mx && t <= capTo) tos.push(t); });
@@ -1857,7 +1857,7 @@
           var to = mx === 0 ? rnd(f * potNow) : rnd(f * mx);
           to = Math.max(to, minTo); if (to >= 0.67 * capTo) to = capTo; tos.push(to);
         });
-        if ((raises < maxR || jamOnly) && capTo - mx <= (spec.jamMax !== undefined ? spec.jamMax : JAM_MAX) * (potNow + toCall)) tos.push(capTo);
+        if ((raises < maxR || jamOnly) && (mx === 0 && spec.jamBet !== undefined ? capTo <= spec.jamBet * potNow : capTo - mx <= (spec.jamMax !== undefined ? spec.jamMax : JAM_MAX) * (potNow + toCall))) tos.push(capTo);
         var wTo = -1;
         if (wantR) { wTo = Math.min(want.to, capTo); if (wTo > mx) tos.push(wTo); }
         var seen = {};
