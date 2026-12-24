@@ -569,6 +569,7 @@
         if (CP) { await CP.prefetchApply(game, action, { alive: function () { return myRun === runId; } }); if (myRun !== runId) return; }
         // logged only (dayLog / exports); no bot can read it
         var sumH = CP ? CP.apply(game, action, { thinkMs: thinkMs, pre: preBox }) : game.apply(action, { thinkMs: thinkMs, pre: preBox });
+        if (CP && CP.ponder) CP.ponder(game, game.toAct(), true); // the next player's solve starts while this action is still being shown
         persist(); if (sumH) persistDayLog(); // the finished hand's record is saved with the state (a reload mid-showdown kept the hand but lost its log)
         await present(snap, sumH, myRun);
         continue;
@@ -599,6 +600,7 @@
       var snapB = betSnapshot();
       if (P.Learn && P.Learn.noteAction) P.Learn.noteAction(game, dec.action); // Learn mode hand review records the public action (nothing when off)
       var summary = CP ? CP.apply(game, dec.action) : game.apply(dec.action);
+      if (CP && CP.ponder) CP.ponder(game, game.toAct(), true);
       persist(); if (summary) persistDayLog();
       await present(snapB, summary, myRun);
     }
@@ -1088,6 +1090,7 @@
     TOPTS = to;
     TRACE = human;
     db.settings.speed = human ? 1 : 0.02;
+    var spq = /[?&]speed=([\d.]+)/.exec(location.search); if (spq) db.settings.speed = +spq[1]; // test: the real table pace (1 = Normal)
     var tsc = /[?&]thinkscale=([\d.]+)/.exec(location.search); if (tsc) THINK_SCALE = +tsc[1]; // test: realistic think (= search) time
     if (/shot=hands/.test(location.search)) { // screenshot helper: open the detail of a showdown hand
       var shotDone = false; window.__days = 99; // no automatic new days in screenshot mode

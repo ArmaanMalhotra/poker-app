@@ -631,6 +631,22 @@
   CONFIG.limpSBTight = 0.3;
   CONFIG.mwn = { maxN: 6, hands: [0, 0, 0, 80, 50, 40, 30], maxRaises: [0, 0, 0, 2, 1, 1, 1], jamRaise: [0, 0, 0, 0, 1, 0, 0], maxRunouts: [0, 0, 0, 20, 12, 12, 12],
     resid: 8, runouts: 10, rivers: [0, 0, 0, 12, 8, 8, 8], msMul: 1.9, iterCap: { 1: 30, 2: 60, 3: 200 }, iterMul: [0, 0, 0, 1, 1, 0.67, 0.5], minIters: 8 };
+  /* ------------------------------------------------------------------ v3-compute: hands per side by street
+     (research/v3/compute.md). Extra solver time is worth almost nothing as iterations (the 300-hand game is solved to a few
+     mbb after ~150) but a lot as hands: cutting a range to 270 hands + 30 strength buckets costs several times more EV at the
+     root than stopping early. `dec` = decision solves, `obs` = observation solves (range updates); per street, flop = [check-
+     down / blueprint leaf, k4 leaf]; a value >= 1326 is every hand (no buckets, and the bot's own hand is never missing, so
+     no forced re-solve). 'off' = CONFIG.maxHands / obsHandsFrac as before
+     (phones, slow machines, the benches). js/ai/compute.js switches to 'fast' on desktop browsers with a worker pool. 450 hands
+     was measured too: no gain on turns. */
+  CONFIG.v3cHands = 'off'; // 'off' | 'fast' (a key of v3cTab)
+  CONFIG.v3cTab = {
+    fast: { dec: { 1: [900, 600], 2: 900, 3: 1326 }, obs: { 1: [600, 450], 2: 600, 3: 1326 } } };
+  function v3cHands(spec, kind) {
+    var V = CONFIG.v3cTab[CONFIG.v3cHands]; if (!V) return;
+    var st = spec.board.length - 2, n = V[kind][st]; if (n && n.length) n = n[spec.leaf === 'k4' ? 1 : 0];
+    if (n > spec.maxHands) { spec.maxHands = n; spec.resid = n >= NC ? 0 : Math.max(spec.resid || 0, Math.round(n / 14)); }
+  }
   /* ------------------------------------------------------------------ Phase 2: postflop safe exploitation
      (research/phase2_research.md recommendations 2, 3, 4, 6; the per-opponent model is P.OppModel in opponentModel.js,
      kept in this bot's own profile of each opponent). With no data every piece is exactly the Stage 2 behaviour.
@@ -1230,6 +1246,7 @@
     if (xp) spec.wantEV = true;
     if (x2 && x2.coach) { spec.wantEV = true; if (x2.coach.extraTo) spec.extraTo = x2.coach.extraTo; } // Learn-mode review only (coachSpot)
     setLeaf(SEARCH.leaf, spec, game);
+    v3cHands(spec, 'dec');
     var own = SEARCH.ownSizes && SEARCH.ownSizes[h.street];
     if (own) spec.rootSizes = own;
     bbAggr(spec, game, actor, me, L);
@@ -1387,6 +1404,7 @@
     };
     trimExcess(spec);
     setLeaf(SEARCH.obsLeaf, spec, game);
+    v3cHands(spec, 'obs');
     bbAggr(spec, game, actor, me, L);
     v3Spec(spec, true);
     return v3Done(P.Solver.solve(spec), spec, true);
