@@ -569,11 +569,11 @@
      mbb after ~150) but a lot as hands: cutting a range to 270 hands + 30 strength buckets costs several times more EV at the
      root than stopping early. `dec` = decision solves, `obs` = observation solves (range updates); per street, flop = [check-
      down / blueprint leaf, k4 leaf]; a value >= 1326 is every hand (no buckets, and the bot's own hand is never missing, so
-     no forced re-solve). 'off' = CONFIG.maxHands / obsHandsFrac as before. js/ai/compute.js switches to the 'fast' table on
-     desktop browsers with a worker pool; phones, slow machines and the benches use 'std'. */
-  CONFIG.v3cHands = 'std'; // 'off' | 'std' | 'fast' (a key of v3cTab)
+     no forced re-solve). 'off' = CONFIG.maxHands / obsHandsFrac as before
+     (phones, slow machines, the benches). js/ai/compute.js switches to 'fast' on desktop browsers with a worker pool. 450 hands
+     was measured too: no gain on turns. */
+  CONFIG.v3cHands = 'off'; // 'off' | 'fast' (a key of v3cTab)
   CONFIG.v3cTab = {
-    std: { dec: { 1: [450, 400], 2: 450, 3: 1326 }, obs: { 1: [400, 350], 2: 400, 3: 1326 } },
     fast: { dec: { 1: [900, 600], 2: 900, 3: 1326 }, obs: { 1: [600, 450], 2: 600, 3: 1326 } } };
   function v3cHands(spec, kind) {
     var V = CONFIG.v3cTab[CONFIG.v3cHands]; if (!V) return;

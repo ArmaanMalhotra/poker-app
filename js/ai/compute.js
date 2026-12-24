@@ -811,7 +811,7 @@
   }
 
   /* v3-compute: hands per side follow the speed this machine actually reaches. Flop / turn decisions need about 120 iterations; if
-     they get fewer on average (slow or busy machine) the hand lists shrink to the 'std' table, with room to spare they grow
+     they get fewer on average (slow or busy machine) the hand lists shrink to the standard 300, with room to spare they grow
      back. Changed between hands only, so every solve of a hand (pondered or live, one belief to the next) uses one table. */
   var fastOk = false, itAvg = 0, itN = 0;
   function noteIters(ctx) {
@@ -819,11 +819,11 @@
   }
   function adaptHands() {
     if (!fastOk || itN < 5) return;
-    var E = P.Elite.CONFIG, to = E.v3cHands === 'fast' ? (itAvg < CFG.adaptLo ? 'std' : 'fast') : itAvg > CFG.adaptHi ? 'fast' : E.v3cHands;
+    var E = P.Elite.CONFIG, to = E.v3cHands === 'fast' ? (itAvg < CFG.adaptLo ? 'off' : 'fast') : itAvg > CFG.adaptHi ? 'fast' : E.v3cHands;
     if (to !== E.v3cHands) { E.v3cHands = to; itN = 0; if (PERF) console.log('PERFHANDS ' + to + ' (avg ' + Math.round(itAvg) + ' iterations)'); }
   }
   // v3-compute: a desktop with a worker pool solves with (nearly) whole ranges, CONFIG.v3cHands in elite.js
-  if (mode === 'worker' && POOL && P.Elite && P.Elite.CONFIG.v3cTab && !/[?&]hands=std\b/.test(Q)) { P.Elite.CONFIG.v3cHands = 'fast'; fastOk = true; }
+  if (mode === 'worker' && POOL && P.Elite && P.Elite.CONFIG.v3cTab && !/[?&]hands=off\b/.test(Q)) { P.Elite.CONFIG.v3cHands = 'fast'; fastOk = true; }
   if (mode === 'worker') startWorker(); else console.log('COMPUTE mode=' + mode + ' (' + modeWhy + ')');
   P.Compute = { CFG: CFG, decideBot: decideBot, prefetchApply: prefetchApply, apply: apply, thinking: thinking,
     ponder: ponder, ponderStop: ponderStop, ponderStats: function () { return PST; }, pondering: function () { return PON; },
