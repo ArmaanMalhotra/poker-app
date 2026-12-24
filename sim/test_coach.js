@@ -83,9 +83,12 @@ var SPOTS = [
   // --- sizing: top pair, weak kicker shoving 100bb into a 5bb flop pot: far too big
   { name: 'flop-tp-overjam', stackBB: 100, heroBtn: true, hero: 'Kc 4d', vill: 'Ah Qh', board: 'Ks 8d 3c 2h 6s',
     line: ['h:r 2.5', 'v:c', 'v:x', 'h:j'], expect: { d: 1, verdict: ['size', 'mistake'], sizeTag: ['too big'], minCost: 1 } },
-  // --- clear fold: queen high, no showdown value, facing a pot-sized river bet after the villain barrelled
+  // --- clear folds facing a pot-sized river bet after the villain barrelled. Queen high still beats most bluffs, so the size of that mistake
+  //     follows the solved bluffing range (2.2-7.2bb over the v3 switches: only the verdict is checked); six high beats nothing (about 23bb)
   { name: 'river-air-call-pot', stackBB: 100, heroBtn: true, hero: 'Qh Jh', vill: 'Ac Ah', board: 'Ks Kd 8c 4c 2s',
-    line: ['h:r 2.5', 'v:c', 'v:b 0.5p', 'h:c', 'v:b 0.75p', 'h:c', 'v:b 1p', 'h:c'], expect: { d: 3, verdict: ['mistake'], best: ['fold'], minCost: 3 } },
+    line: ['h:r 2.5', 'v:c', 'v:b 0.5p', 'h:c', 'v:b 0.75p', 'h:c', 'v:b 1p', 'h:c'], expect: { d: 3, verdict: ['mistake'], best: ['fold'] } },
+  { name: 'river-nothing-call-pot', stackBB: 100, heroBtn: true, hero: '6h 5h', vill: 'Ac Ah', board: 'Ks Kd 8c 4c 2s',
+    line: ['h:r 2.5', 'v:c', 'v:b 0.5p', 'h:c', 'v:b 0.75p', 'h:c', 'v:b 1p', 'h:c'], expect: { d: 3, verdict: ['mistake'], best: ['fold'], minCost: 10 } },
   { name: 'river-air-fold-pot', stackBB: 100, heroBtn: true, hero: 'Qh Jh', vill: 'Ac Ah', board: 'Ks Kd 8c 4c 2s',
     line: ['h:r 2.5', 'v:c', 'v:b 0.5p', 'h:c', 'v:b 0.75p', 'h:c', 'v:b 1p', 'h:f'], expect: { d: 3, verdict: ['good', 'close'] } },
   // --- clear call: top pair, top kicker facing a tiny river bet (needs ~8%)

@@ -209,21 +209,25 @@
         size = its big bets are more / less honest than its small ones, fast / slow = bet timing against its own pace
      E  enters the pot at its first preflop decision. base (never part of the advice), loss = shift in the hands after it
         lost a big pot (1 for the first 3 hands, 0.6 up to 10), win = the same after a big win
-   On 640k hands of real players exactly these reads predicted the player's next action better than its plain average;
-   postflop tilt, revenge, shown-bluff and stuck / ahead effects did not, so they are not here. */
+     R  the same river read learned as a deviation from what people in general do (CFG.pop) instead of from balance
+   On about 620k hands of real players these reads (bar timing, never tested) predicted the player's next action better than its
+   plain average; postflop tilt, revenge, shown-bluff and stuck / ahead effects did not, so they are not here. */
 (function (P) {
   'use strict';
   var clamp = P.clamp;
   var CFG = {
-    q: 2e-5, decay: 0.9995, gate: 1, capB: 1.2, capE: 0.6, bigLoss: 0.5, bluffMade: 0.45, tMin: 12, tFast: -0.9, tSlow: 0.9,
+    q: 2e-5, decay: 0.9995, gate: 1, capB: 1.2, capE: 0.6, bigLoss: 0.5, bluffMade: 0.45,
+    /* share of bluffs among people's called river bets by size (< .4, .4-.7, .7-1, 1-1.6, > 1.6 pot; mean of the 25/50NL and 600/1000NL
+       groups, HandHQ 2009), and for river raises one number that also counts weak pairs as bluffs (the strict count is 4-15%) */
+    pop: [0.175, 0.23, 0.23, 0.235, 0.185], popRaise: 0.16, popC: 0.7, tMin: 12, tFast: -0.9, tSlow: 0.9,
     B: { x: ['base', 'raise', 'size', 'fast', 'slow'], s0: [0.5, 0.5, 0.4, 0.6, 0.6] },
     E: { x: ['base', 'loss', 'win'], s0: [0.8, 0.35, 0.25] }
   };
   function logit(p) { return Math.log(p / (1 - p)); }
   function r6(x) { return Math.round(x * 1e6) / 1e6; }
   function filt(S) { var n = S.x.length, V = [], m = [], i, j; for (i = 0; i < n; i++) { m.push(0); for (j = 0; j < n; j++) V.push(i === j ? S.s0[i] * S.s0[i] : 0); } return { m: m, V: V, n: 0 }; }
-  function fresh() { return { v: 2, h: 0, sl: 999, sw: 999, B: filt(CFG.B), E: filt(CFG.E), tm: {} }; }
-  function get(pr) { if (!pr.psy || pr.psy.v !== 2) pr.psy = fresh(); return pr.psy; }
+  function fresh() { return { v: 3, h: 0, sl: 999, sw: 999, B: filt(CFG.B), R: filt(CFG.B), E: filt(CFG.E), tm: {} }; }
+  function get(pr) { if (!pr.psy || pr.psy.v !== 3) pr.psy = fresh(); return pr.psy; }
   function upd(f, x, y, e) { // one observation y (0 / 1), features x, reference rate e
     var n = x.length, z = logit(e), i, j, g = [], s = 0;
     for (i = 0; i < n; i++) z += x[i] * f.m[i];
@@ -253,10 +257,11 @@
   function after(n) { return n <= 3 ? 1 : n <= 10 ? 0.6 : 0; }
   function betX(psy, a, ms) { var p = pace(psy, ms); return [1, a.facing > 0 ? 1 : 0, clamp(Math.log(sizeOf(a) / 0.6) / 0.6, -1.5, 1.5), p < 0 ? 1 : 0, p > 0 ? 1 : 0]; }
   function indiff(a) { var b = sizeOf(a); return clamp(b / (1 + 2 * b), 0.08, 0.45); }
+  function people(a) { var b = sizeOf(a); return a.facing > 0 ? CFG.popRaise : CFG.pop[b < 0.4 ? 0 : b < 0.7 ? 1 : b < 1 ? 2 : b < 1.6 ? 3 : 4]; }
   /* end of hand, one opponent. shown = its combo index if it showed its cards, else -1; strs(board) = Equity.comboStrengths */
   function endHand(psy, h, seat, shown, strs) {
     var k, a, nr = 0, seen = false, last = null, lastMs, hu = 0;
-    fade(psy.B, CFG.B); fade(psy.E, CFG.E);
+    fade(psy.B, CFG.B); fade(psy.R, CFG.B); fade(psy.E, CFG.E);
     for (k = 0; k < h.p.length; k++) if (h.p[k].inHand) hu++;
     for (k = 0; k < h.actions.length; k++) {
       a = h.actions[k];
@@ -271,7 +276,10 @@
       } else if (ag && a.street === 3) last = null; // someone raised after its bet: not the last river aggressor
       if (ag && a.street === 0) nr++;
     }
-    if (last && shown >= 0 && h.board.length === 5) upd(psy.B, betX(psy, last, lastMs), strs(h.board).made[shown] < CFG.bluffMade ? 1 : 0, indiff(last));
+    if (last && shown >= 0 && h.board.length === 5) {
+      var bl = strs(h.board).made[shown] < CFG.bluffMade ? 1 : 0, bx = betX(psy, last, lastMs);
+      upd(psy.B, bx, bl, indiff(last)); upd(psy.R, bx, bl, people(last));
+    }
     if (last) learnPace(psy, lastMs);
     psy.h++; if (psy.sl < 999) psy.sl++; if (psy.sw < 999) psy.sw++;
     var net = h.result && h.result.net ? h.result.net[seat] || 0 : 0, st0 = Math.max(1, h.startStacks[seat]);
@@ -287,8 +295,16 @@
     }
     return { d: clamp(s, -cap, cap), c: w > 0 ? c / w : 0, why: why };
   }
-  /* log-odds that this river bet / raise is a bluff, relative to a balanced one; {d, c (confidence 0..1), why} */
-  function riverBluff(psy, a, ms, on) { return read(psy.B, CFG.B, betX(psy, a, ms), 0, on, CFG.capB, []); }
+  /* log-odds that this river bet / raise is a bluff, relative to a balanced one; {d, c (confidence 0..1), why}.
+     pop: start from people's average instead of from balance */
+  function riverBluff(psy, a, ms, on, pop) {
+    if (pop) {
+      var o = read(psy.R, CFG.B, betX(psy, a, ms), 0, on, 9, []), d0 = logit(people(a)) - logit(indiff(a)), t = Math.abs(d0) + Math.abs(o.d);
+      o.why.unshift('people ' + (d0 > 0 ? '+' : '') + d0.toFixed(2));
+      return { d: clamp(d0 + o.d, -CFG.capB, CFG.capB), c: t > 0 ? (Math.abs(d0) * CFG.popC + Math.abs(o.d) * o.c) / t : 0, why: o.why };
+    }
+    return read(psy.B, CFG.B, betX(psy, a, ms), 0, on, CFG.capB, []);
+  }
   /* log-odds shift of its entering a pot in the current hand (its general looseness is NOT included) */
   function entry(psy, on) { return read(psy.E, CFG.E, [1, after(psy.sl), after(psy.sw)], 1, on, CFG.capE, []); }
   P.PsyRead = { CFG: CFG, fresh: fresh, get: get, endHand: endHand, riverBluff: riverBluff, entry: entry, upd: upd };

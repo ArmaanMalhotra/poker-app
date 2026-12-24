@@ -636,3 +636,156 @@
     get: get, recordEq: recordEq, archMix: archMix, post: post, bluffPost: bluffPost, offEqPost: offEqPost, sizeTell: sizeTell,
     tBucket: tBucket, tLR: tLR, endHand: endHand, leaks: leaks, tilt: tilt, odds: odds, fromOdds: fromOdds, phi: phi };
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));
+
+/* ==================================================================== v3-exploit (Elite only): response model ("rm")
+   research/v3/exploit.md. A per-opponent model of HOW A PLAYER ACTS WITH A GIVEN HAND STRENGTH, in absolute terms (not as an
+   offset from Elite's own equilibrium, which moved with the beliefs and was circular in p2 / p3). Policy family, by strength s
+   (P.Equity.comboStrengths(board).str, percentile vs random incl. draws) and public spot:
+     continue vs a bet   sig((s - cut) / w), cut = human baseline + d + k * odds    grid over (d, k, w)
+     raise vs a bet      rv above a value threshold, rb with air                grid over (thr, rv, rb)
+     bet when unbet      bv above a value threshold, bm in the middle, ba air   grid over (thr, bv, bm, ba)
+   Learning (Bayes over each grid, Southey et al. 2005 "Bayes' Bluff"): at the end of a hand every postflop heads-up action of
+   the player is scored under every grid point, averaged over the hands it can hold given its preflop range and its OTHER
+   actions of the hand (or exactly its hand when shown). Cells (street x spot) share evidence with weight kap. Old evidence
+   decays per hand, faster when the model has recently predicted worse than Elite's own equilibrium.
+   Use (data-biased response, Johanson & Bowling 2009): inside Elite's decision solve the player follows the posterior-mean
+   policy with probability p and is a free (best-responding) player with 1 - p; p = pmax x q x confidence, where q is the
+   fixed-share posterior that this model predicts the player's actions better than the equilibrium does (an opponent that
+   switches style, or baits, drags q down within some tens of actions). Plain JSON state in the bot's profile (prof[seat].rm).
+   Hook for other per-opponent signals (tilt, timing, image...): prof[seat].rmAdj = { call: shift of the continue threshold
+   (-.1 = calls lighter), bluff: multiplier of its air / medium bet and raise rates, conf: multiplier of p }. Absent = neutral. */
+(function (P) {
+  'use strict';
+  var NB = 40, FX = [0.2, 0.33, 0.5, 0.75, 1.0, 1.5, 2.5, 5], TREM = 0.02;
+  var CFG = { kap: 0.35, kapNb: 0.15, priW: 5, decay: 0.995, decayFast: 0.9, spThr: -0.15, spGain: 0.2, qShare: 0.015, q0: 0.5, n0: 15, nPrior: 4, eqMin: 0.03 };
+  /* prior per cell = CFG.priW x the mean log likelihood per action of the same 13 pros (sim/priors/rm_prior.js; aggregates only) */
+  var PRI = {F11:[-1.43,-.8,-1.42,-.8,-1.42,-.8,-1.19,-.51,-1.18,-.51,-1.15,-.51,-.8,-.28,-.79,-.28,-.77,-.28,-.37,-.12,-.37,-.12,-.38,-.12,-.12,-.03,-.12,-.03,-.14,-.03,-.08,-.01,-.07,0,-.08,0,-.3,-.09,-.28,-.08,-.28,-.08],F12:[-1.4,-.7,-1.36,-.66,-1.31,-.63,-1.03,-.43,-.95,-.39,-.89,-.37,-.55,-.21,-.48,-.18,-.45,-.17,-.23,-.08,-.19,-.06,-.18,-.05,-.11,-.01,-.09,0,-.1,0,-.14,-.01,-.14,-.01,-.15,-.01,-.36,-.12,-.38,-.13,-.41,-.14],F21:[-1.69,-1.02,-1.56,-.85,-1.36,-.72,-1.42,-.7,-1.19,-.53,-.98,-.44,-1.05,-.43,-.78,-.28,-.62,-.23,-.65,-.22,-.42,-.11,-.38,-.11,-.35,-.1,-.21,-.02,-.29,-.06,-.2,-.02,-.15,0,-.32,-.07,-.27,-.05,-.35,-.09,-.55,-.19],F22:[-1.59,-1.04,-1.47,-.82,-1.26,-.64,-1.41,-.74,-1.14,-.52,-.89,-.37,-1.08,-.47,-.76,-.27,-.56,-.19,-.73,-.26,-.43,-.11,-.35,-.08,-.45,-.11,-.22,-.02,-.24,-.05,-.22,-.01,-.14,0,-.3,-.1,-.12,0,-.35,-.1,-.7,-.26],F31:[-1.69,-.99,-1.3,-.66,-.97,-.48,-1.26,-.64,-.86,-.36,-.65,-.26,-.87,-.38,-.51,-.16,-.44,-.13,-.58,-.19,-.28,-.04,-.34,-.08,-.39,-.08,-.18,0,-.34,-.08,-.25,-.03,-.21,-.02,-.44,-.13,-.28,-.05,-.46,-.13,-.64,-.26],F32:[-1.34,-.98,-1.1,-.61,-.86,-.41,-1.16,-.7,-.81,-.36,-.6,-.24,-.98,-.46,-.54,-.18,-.45,-.14,-.77,-.27,-.34,-.07,-.43,-.12,-.56,-.14,-.27,-.03,-.46,-.14,-.31,-.04,-.33,-.04,-.53,-.19,-.16,0,-.5,-.13,-.62,-.3],R11:[-.01,0,-.01,-.06,-.05,-.06,-.54,-.53,-.55,-.03,-.03,-.04,-.05,-.04,-.05,-.33,-.32,-.33,-.05,-.04,-.05,-.04,-.03,-.04,-.11,-.1,-.11],R12:[-.01,0,-.01,-.13,-.13,-.14,-.88,-.88,-.89,0,0,-.01,-.09,-.08,-.09,-.64,-.64,-.65,-.01,-.01,-.02,-.05,-.04,-.05,-.3,-.29,-.3],R21:[0,-.01,-.03,-.11,-.11,-.13,-.72,-.72,-.75,-.01,-.01,-.03,-.06,-.07,-.09,-.4,-.41,-.43,0,0,-.02,0,-.01,-.03,-.1,-.1,-.12],R22:[-.02,-.02,-.03,-.22,-.22,-.23,-1.2,-1.21,-1.22,-.02,-.02,-.03,-.19,-.19,-.2,-.93,-.93,-.94,0,0,-.01,-.09,-.09,-.1,-.45,-.45,-.46],R31:[-.09,-.09,-.12,-.09,-.1,-.13,-.42,-.42,-.46,-.08,-.08,-.12,-.04,-.04,-.07,-.14,-.15,-.18,-.09,-.1,-.13,-.02,-.03,-.06,0,0,-.04],R32:[-.09,-.09,-.11,-.19,-.19,-.22,-.91,-.91,-.94,-.06,-.06,-.09,-.1,-.1,-.13,-.47,-.47,-.5,-.04,-.04,-.07,0,0,-.03,-.07,-.07,-.09],B10:[-.29,-.22,-.18,-.16,-.18,-.14,-.11,-.11,-.14,-.11,-.09,-.1,-.15,-.09,-.04,-.03,-.07,-.03,0,0,-.05,-.02,-.01,-.02,-.35,-.29,-.25,-.23,-.29,-.25,-.23,-.23,-.31,-.28,-.27,-.28,-.4,-.33,-.28,-.25,-.17,-.13,-.1,-.1,-.13,-.1,-.09,-.1,-.29,-.22,-.17,-.14,-.08,-.04,-.02,-.01,-.06,-.03,-.01,-.03,-.41,-.34,-.29,-.26,-.23,-.18,-.16,-.15,-.23,-.2,-.18,-.19,-.49,-.41,-.36,-.33,-.17,-.12,-.1,-.09,-.13,-.1,-.09,-.1,-.39,-.31,-.26,-.23,-.09,-.04,-.02,-.01,-.07,-.04,-.03,-.04,-.4,-.33,-.28,-.25,-.12,-.08,-.05,-.05,-.13,-.1,-.09,-.1],B11:[-.1,-.07,-.08,-.13,-.06,-.04,-.06,-.13,-.07,-.07,-.1,-.18,-.09,-.06,-.07,-.12,-.06,-.05,-.07,-.13,-.09,-.09,-.12,-.2,-.4,-.38,-.39,-.44,-.4,-.38,-.41,-.47,-.46,-.46,-.49,-.57,-.16,-.12,-.12,-.17,-.06,-.04,-.06,-.13,-.11,-.1,-.14,-.22,-.12,-.09,-.09,-.14,-.04,-.03,-.05,-.11,-.11,-.11,-.14,-.22,-.29,-.26,-.26,-.31,-.23,-.22,-.24,-.3,-.33,-.33,-.36,-.45,-.2,-.17,-.17,-.22,-.05,-.04,-.06,-.13,-.16,-.16,-.19,-.27,-.15,-.11,-.11,-.16,-.01,0,-.02,-.09,-.14,-.13,-.16,-.25,-.16,-.13,-.13,-.17,-.04,-.03,-.05,-.11,-.19,-.19,-.22,-.31],B12:[-.08,-.1,-.15,-.25,-.13,-.16,-.21,-.32,-.24,-.27,-.33,-.46,-.34,-.36,-.41,-.51,-.4,-.43,-.48,-.59,-.52,-.55,-.62,-.75,-1.04,-1.06,-1.11,-1.21,-1.12,-1.15,-1.21,-1.32,-1.28,-1.31,-1.38,-1.51,-.04,-.06,-.11,-.21,-.14,-.17,-.23,-.34,-.37,-.4,-.47,-.6,-.21,-.22,-.28,-.38,-.32,-.34,-.4,-.51,-.56,-.59,-.66,-.79,-.64,-.66,-.71,-.81,-.78,-.8,-.86,-.97,-1.06,-1.09,-1.16,-1.29,0,-.02,-.07,-.17,-.15,-.18,-.24,-.35,-.51,-.54,-.61,-.74,-.08,-.1,-.15,-.25,-.24,-.27,-.32,-.43,-.61,-.64,-.71,-.84,-.28,-.3,-.35,-.45,-.46,-.48,-.54,-.65,-.86,-.89,-.96,-1.09],B20:[-.15,-.12,-.12,-.15,-.12,-.09,-.1,-.14,-.13,-.11,-.12,-.18,-.08,-.05,-.05,-.09,-.07,-.05,-.06,-.1,-.1,-.09,-.1,-.15,-.37,-.35,-.35,-.39,-.39,-.37,-.37,-.42,-.45,-.44,-.45,-.51,-.21,-.17,-.17,-.2,-.11,-.09,-.1,-.14,-.17,-.16,-.17,-.23,-.13,-.1,-.09,-.12,-.05,-.03,-.04,-.08,-.12,-.11,-.12,-.18,-.28,-.25,-.24,-.27,-.22,-.2,-.21,-.25,-.32,-.31,-.32,-.38,-.24,-.21,-.2,-.23,-.11,-.09,-.1,-.14,-.22,-.21,-.22,-.28,-.13,-.1,-.09,-.12,-.02,0,-.01,-.05,-.15,-.13,-.15,-.2,-.12,-.09,-.08,-.11,-.03,-.01,-.02,-.06,-.19,-.17,-.19,-.24],B21:[-.1,-.08,-.09,-.15,-.08,-.07,-.09,-.15,-.12,-.1,-.13,-.2,-.08,-.06,-.07,-.13,-.08,-.07,-.09,-.15,-.14,-.12,-.15,-.23,-.39,-.37,-.39,-.45,-.42,-.41,-.43,-.5,-.52,-.51,-.53,-.61,-.14,-.12,-.12,-.18,-.09,-.07,-.09,-.15,-.19,-.17,-.2,-.28,-.09,-.06,-.07,-.12,-.05,-.03,-.05,-.11,-.16,-.15,-.18,-.26,-.23,-.2,-.21,-.26,-.21,-.19,-.21,-.27,-.36,-.34,-.37,-.45,-.18,-.15,-.16,-.21,-.09,-.07,-.09,-.15,-.24,-.23,-.26,-.34,-.09,-.06,-.07,-.12,-.02,0,-.02,-.08,-.19,-.18,-.21,-.28,-.08,-.05,-.06,-.11,-.02,0,-.02,-.09,-.22,-.21,-.23,-.31],B22:[-.01,-.01,-.03,-.09,-.02,-.02,-.04,-.11,-.06,-.06,-.1,-.17,-.18,-.17,-.2,-.26,-.2,-.2,-.22,-.29,-.26,-.26,-.3,-.37,-.8,-.8,-.83,-.89,-.85,-.85,-.88,-.95,-.96,-.96,-.99,-1.07,-.02,-.01,-.03,-.09,-.02,-.02,-.05,-.12,-.17,-.18,-.21,-.29,-.12,-.11,-.13,-.19,-.13,-.13,-.16,-.23,-.3,-.3,-.34,-.42,-.5,-.5,-.52,-.58,-.54,-.54,-.57,-.64,-.75,-.75,-.79,-.86,-.01,0,-.02,-.08,-.03,-.03,-.06,-.13,-.29,-.3,-.33,-.41,-.03,-.02,-.04,-.1,-.07,-.07,-.09,-.16,-.34,-.35,-.38,-.46,-.16,-.15,-.17,-.23,-.22,-.22,-.25,-.31,-.54,-.54,-.58,-.65],B30:[-.36,-.21,-.16,-.2,-.36,-.22,-.18,-.22,-.38,-.25,-.21,-.26,-.25,-.1,-.05,-.09,-.26,-.12,-.07,-.12,-.29,-.15,-.11,-.17,-.4,-.25,-.21,-.24,-.42,-.28,-.24,-.28,-.47,-.33,-.3,-.35,-.36,-.21,-.16,-.2,-.36,-.22,-.18,-.22,-.43,-.29,-.26,-.31,-.22,-.06,-.02,-.05,-.23,-.08,-.04,-.09,-.3,-.17,-.13,-.19,-.23,-.08,-.03,-.07,-.26,-.11,-.07,-.12,-.36,-.22,-.19,-.24,-.45,-.3,-.25,-.29,-.36,-.21,-.17,-.22,-.42,-.28,-.25,-.3,-.3,-.15,-.1,-.14,-.23,-.09,-.05,-.09,-.31,-.18,-.14,-.2,-.24,-.08,-.04,-.07,-.18,-.04,0,-.04,-.28,-.15,-.11,-.17],B31:[-.2,-.12,-.12,-.2,-.21,-.13,-.13,-.22,-.23,-.16,-.17,-.27,-.15,-.06,-.06,-.14,-.16,-.08,-.08,-.17,-.19,-.12,-.13,-.24,-.36,-.28,-.27,-.36,-.38,-.31,-.31,-.4,-.45,-.38,-.39,-.49,-.22,-.14,-.14,-.22,-.21,-.13,-.13,-.22,-.28,-.21,-.22,-.33,-.12,-.04,-.04,-.12,-.12,-.05,-.05,-.14,-.22,-.15,-.16,-.26,-.16,-.08,-.08,-.16,-.18,-.11,-.11,-.2,-.31,-.24,-.25,-.35,-.29,-.2,-.2,-.28,-.2,-.13,-.13,-.22,-.31,-.24,-.25,-.36,-.18,-.1,-.09,-.17,-.11,-.04,-.04,-.13,-.23,-.16,-.18,-.28,-.13,-.04,-.04,-.12,-.08,0,0,-.09,-.21,-.14,-.15,-.26],B32:[-.1,-.01,0,-.06,-.12,-.03,-.02,-.09,-.16,-.08,-.07,-.15,-.17,-.08,-.07,-.13,-.19,-.11,-.1,-.17,-.24,-.16,-.16,-.24,-.6,-.51,-.5,-.57,-.64,-.56,-.55,-.62,-.72,-.64,-.64,-.72,-.1,-.01,0,-.06,-.12,-.04,-.03,-.1,-.23,-.15,-.15,-.23,-.12,-.03,-.01,-.07,-.15,-.06,-.05,-.12,-.27,-.19,-.19,-.27,-.37,-.28,-.26,-.32,-.41,-.33,-.32,-.39,-.57,-.49,-.49,-.57,-.15,-.06,-.05,-.11,-.12,-.04,-.03,-.1,-.28,-.2,-.2,-.28,-.13,-.04,-.03,-.09,-.12,-.04,-.03,-.1,-.3,-.21,-.21,-.29,-.23,-.14,-.12,-.19,-.23,-.15,-.14,-.21,-.43,-.35,-.35,-.43]};
+  function sig(x) { return x > 30 ? 1 : x < -30 ? 0 : 1 / (1 + Math.exp(-x)); }
+  function odds(fx) { return fx / (1 + 2 * fx); }
+  var S = []; for (var i0 = 0; i0 < NB; i0++) S.push((i0 + 0.5) / NB);
+  // ---- grids: parameters, log prior, curves
+  var GF = [], GR = [], GB = [];
+  // continue threshold = BASE[cell] + d + KB[street] * kk * (odds - odds(.5 pot)), width w: BASE / KB are what strong human players
+  // do (13 pros, 5,300 Pluribus-game pots with every card known: they fold softly by strength, and far more to big turn / river
+  // bets than pot odds alone say); d = this player's looseness, shared across streets; kk its size sensitivity
+  var BASE = { 11: 0.57, 21: 0.59, 31: 0.60, 12: 0.66, 22: 0.66, 32: 0.68 }, KB = [0, 0.6, 1.5, 2.0];
+  [-0.34, -0.24, -0.15, -0.07, 0, 0.08, 0.18].forEach(function (d) { [0, 1, 1.8].forEach(function (kk) { [0.035, 0.1].forEach(function (w) { GF.push({ d: d, k: kk, w: w, lp: -0.5 * Math.pow(d / 0.16, 2) - 0.5 * Math.pow((kk - 1) / 0.8, 2) }); }); }); });
+  [0.70, 0.80, 0.90].forEach(function (t) { [0.12, 0.4, 0.9].forEach(function (rv) { [0.01, 0.06, 0.18].forEach(function (rb) {
+    GR.push({ c: S.map(function (s) { return rv * sig((s - t) / 0.025) + rb * sig((0.5 - s) / 0.04); }), lp: rb > 0.1 ? -0.7 : 0 }); }); }); });
+  [0.60, 0.72, 0.85].forEach(function (t) { [0.3, 0.6, 0.92].forEach(function (bv) { [0.08, 0.35, 0.7].forEach(function (bm) { [0.03, 0.15, 0.35, 0.62].forEach(function (ba) {
+    GB.push({ c: S.map(function (s) { var v = sig((s - t) / 0.025), md = sig((s - 0.5) / 0.03) * (1 - v), ai = 1 - v - md; return bv * v + bm * md + ba * Math.max(0, ai); }), lp: 0 }); }); }); }); });
+  function contAt(g, fx, cell, dc) { var c = BASE[cell] + g.d + (dc || 0) + KB[+cell[0]] * g.k * (odds(fx) - 0.25); return S.map(function (s) { return sig((s - c) / g.w); }); }
+  function fresh() { return { v: 1, n: 0, LF: {}, LR: {}, LB: {}, nc: {}, qF: CFG.q0, qB: CFG.q0, dS: 0, dL: 0, dn: 0, sz: [2, 2 * Math.log(0.6)], ver: 0 }; }
+  function get(pr) { if (!pr.rm || pr.rm.v !== 1) pr.rm = fresh(); return pr.rm; }
+  function bin(s) { var b = Math.floor(s * NB); return b < 0 ? 0 : b >= NB ? NB - 1 : b; }
+  // cell keys: fold / raise 'street n' (n = 1 first bet, 2 a raise), bet 'street c' (c 0 initiative, 1 stab after a check, 2 lead)
+  function kapOf(a, b) { return a === b ? 1 : a[1] === b[1] ? CFG.kap : CFG.kapNb; }
+  function posterior(L, G, cell) {
+    var kd = G === GF ? 'F' : G === GR ? 'R' : 'B', E = PRI && PRI[kd + cell], lp = G.map(function (g, q) { return g.lp + (E ? CFG.priW * E[q] : 0); }), k, i;
+    for (k in L) { var w = kapOf(k, cell), row = L[k]; for (i = 0; i < lp.length; i++) lp[i] += w * row[i]; }
+    var mx = Math.max.apply(null, lp), t = 0, o = lp.map(function (x) { var y = Math.exp(x - mx); t += y; return y; });
+    return o.map(function (x) { return x / t; });
+  }
+  function neff(rm, kind, cell) { var n = 0; for (var k in rm.nc) if (k[0] === kind) n += rm.nc[k] * kapOf(k.slice(1), cell); return n; }
+  function meanCurve(w, curveOf) { var o = new Array(NB), i, b; for (b = 0; b < NB; b++) o[b] = 0; for (i = 0; i < w.length; i++) { if (w[i] < 1e-4) continue; var c = curveOf(i); for (b = 0; b < NB; b++) o[b] += w[i] * c[b]; } return o; }
+  var memo = typeof WeakMap === 'function' ? new WeakMap() : null;
+  function post(rm, kind, cell) { // cached per state version
+    var M = memo && memo.get(rm); if (!M || M.ver !== rm.ver) { M = { ver: rm.ver, p: {} }; if (memo) memo.set(rm, M); }
+    var k = kind + cell; return M.p[k] || (M.p[k] = posterior(kind === 'F' ? rm.LF : kind === 'R' ? rm.LR : rm.LB, kind === 'F' ? GF : kind === 'R' ? GR : GB, cell));
+  }
+  function contCurve(rm, cell, fx, adj) {
+    var w = post(rm, 'F', cell), d = adj && adj.call || 0;
+    return meanCurve(w, function (i) { return contAt(GF[i], fx, cell, d); });
+  }
+  function tiltAir(c, m) { return c.map(function (x, b) { return S[b] < 0.7 ? Math.min(0.95, x * m) : x; }); }
+  function raiseCurve(rm, cell, adj) { var c = meanCurve(post(rm, 'R', cell), function (i) { return GR[i].c; }); return adj && adj.bluff ? tiltAir(c, adj.bluff) : c; }
+  function betCurve(rm, cell, adj) { var c = meanCurve(post(rm, 'B', cell), function (i) { return GB[i].c; }); return adj && adj.bluff ? tiltAir(c, adj.bluff) : c; }
+  function tr(x, n) { return (1 - TREM) * x + TREM / n; }
+  /* probability of an action category (0 fold, 1 passive, 2 aggressive) per strength bin at a spot {st, nb, cx, fx, canRaise} */
+  function catCurve(rm, sp, cat, adj) {
+    if (sp.nb === 0) { var B = betCurve(rm, '' + sp.st + sp.cx, adj); return B.map(function (x) { return tr(cat === 2 ? x : 1 - x, 2); }); }
+    var cell = '' + sp.st + Math.min(2, sp.nb), F = contCurve(rm, cell, sp.fx, adj), R = sp.canRaise ? raiseCurve(rm, cell, adj) : null, n = R ? 3 : 2;
+    return F.map(function (c, b) { var r = R ? R[b] : 0; return tr(cat === 2 ? r : cat === 1 ? (1 - r) * c : (1 - r) * (1 - c), n); });
+  }
+  function confOf(rm, kind, cell, C2) { var n = neff(rm, kind, cell) + CFG.nPrior; return n / (n + (C2 && C2.n0 !== undefined ? C2.n0 : CFG.n0)); }
+  /* solver lock (plain data; js/ai/solver.js mdlStrat) for the opponent's nodes on street st, cx = its betting context */
+  function lockFor(rm, st, cx, C2, adj) {
+    var pm = C2.pmax * (adj && adj.conf !== undefined ? adj.conf : 1), c1 = st + '1', c2 = st + '2', cb = '' + st + cx, r3 = function (c) { return c.map(function (x) { return Math.round(x * 1e4) / 1e4; }); };
+    var q = function (x) { return C2.noq ? 1 : Math.min(1, 2 * x); }; // full weight unless the model predicts worse than the equilibrium
+    return { FX: FX, NB: NB, tr: TREM, F1: FX.map(function (f) { return r3(contCurve(rm, c1, f, adj)); }), F2: FX.map(function (f) { return r3(contCurve(rm, c2, f, adj)); }),
+      R1: r3(raiseCurve(rm, c1, adj)), R2: r3(raiseCurve(rm, c2, adj)), B: r3(betCurve(rm, cb, adj)), sz: Math.exp(rm.sz[1] / rm.sz[0]),
+      p1: pm * q(rm.qF) * confOf(rm, 'F', c1, C2), p2: pm * q(rm.qF) * confOf(rm, 'F', c2, C2), pB: pm * q(rm.qB) * confOf(rm, 'B', cb, C2) };
+  }
+  /* live scoring of one observed action: pm / pe = the model's and the equilibrium's predictive probability of its category */
+  function score(rm, facing, pm, pe) {
+    var k = facing ? 'qF' : 'qB', a = Math.max(CFG.eqMin, pm), b = Math.max(CFG.eqMin, pe), q = rm[k];
+    q = q * a / (q * a + (1 - q) * b); rm[k] = Math.round(1e4 * ((1 - CFG.qShare) * q + CFG.qShare * CFG.q0)) / 1e4;
+    var d = Math.log(a / b); rm.dn++; rm.dS += (d - rm.dS) * 0.12; rm.dL += (d - rm.dL) / Math.min(rm.dn + 5, 150);
+    rm.dS = Math.round(rm.dS * 1e4) / 1e4; rm.dL = Math.round(rm.dL * 1e4) / 1e4;
+  }
+  /* the postflop heads-up actions of `seat` in a finished hand: [{idx, st, nb, cx, fx, canRaise, cat, size, board}] */
+  function spots(h, seat) {
+    var N = h.p.length, out = [], live = 0, fold = {}, st = 0, nb = 0, init = -1, next = -1, chk = false, board = null, lx = 0, k, a;
+    for (k = 0; k < N; k++) if (h.p[k].inHand) live++;
+    for (k = 0; k < h.actions.length; k++) {
+      a = h.actions[k];
+      if (a.type === 'deal') { st = a.street; nb = 0; chk = false; board = a.board; lx = 0; if (next >= 0) init = next; next = -1; continue; }
+      if (a.seat < 0 || a.type === 'sb' || a.type === 'bb' || a.type === 'ante' || a.type === 'return') continue;
+      var ag = a.type === 'bet' || a.type === 'raise', fc = a.facing || 0;
+      if (st > 0 && live === 2 && a.seat === seat && board) {
+        var stk = (a.add || 0), sp = { idx: k, st: st, nb: nb, cx: init === seat ? 0 : chk ? 1 : 2, fx: fc > 0 ? fc / Math.max(1, a.pot - fc) : 0, canRaise: !lx, cat: a.type === 'fold' ? 0 : ag ? 2 : 1, board: board.slice(0, 2 + st) };
+        if (ag && nb === 0) sp.size = (a.add || 0) / Math.max(1, a.pot);
+        if (sp.nb > 0 !== fc > 0) sp = null; if (sp) out.push(sp);
+      }
+      if (a.type === 'fold') { fold[a.seat] = 1; live--; }
+      if (ag) { nb++; next = a.seat; lx = a.allIn ? 1 : 0; }
+      if (a.type === 'check') chk = true;
+    }
+    return out;
+  }
+  /* end of hand: w0 = the player's range (per combo) when the flop came, shown = its combo or -1, dead = cards it cannot hold */
+  function endHand(rm, h, seat, w0, shown, dead) {
+    var C = P.Cards, NC = C.NCOMBO, k, i, j, b, key, fast = (rm.dn > 12 && rm.dS < -0.08 && rm.dS < rm.dL - 0.08) , dec = Math.min(fast ? CFG.decayFast : CFG.decay, CFG.decay - CFG.spGain * Math.max(0, Math.min(1, (CFG.spThr - (rm.sp || 0)) / 0.3)));
+    [rm.LF, rm.LR, rm.LB].forEach(function (L) { for (key in L) for (i = 0; i < L[key].length; i++) L[key][i] = Math.round(L[key][i] * dec * 1e3) / 1e3; });
+    for (key in rm.nc) rm.nc[key] = Math.round(rm.nc[key] * dec * 1e3) / 1e3;
+    rm.n++;
+    var sp = spots(h, seat);
+    if (sp.length && w0) {
+      var bins = [], lik = [];
+      sp.forEach(function (x) {
+        var str = P.Equity.comboStrengths(x.board).str, bb = new Uint8Array(NC), cv = catCurve(rm, x, x.cat, null), l = new Float32Array(NC);
+        for (var c = 0; c < NC; c++) { bb[c] = bin(str[c]); l[c] = cv[bb[c]]; }
+        bins.push(bb); lik.push(l);
+      });
+      for (i = 0; i < sp.length; i++) {
+        var W = new Float64Array(NB), tw = 0, x = sp[i], B = bins[i];
+        if (shown >= 0) { W[B[shown]] = 1; tw = 1; }
+        else for (k = 0; k < NC; k++) {
+          var w = w0[k]; if (!(w > 1e-6) || dead[C.COMBO_A[k]] || dead[C.COMBO_B[k]]) continue;
+          for (j = 0; j < sp.length; j++) if (j !== i) w *= lik[j][k];
+          W[B[k]] += w; tw += w;
+        }
+        if (!(tw > 0)) continue;
+        for (b = 0; b < NB; b++) W[b] /= tw;
+        // surprise: standardised log score of the action under the model itself (mean 0 while the model is right); a run of
+        // surprises = the player changed, and old evidence is dropped fast until the predictions fit again
+        var pc = [0, 1, 2].map(function (ct) { if ((x.nb === 0 && ct === 0) || (ct === 2 && x.nb > 0 && !x.canRaise)) return 0; var cc = catCurve(rm, x, ct, null), t2 = 0; for (b = 0; b < NB; b++) t2 += W[b] * cc[b]; return t2; }), mu = 0, v2 = 0;
+        pc.forEach(function (y) { if (y > 0) mu += y * Math.log(y); }); pc.forEach(function (y) { if (y > 0) v2 += y * Math.pow(Math.log(y) - mu, 2); });
+        rm.sp = Math.round(1e4 * (0.9 * (rm.sp || 0) + 0.1 * Math.max(-3, Math.min(3, (Math.log(Math.max(1e-3, pc[x.cat])) - mu) / Math.sqrt(v2 + 0.05))))) / 1e4;
+        var add = function (L, G, cell, lk) { var row = L[cell] || (L[cell] = G.map(function () { return 0; })), g, m = -1e9, v = []; for (g = 0; g < G.length; g++) { var s = 0, cv2 = lk(g); for (b = 0; b < NB; b++) if (W[b] > 0) s += W[b] * cv2(b); v.push(Math.log(Math.max(1e-4, s))); if (v[g] > m) m = v[g]; } for (g = 0; g < G.length; g++) row[g] = Math.round((row[g] + v[g] - m) * 1e3) / 1e3; };
+        var bump = function (kk) { rm.nc[kk] = (rm.nc[kk] || 0) + 1; };
+        if (x.nb === 0) { var cb = '' + x.st + x.cx; add(rm.LB, GB, cb, function (g) { var c = GB[g].c; return function (b2) { return tr(x.cat === 2 ? c[b2] : 1 - c[b2], 2); }; }); bump('B' + cb); }
+        else {
+          var cf = '' + x.st + Math.min(2, x.nb), F0 = contCurve(rm, cf, x.fx), R0 = x.canRaise ? raiseCurve(rm, cf) : null, n = R0 ? 3 : 2;
+          if (x.cat !== 2) { add(rm.LF, GF, cf, function (g) { var c = contAt(GF[g], x.fx, cf); return function (b2) { return tr((1 - (R0 ? R0[b2] : 0)) * (x.cat === 1 ? c[b2] : 1 - c[b2]), n); }; }); }
+          bump('F' + cf);
+          if (R0) { add(rm.LR, GR, cf, function (g) { var r = GR[g].c; return function (b2) { return tr(x.cat === 2 ? r[b2] : (1 - r[b2]) * (x.cat === 1 ? F0[b2] : 1 - F0[b2]), n); }; }); bump('R' + cf); }
+        }
+        if (x.size > 0.05 && x.size < 6) { rm.sz[0] = rm.sz[0] * 0.95 + 1; rm.sz[1] = rm.sz[1] * 0.95 + Math.log(x.size); }
+      }
+    }
+    rm.ver++;
+  }
+  P.RespModel = { CFG: CFG, NB: NB, FX: FX, GF: GF, GR: GR, setPrior: function (x) { PRI = x; }, GB: GB, get: get, fresh: fresh, bin: bin, catCurve: catCurve, contCurve: contCurve, raiseCurve: raiseCurve, betCurve: betCurve,
+    lockFor: lockFor, score: score, spots: spots, endHand: endHand, post: post };
+})(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));

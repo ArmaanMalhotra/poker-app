@@ -8,7 +8,7 @@
    in-hand Elite beliefs (eliteStore.hand), which we cannot see; (3) when several human lines give identical nets
    (e.g. any raise size that gets folded to) the first one found is used.
    usage: jsc sim/bench/sessions/replay.js -- <saved_v1.json> <out.json> [maxNodesPerHand=600]   (run from poker/) */
-var FILES = ['js/core/rng.js','js/core/cards.js','js/core/evaluator.js','js/core/equity.js','js/core/engine.js','js/tourney.js','js/ai/preflop_data.js','js/ai/ranges.js','js/ai/opponentModel.js','js/ai/psyche.js','js/ai/tourneyPsyche.js','js/ai/archetypes.js','js/ai/leaks.js','js/ai/timing.js','js/ai/chat.js','js/ai/brain.js','js/ai/solver.js','js/ai/elite_preflop.js','js/ai/elite.js','js/game.js'];
+var FILES = ['js/core/rng.js','js/core/cards.js','js/core/evaluator.js','js/core/equity.js','js/core/engine.js','js/tourney.js','js/ai/preflop_data.js','js/ai/ranges.js','js/ai/opponentModel.js','js/ai/psyche.js','js/ai/tourneyPsyche.js','js/ai/archetypes.js','js/ai/leaks.js','js/ai/timing.js','js/ai/chat.js','js/ai/brain.js','js/ai/solver.js','js/ai/elite_preflop.js','js/ai/icmpf.js','js/ai/elite.js','js/game.js'];
 FILES.forEach(function (f) { load(f); });
 var P = globalThis.Poker, C = P.Cards, En = P.Engine;
 var db = JSON.parse(readFile(arguments[0])), sv = db.current.game, outPath = arguments[1], MAXN = +(arguments[2] || 600);

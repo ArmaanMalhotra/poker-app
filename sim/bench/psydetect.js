@@ -19,7 +19,7 @@ load('sim/bench/lib.js'); load('sim/bench/scripted.js'); load('sim/bench/psybots
         BENCH.prepHand(g, k % N, DEPTH, BENCH.mix(BENCH.mix(SEED, s), k + 1));
         var h = BENCH.playHand(g), res = h.result, sh = res.uncontested ? [] : res.shown;
         P.PsyRead.endHand(P.PsyRead.get(pr), h, 0, sh.indexOf(0) >= 0 ? cbi(h)(0) : -1, strs);
-        if (AT.indexOf(k + 1) >= 0) ['B', 'E'].forEach(function (f) { var X = P.PsyRead.CFG[f].x, n = X.length; X.forEach(function (nm, j) {
+        if (AT.indexOf(k + 1) >= 0) ['B', 'E', 'R'].forEach(function (f) { var X = P.PsyRead.CFG[f === 'R' ? 'B' : f].x, n = X.length; X.forEach(function (nm, j) {
           var key = f + '.' + nm + '@' + (k + 1), c = R[key] || (R[key] = [0, 0, 0, 0, 0, 0]), m = pr.psy[f].m[j], sd = Math.sqrt(pr.psy[f].V[j * n + j]), on = Math.abs(m) >= P.PsyRead.CFG.gate * sd;
           c[0]++; c[1] += m; c[2] += sd; if (on) c[m > 0 ? 3 : 4]++; c[5] += pr.psy[f].n; }); });
       }
