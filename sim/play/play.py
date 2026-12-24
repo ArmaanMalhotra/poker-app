@@ -10,7 +10,8 @@
   python3 sim/play/play.py review 7                  # a finished hand: Elite's cards and every Elite decision
   python3 sim/play/play.py list | stop               # sessions / stop the session's engine process
 
-Formats: hu200 / hu100 (heads-up, blinds 50/100, stacks reset every hand: the GTO Wizard / Slumbot set-up) and 6max20
+Formats: day6 is the app's cash day (six seats, five Elite bots, $1000 each, blinds 25/50, chips carry over, no rebuys; it ends
+when you bust or win every chip, and a new day starts with a new table). hu200 / hu100 (heads-up, blinds 50/100, stacks reset every hand: the GTO Wizard / Slumbot set-up) and 6max20
 (six seats, five Elite bots, 20bb reset every hand, blinds 25/50: the dup.js benchmark table). Every command after `new`
 works on the last session used (sim/play/out/CURRENT) unless --session is given.
 
@@ -50,6 +51,7 @@ FORMATS = {
     'hu200': {'kind': 'hu', 'depth': 200, 'n': 2, 'bb': 100},
     'hu100': {'kind': 'hu', 'depth': 100, 'n': 2, 'bb': 100},
     '6max20': {'kind': 'ring', 'depth': 20, 'n': 6, 'bb': 50},
+    'day6': {'kind': 'ring', 'depth': 20, 'n': 6, 'bb': 50, 'day': 1},  # the app's cash day: $1000 each, 25/50, chips carry over, no rebuys
 }
 RING_POS = ['BTN', 'SB', 'BB', 'UTG', 'HJ', 'CO']  # 6-max: offset of the player's seat from the button
 IDLE = int(os.environ.get('PLAY_IDLE', 4 * 3600))  # daemon idle timeout, seconds
@@ -261,7 +263,7 @@ class Engine:
             args = ['stack=%d' % (f['depth'] * 100), 'arch=' + c.get('arch', 'machine'), 'caps=%s' % c.get('caps', 1), 'det=1', 'seed=%d' % c['seed']]
             js = os.path.join(HERE, 'hu_host.js')
         else:
-            args = ['n=%d' % f['n'], 'depth=%d' % f['depth'], 'seed=%d' % c['seed'], 'caps=%s' % c.get('caps', 1), 'pseat=%d' % (f['n'] - 1), 'opps=' + c.get('opps', 'elite')]
+            args = ['n=%d' % f['n'], 'depth=%d' % f['depth'], 'seed=%d' % c['seed'], 'caps=%s' % c.get('caps', 1), 'pseat=%d' % (f['n'] - 1), 'opps=' + c.get('opps', 'elite')] + (['day=1'] if f.get('day') else [])
             js = os.path.join(HERE, 'six_host.js')
         return [JSC, js, '--'] + args
 
@@ -592,7 +594,11 @@ class Session:
         hp = self.cfg['hero_pos']
         off = RING_POS.index(hp) if hp != 'rotate' else (i - 1) % n
         btn = (ps - off) % n
-        rep = self.engine().call({'cmd': 'start', 'hand': i, 'btn': btn, 'seed': hs})
+        req = {'cmd': 'start', 'hand': i, 'btn': btn, 'seed': hs}
+        last = (self.pub['hand'] or {}).get('view', {}).get('day')
+        if last and last['over']:  # a new day: new table, new opponents, $1000 again
+            req['newday'] = mix32(hs, 0xda1)
+        rep = self.engine().call(req)
         if not rep.get('ok'):
             raise PlayError('engine error: %s' % rep.get('error'))
         hid = {'hand': i, 'seed': hs, 'btn': btn, 'decs': list(rep['hid']['decs']), 't0': time.time()}
@@ -624,20 +630,33 @@ class Session:
         holes = rep['hid']['holes']
         ps = v['pseat']
         net = v['net']
+        S6 = [None] * self.fmt['n']
+        for x in v['seats']:
+            S6[x['seat']] = x
         notes = self.pub['notes'].get(str(cur['i']), [])
         rec = {'i': cur['i'], 'session': self.name, 'format': self.cfg['format'], 'depth': self.fmt['depth'], 'n': v['n'], 'seed': hid['seed'], 'btn': v['btn'],
-               'player_seat': ps, 'positions': [s['pos'] for s in v['seats']], 'names': [s['name'] for s in v['seats']], 'archs': [s['arch'] for s in v['seats']],
+               'player_seat': ps, 'positions': [s and s['pos'] for s in S6], 'names': [s and s['name'] for s in S6], 'archs': [s and s['arch'] for s in S6],
                'holes': holes, 'board': v['board'], 'actions': v['actions'], 'decs': hid['decs'], 'net_bb': net, 'winnings': [round(x * 50) for x in net],
-               'player_hole': v['hole'], 'player_pos': v['seats'][ps]['pos'], 'player_net_bb': net[ps], 'showdown': not v['uncontested'], 'winners': v['winners'],
+               'player_hole': v['hole'], 'player_pos': S6[ps]['pos'], 'player_net_bb': net[ps], 'showdown': not v['uncontested'], 'winners': v['winners'],
                'notes': [nn['text'] for nn in notes], 'root_rev': self.cfg.get('root_rev'), 't': time.time(), 'secs': round(time.time() - hid.get('t0', time.time()), 1),
                'think_ms': sum(d.get('ms') or 0 for d in hid['decs'])}
-        jappend(self.log_path, rec)
         cur['over'] = True
         cur['result'] = {'player_net_bb': net[ps], 'showdown': not v['uncontested'], 'winners': v['winners']}
-        self.pub['results'].append({'i': cur['i'], 'player_net_bb': net[ps], 'player_pos': v['seats'][ps]['pos'], 'showdown': not v['uncontested']})
+        if v.get('day'):
+            rec['day'] = v['day']
+            self.day_done(cur, v)
+        jappend(self.log_path, rec)
+        self.pub['results'].append({'i': cur['i'], 'player_net_bb': net[ps], 'player_pos': S6[ps]['pos'], 'showdown': not v['uncontested']})
         self.save_public()
         self.save_secret({'hand': None, 'last': cur['i']})
         self.snapshot()
+
+    def day_done(self, cur, v):
+        d = v['day']
+        days = self.pub.setdefault('days', [])
+        if not days or days[-1]['no'] != d['no']:
+            days.append({'no': d['no'], 'first': cur['i']})
+        days[-1].update(last=cur['i'], end=d['over'], place=d['place'], left=d['left'], net=round((d['stackBB'] - 20) * 50))
 
     # ================================================================ dispatch
     def act(self, words):
@@ -850,14 +869,16 @@ def render_ring(S):
     cfg = S.cfg
     res = S.pub['results']
     tot = sum(r['player_net_bb'] for r in res)
-    ps = v['pseat']
+    pseat = v['pseat']
+    ps = next(k for k, s in enumerate(v['seats']) if s['you'])
+    day = v.get('dayNo')
     o = ['[%s] %s hand %d | You: %s | session %s%s bb over %d hand%s' % (S.name, cfg['format'], cur['i'], v['seats'][ps]['pos'], '+' if tot >= 0 else '', fbb(tot),
                                                                          len(res), '' if len(res) == 1 else 's')]
     o.append('You: %s   Board: %s%s   Pot %s bb' % (' '.join(v['hole']), ' '.join(v['board']) or '-', '' if v['done'] else '  (%s)' % v['street'], fbb(v['potBB'])))
     seats = []
     for s in sorted(v['seats'], key=lambda s: RING_POS.index(s['pos']) if s['pos'] in RING_POS else 9):
-        tag = 'YOU' if s['you'] else '%s(%s)' % (s['name'], s['arch'])
-        st = '%s %s: %s' % (s['pos'], tag, fbb(s['stackBB']))
+        tag = 'YOU' if s['you'] else s['name'] if day else '%s(%s)' % (s['name'], s['arch'])
+        st = '%s %s: %s' % (s['pos'], tag, fbb(s['stackBB'])) + (' ($%d)' % round(s['stackBB'] * 50) if day else '')
         if s['betBB']:
             st += ' [in %s]' % fbb(s['betBB'])
         if s['folded']:
@@ -890,9 +911,16 @@ def render_ring(S):
             if s['shown']:
                 o.append('shows: %s %s %s' % (s['pos'], s['name'], ' '.join(s['shown'])))
         w = ', '.join('%s %s %s bb%s' % (pos[x['seat']], 'wins', fbb(x['amountBB']), (' (' + x['hand'] + ')') if x.get('hand') else '') for x in v['winners'])
-        net = v['net'][ps]
+        net = v['net'][pseat]
         o.append('HAND OVER: %s. You %s %s bb. `next` for the next hand, `review %d` for the bots\' cards and decisions.' % (
             w, 'won' if net > 0 else 'lost' if net < 0 else 'net', fbb(abs(net)), cur['i']))
+        if day:
+            o[-1] = o[-1].split(' `next`')[0]
+            d = v['day']
+            if d['over'] == 'busted':
+                o.append('DAY %d OVER: you are out of chips and finish %d of 6. (-$1000)' % (d['no'], d['place']))
+            elif d['over'] == 'won':
+                o.append('DAY %d OVER: YOU WON THE TABLE, every chip is yours: 1st place. (+$%d)' % (d['no'], round(d['stackBB'] * 50) - 1000))
     else:
         L = v['legal']
         o.append('YOUR MOVE: ' + legal_text(L['check'], L['toCall'], L['canRaise'], L['minTo'], L['maxTo'], L['isBet']))
@@ -942,6 +970,8 @@ def summary(S, aivat=False):
                 o.append(ci_line('  you in %-3s' % pp, ci(xs)))
     sd = sum(1 for r in res if r['showdown'])
     o.append('showdowns %d of %d' % (sd, len(res)))
+    for d in S.pub.get('days', []):
+        o.append('day %d: hands %d-%d, %s, place %d of 6, $%+d' % (d['no'], d['first'], d['last'], d['end'] or 'not finished', d['place'], d['net']))
     nn = sum(len(v) for v in S.pub['notes'].values())
     o.append('notes: %d (%s)' % (nn, S.notes_path))
     if aivat:
@@ -970,6 +1000,8 @@ def review(S, n):
         if cur and cur['i'] == n and not cur['over']:
             raise PlayError('hand %d is not over: no review until it is (no peeking)' % n)
         raise PlayError('no finished hand %d in %s' % (n, S.log_path))
+    if S.fmt.get('day') and not S.pub.get('matchover'):
+        raise PlayError('as at a real table, hidden cards stay hidden: `review` opens when the match is over')
     o = []
     if S.fmt['kind'] == 'hu':
         o.append('hand %d (%s): Elite %s holds %s | you %s hold %s | board %s' % (n, rec['format'], rec['positions'][0], ' '.join(rec['hole']), rec['positions'][1],
@@ -985,11 +1017,11 @@ def review(S, n):
         ps = rec['player_seat']
         o.append('hand %d (%s), you %s with %s, board %s' % (n, rec['format'], rec['player_pos'], ' '.join(rec['player_hole']), ' '.join(rec['board']) or '-'))
         o.append('holes: ' + ' | '.join('%s %s %s%s' % (rec['positions'][s], 'You' if s == ps else rec['names'][s], ' '.join(rec['holes'][s]),
-                                                         '' if s == ps else ' (%s)' % rec['archs'][s]) for s in range(rec['n'])))
+                                                         '' if s == ps else ' (%s)' % rec['archs'][s]) for s in range(len(rec['positions'])) if rec['positions'][s]))
         o.append('bot decisions:')
         for d in rec['decs']:
             o.append(dec_text(d, '%s %s' % (rec['positions'][d['seat']], rec['names'][d['seat']])))
-        o.append('nets (bb): ' + ', '.join('%s %+.2f' % (rec['positions'][s], rec['net_bb'][s]) for s in range(rec['n'])))
+        o.append('nets (bb): ' + ', '.join('%s %+.2f' % (rec['positions'][s], rec['net_bb'][s]) for s in range(len(rec['positions'])) if rec['positions'][s]))
     if rec.get('notes'):
         o.append('notes at hand end: ' + ' | '.join(rec['notes']))
     later = [x['text'] for x in S.pub['notes'].get(str(n), [])][len(rec.get('notes') or []):]
@@ -1102,7 +1134,17 @@ def main(argv=None):
             # PLAY_AUTONEXT=N (arena matches): deal the next hand as soon as one ends, until N hands are finished
             tgt = int(os.environ.get('PLAY_AUTONEXT') or 0)
             while tgt and S.pub['hand']['over']:
+                dv = S.pub['hand']['view'].get('day')
+                if dv and not dv['over'] and len(S.pub['results']) < int(os.environ.get('PLAY_HARDCAP') or 10 ** 9):
+                    S.deal()  # a day is always played out
+                    print('\n' + render(S))
+                    continue
                 if len(S.pub['results']) >= tgt:
+                    if dv:
+                        S.pub['matchover'] = True
+                        S.save_public()
+                        for d in S.pub['days']:
+                            print('day %d: hands %d-%d, %s, place %d, $%+d' % (d['no'], d['first'], d['last'], d['end'] or 'stopped by the clock', d['place'], d['net']))
                     print('\nMATCH OVER: all %d hands played. Write your report now.' % len(S.pub['results']))
                     break
                 S.deal()

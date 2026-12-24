@@ -26,11 +26,19 @@ load('sim/bench/lib.js');
   var P = BENCH.loadAll(), A = BENCH.args, C = P.Cards, En = P.Engine;
   var N = +(A.n || 6), DEPTH = +(A.depth || 20), SEED = +(A.seed || 1), CAPS = +(A.caps || 1), PS = A.pseat === undefined ? N - 1 : +A.pseat;
   var EB = { iterCap: true, capScale: CAPS };
+  /* day=1 (format day6): the app's own cash day. A real P.Game with the player in the human seat, chips carry over, no
+     rebuys, the day ends when the player busts or has every chip; whole-range hand lists as on a desktop browser. */
+  var DAY = A.day === '1', dayNo = 1; if (DAY) P.Elite.CONFIG.v3cHands = 'fast';
   var ST = ['preflop', 'flop', 'turn', 'river'];
   var g = null, decs = [], hno = 0;
 
   function cs(c) { return C.cardStr(c); }
+  function mkDay(seed) {
+    var gm = new P.Game({ mode: 'elite', format: 'day', seed: seed >>> 0 || 1, humanSeat: PS, humanName: 'You', numPlayers: N, startStack: DEPTH * 50, stack: DEPTH * 50, sb: 25, bb: 50, ante: 0, eliteBench: EB });
+    gm.__benchRs = { on: true }; return gm;
+  }
   function mkGame() {
+    if (DAY) return mkDay(BENCH.mix(SEED, 1));
     var botSeats = []; for (var s = 0; s < N; s++) if (s !== PS) botSeats.push(s);
     var tiers = A.opps && A.opps !== 'elite' ? A.opps.split(',') : null, pols = [], k = 0;
     var archs = !tiers ? P.Archetypes.buildTable('elite', SEED, botSeats).map(function (b) { return b.arch; }) : null;
@@ -68,6 +76,7 @@ load('sim/bench/lib.js');
     if (res && !res.uncontested) res.shown.forEach(function (s) { shown[s] = 1; });
     var seats = [];
     for (var s = 0; s < N; s++) {
+      if (!h.p[s].inHand) continue; // (busted earlier in the day)
       seats.push({ seat: s, you: s === PS, name: s === PS ? 'You' : g.bots[s].name, arch: s === PS ? null : g.bots[s].arch, tier: s === PS ? null : g.bots[s].tier,
         pos: En.positionInfo(st, s).name, startBB: bb(h.startStacks[s]), stackBB: bb(st.seats[s].stack), betBB: bb(h.p[s].bet),
         folded: !!h.p[s].folded, allIn: !!h.p[s].allIn, shown: shown[s] && s !== PS ? h.holes[s].map(cs) : null });
@@ -84,12 +93,18 @@ load('sim/bench/lib.js');
     if (h.done) {
       v.net = res.net.map(bb); v.uncontested = !!res.uncontested;
       v.winners = res.winners.map(function (w) { return { seat: w.seat, amountBB: bb(w.amount), hand: res.scores && res.scores[w.seat] !== undefined ? P.Eval.describe(res.scores[w.seat]) : null }; });
+      if (DAY) {
+        var liv = g.liveCount(), out = !!st.seats[PS].busted, my = st.seats[PS].stack, ahead = 0;
+        for (s = 0; s < N; s++) if (s !== PS && !st.seats[s].busted && st.seats[s].stack > my) ahead++;
+        v.day = { no: dayNo, over: out ? 'busted' : liv < 2 ? 'won' : null, place: out ? liv + 1 : ahead + 1, left: liv, stackBB: bb(my), handNo: st.handNo };
+      }
     }
+    if (DAY) v.dayNo = dayNo;
     return v;
   }
   function hidView() {
     var h = g.state.hand, o = { decs: decs };
-    if (h.done) o.holes = h.holes.map(function (x) { return x.map(cs); });
+    if (h.done) o.holes = h.holes.map(function (x) { return (x || []).map(cs); });
     return o;
   }
   function reply() { var r = { ok: true, pub: pubView(), hid: hidView() }; if (g.state.hand.done) g.dayLog.length = 0; return r; }
@@ -105,9 +120,12 @@ load('sim/bench/lib.js');
     if (req.cmd === 'start') {
       if (g.state.hand && !g.state.hand.done) throw new Error('previous hand not finished');
       var btn = +req.btn; if (!(btn >= 0 && btn < N)) throw new Error('btn ' + req.btn);
-      BENCH.prepHand(g, btn, DEPTH, req.seed >>> 0 || 1);
+      if (DAY) {
+        if (req.newday) { g = mkDay(req.newday); dayNo++; }
+        g.state.rng = req.seed >>> 0 || 1; BENCH.seedHand(g, BENCH.mix(req.seed >>> 0, 0x5eed1));
+      } else BENCH.prepHand(g, btn, DEPTH, req.seed >>> 0 || 1);
       if (!g.startHand()) throw new Error('startHand failed');
-      if (g.state.hand.btn !== btn) throw new Error('button mapping');
+      if (!DAY && g.state.hand.btn !== btn) throw new Error('button mapping');
       hno = req.hand; decs = [];
       runBots();
       return reply();
