@@ -39,6 +39,7 @@ for (var li = 0; li < lines.length && done < MAX; li++) {
     cands.push(s);
   });
   var ro = { leaf: 'eq', extraTo: Object.keys(union).map(Number), rootSizes: { bet: [], raise: [] }, sizes: bl === 5 ? { bet: [0.25, 0.5, 1.0, 2.0], raiseP: [0.45, 1.0] } : { bet: [0.3, 0.6, 1.2], raiseP: [0.7] } };
+  if (A.refx) ro.sizes = { bet: ro.sizes.bet, raise: [2.5, 4] };
   if (bl === 4) { ro.depth = 1; ro.chanceN = CH[4]; ro.sizesBy = { 3: LATER }; } else if (bl === 3) { ro.depth = 2; ro.chanceN = CH[3]; ro.sizesBy = { 2: LATEF, 3: LATEF }; ro.sizes = { bet: [0.33, 0.8], raiseP: [0.7] }; }
   var ref = new S.Solver(mk(o, ro)); ref.run(FREE, 0); var m = mass(ref), hero = o.toAct, R = ref.tree.root, fv = value(ref, hero, m), n = ref.H[hero].n, A2 = R.acts.length;
   var stF = ref.strategy(R, true), wt = ref.H[hero].w, tw = 0, snap = save(ref), out = { ty: o.ty, d: o.depth, n: o.n, li: li, potBB: +(o.pot / o.bb).toFixed(1), spr: +(Math.min(o.stacks[0], o.stacks[1]) / o.pot).toFixed(2), use: {}, v: {}, it: {}, gap: +(100 * fv[1] / o.pot).toFixed(2) };
