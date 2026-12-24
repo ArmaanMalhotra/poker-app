@@ -104,6 +104,13 @@ folds, as GTO Wizard does almost always. It opens 2bb up to 30bb deep, 2.25bb up
 | 20bb SB first in | 28/48/14/10 | 7/66/26/1 | same: 1/73/25/1 |
 | 10bb SB first in | 30/26/0/44 | 17/53/0/30 | same: 10/61/0/29 |
 
+**After the merge (v3-integ).** Hands that never take the line to a node had an even split there (72o facing a 5-bet: 34/34/31). Elite can get
+there through its exploit step, so `sim/solve_hu.js` now fills those hands from their regrets and the charts were rebuilt: only hands with under 2% reach
+changed. In the browser the on-the-fly solve runs in slices (`rsJob`, longest 32 ms in Chrome, up to 1.2 s in total for one decision).
+How loose is the wide defence? 200bb BB v 2bb folds 12.8%; there is no reference at that size, but at 2.5bb the same chart folds 27.3% against GTO Wizard's
+26.1% (6342 hands). 20bb BB with an ante behind an open and a call folds 11.3% (UTG + HJ) and 1.2% (CO + BTN); lowering the multiway realisation from 0.86
+to 0.75 / 0.65 gives 23 / 29% and 9 / 21%, for calls worth at most about 0.2bb either way.
+
 Known weak spots: at 20bb the BB jams too much against a small raise (26-29% against about 19% published), and at 10bb the SB
 still folds a little too much. The published table has a small ante, so part of the gap in the short-stack rows is expected.
 

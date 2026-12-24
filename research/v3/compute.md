@@ -59,6 +59,10 @@ A solve's match key now covers every field of its spec, so a field added by anot
 - `sim/partest.sh` on the final code had not finished at commit time (machine busy): no failure in the jobs done so far. The same tests, except six table sizes, all passed one at a time at 01:43, with tier hash `99d31d41`, before the 450-hand table was removed.
 
 ## 5. Merging with v3-solver's WebAssembly engine
+**Done on v3-integ:** `wasmMax` 6 / `ponderMax` 6 (3 / 3 on phones), `ponderChunkMs` 150. A 2-minute headless Chrome run (6-handed, 20bb, 2 ponder
+workers): 25 of 25 heads-up worker solves on WebAssembly, 0 JS errors, 0 long tasks; `sim/test_compute.js` checks it too. `v3cHands` was not re-measured.
+The notes below are from before the merge.
+
 Not merged and not run together. From reading its code, `compute.js` needs:
 1. **`workerSource()`**: v3-solver's own line, `if (typeof S.solver_wasm === 'function') names.push('solver_wasm');`, right after the `names.forEach` check. The live, ponder and coach workers all use this source, so one line covers them. `index.html` must load `solver_wasm.js` before `compute.js` (v3-solver's diff does).
 2. **`workerMain`, first line**: `if (P.Solver.WASM) P.Solver.WASM.max = 6;`, and lower `CFG.ponderMax` from 12 to 6. The engine keeps 3 solves in memory; a fourth evicts one, which is lossless but means a full reload including the equity matrix. A ponder worker rotates among up to 12 solves, so it would reload constantly. Each memory starts at 10 MB, so use 3 and 3 on phones.
