@@ -206,6 +206,7 @@
   function workerSource() {
     var S = P.SRC || {}, names = ['rng', 'cards', 'evaluator', 'equity', 'solver'];
     names.forEach(function (n) { if (typeof S[n] !== 'function') throw new Error('module source missing: ' + n); });
+    if (typeof S.solver_wasm === 'function') names.push('solver_wasm'); // v3-solver: the solver's WebAssembly engine
     if (typeof S.bpabs === 'function' && typeof S.bpleaf === 'function') names = names.concat(['bpabs', 'bpleaf']); // M1 (code only; tables arrive by message)
     return 'self.Poker = {};\n' + names.map(function (n) { return '(' + S[n].toString() + ')(self.Poker);'; }).join('\n') +
       '\n(' + workerMain.toString() + ')(self.Poker);\n';
