@@ -21,6 +21,9 @@
             share all draws except downstream of their own differing decisions within a hand.
    perdeal  1: also print the per-deal AIVAT values (bb), so runs on the same seed can be paired deal by deal
    perseat  1 (heads-up): also the target's per-deal AIVAT (bb) in the replay where it is the BB (perDealBB) / the SB (perDealSB)
+   only     (heads-up, v3-turnfix) JSON file with a list of deal indices: play only the target's BB hand of those deals (the other
+            deals stay 0). For a switch that can only change deals a wider switch changed, this re-measures it at a fraction
+            of the cost; run the baseline with the same list, as the opponent models then see only these hands.
    cfg      Stage 2.2 search switches, key:value list into P.Elite.CONFIG.search (leaf:eq, safe:off, three:false, ...)
    oldjs    directory holding an older solver.js + elite.js (e.g. `git archive HEAD js`): `old` can then be used as
             target or opponent (old Elite, loaded side by side in its own namespace, also iteration-capped)
@@ -72,6 +75,7 @@ load('sim/bench/lbr.js');
   if (OPP === 'eq') { OPP = 'elite'; OPPCONF = OPPCONF || {}; if (OPPCONF.noExploit === undefined) OPPCONF.noExploit = true; }
   if (TGTCONF || OPPCONF) BENCH.installSeatConf();
   var HUM = A.hum === '1'; // (ov-pop) flag the opponent seats as human seats (state.seats[s].isHuman, public in the app)
+  var ONLY = A.only ? (function () { var o = {}; JSON.parse(read(A.only)).forEach(function (i) { o[i] = 1; }); return o; })() : null; // (v3-turnfix) see the header
   var CURVE = +(A.curve || 0), MEMCHECK = A.memcheck === '1', EDIAG = A.ediag === '1';
   var TILT_THR = (A.tiltthr || '0.15,0.25,0.4').split(',').map(Number), TILTKEY = A.tiltkey || null;
   var ediagAgg = {}, ediagN = 0, KNOWN_D = { path: 1, pfx: 1, kind: 1, combo: 1, pfK: 1, pfMapped: 1, pfmap: 1, onDecision: 1 };
@@ -275,6 +279,7 @@ load('sim/bench/lbr.js');
       var tilters = []; for (var ts in g.bots) if (g.bots[ts].bench && g.bots[ts].bench.kind === 'tilter') tilters.push(+ts);
       for (var k = 0; k < H; k++) {
         var dealSeed = BENCH.mix(gseed, k + 1);
+        if (ONLY && !(ONLY[b * H + k] && (N !== 2 || r === (k + 1) % 2))) continue; // (only=: the target's BB hand of the listed deals)
         BENCH.prepHand(g, k % N, DEPTH, dealSeed);
         var tiltNow = tilters.map(function (ts) { var rd = BENCH.eliteRead(g, r, ts, TILTKEY); if (rd.tiltSrc) tiltSrc = rd.tiltSrc; return { truth: !!g.bots[ts].bench.tilted, score: rd.tilt, all: rd.tilts }; });
         var th0 = Date.now();
@@ -321,6 +326,7 @@ load('sim/bench/lbr.js');
     oppDiag: oppDiag, paths: paths
   };
   if (A.tags === '1') res.tagRows = tagRows;
+  if (ONLY) { res.onlyIdx = Object.keys(ONLY).map(Number); res.onlyBB = res.onlyIdx.map(function (i) { return +dBB[i].toFixed(3); }); }
   if (FCAL) { res.foldCal = {}; for (var fk2 in fcal) { var fc = fcal[fk2]; res.foldCal[fk2] = { n: fc.n, pred: +(fc.pred / fc.n).toFixed(4), fold: +(fc.fold / fc.n).toFixed(4) }; } }
   if (A.sopt) res.sopt = SOPT;
   if (TGTCONF) res.tgtconf = TGTCONF;

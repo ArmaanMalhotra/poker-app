@@ -130,6 +130,14 @@
     // 0 = off. Flop, river, the SB and every other format are untouched.
     // turnPgSB: the same turn gadget when Elite is the SB facing the BB's turn bet (its turn folds: +2.0 +- 1.9 / +1.0 +- 1.7 bb, n.s.)
     bbTurnPg: 0, bbTurnTau: 1, turnPgSB: false,
+    // ---- v3-turnfix (research/v3/turnfix.md): scope and safety of the turn gadget above
+    //   turnPgFull / turnPgMax   the entering-model weight is bbTurnPg for bets up to turnPgFull x the pot and falls linearly to 0
+    //             (the safe gadget) at turnPgMax: against big overbets and jams the flat model is exploitable (LBR), against
+    //             ordinary sizes it is not. Infinity = every size (ov-hu's version).
+    //   turnAdapt null = off (the weight above for everyone). {L0, decay, clip, cap}: weight x P(this opponent's turn bets are as
+    //             bluffy as the flat model), from its SHOWN hands only: log odds = L0 + sum of decay^age x
+    //             clamp(log P(hand | flat model) - log P(hand | plain model), +-clip), clamped to +-cap.
+    turnPgFull: Infinity, turnPgMax: Infinity, turnAdapt: null,
     // ---- v3-preflop (research/v3/preflop.md): every switch of that branch is in this block
     // pfRS: preflop spots the charts do not have are solved on the fly (rsWhy / rsAt / P.PreSolver) instead of being read off
     // the nearest chart node or handed to the reads fallback. false = the old behaviour everywhere.
@@ -1029,6 +1037,17 @@
      opponent's best response gains 0.004 / 0.004 / 0.020% of the pot (flop / turn / river, 62 spots) at 0.02: free. 0 = off */
   CONFIG.v3Thresh = 0.02;
   CONFIG.v3Turn = true;
+  /* v3-turnfix (research/v3/turnfix.md). v3TurnObs: the observation solve of a heads-up turn action whose full river-out tree is over
+     v3TurnNodes[1] plays the river out on a thinner tree instead of falling back to the k4 leaf. The safe gadget holds Elite's fold at
+     that solve's answer, so with k4 there v3Turn never reached the turn fold. bet = turn sizes besides the observed one, raises /
+     rivRaises = bets + raises per street, nodes / iters / work (nodes x iterations, det mode) = limits, msMul = clock multiplier,
+     min = iterations below which this machine's node limit falls, spr = deepest stack (x pot). Only hands deeper than deepBB: at 20bb it
+     was not measured. null = off. */
+  // ON (heads-up big blind, 120 logged GTO Wizard spots: turn fold 0.515 -> 0.486, break-even 0.402; a best response gains no more; same time)
+  CONFIG.v3TurnObs = { bet: [0.75], raises: 2, rivRaises: 1, nodes: 2500, iters: 80, work: 150000, msMul: 2, min: 30, spr: 60 };
+  /* sizeSmooth: reading an opponent's first bet of a street of at most sizeSmoothMax x pot, P(size | hand) = (1 - m) x solve +
+     m x P(any bet | hand) x the size's share. Belief update only: the safe gadget does not use it. 0 = off */
+  CONFIG.sizeSmooth = 0; CONFIG.sizeSmoothMax = 1.05;
   /* ==== v3-sizing (research/v3/sizing.md): bet and raise sizes of the heads-up postflop trees (decision and observation solves)
        raisePot   raises by this fraction of the pot after the call, instead of to 3x the bet (null = 3x). 3x only suits bets near half pot:
                   against a 10% pot bet it raised to 30% pot, which made tiny bets nearly free. Measured on direct solves (value guaranteed
@@ -1663,7 +1682,8 @@
     if (!v3Engine() || spec.util) return; // (prize-equity payoffs, v3-icm: JS engine only)
     spec.eng = 'wasm'; spec.alg = CONFIG.v3Alg || 'dcfr'; spec.exactRo = !!CONFIG.v3ExactRo;
     fitDeep(spec, obs); // (v3-postflop: flops)
-    if (!CONFIG.v3Turn || spec.board.length !== 4 || Math.min(spec.stacks[0], spec.stacks[1]) > CONFIG.v3TurnSPR * spec.pot) return;
+    var deepObs = obs && !!CONFIG.v3TurnObs && spec.jamMax !== undefined; // (deepTree sets jamMax only above deepBB: shallow hands are untouched)
+    if (!CONFIG.v3Turn || spec.board.length !== 4 || Math.min(spec.stacks[0], spec.stacks[1]) > (deepObs ? Math.max(CONFIG.v3TurnSPR, CONFIG.v3TurnObs.spr) : CONFIG.v3TurnSPR) * spec.pot) return;
     var q = obs ? 1 : 0, sp = {}, by = {}, k, n;
     for (k in spec) sp[k] = spec[k];
     for (k in spec.sizesBy || {}) by[k] = spec.sizesBy[k];
@@ -1671,15 +1691,27 @@
     sp.depth = 1; sp.leaf = 'eq'; sp.sizesBy = by; sp.mrBy = { 3: +CONFIG.v3TurnRaises };
     if (CONFIG.v3TurnCards > 0) sp.chanceN = { 3: +CONFIG.v3TurnCards };
     n = P.Solver.buildTree(sp).nodes;
-    if (n > Math.min(CONFIG.v3TurnNodes[q], v3Cap[q])) return;
-    ['depth', 'leaf', 'sizesBy', 'mrBy', 'chanceN'].forEach(function (f) { if (sp[f] !== undefined) spec[f] = sp[f]; });
+    var T = deepObs ? CONFIG.v3TurnObs : null, thin = false;
+    if (n > Math.min(CONFIG.v3TurnNodes[q], v3Cap[q]) && T) { // (v3-turnfix: the observed bet and few other lines, still every river card)
+      by[2] = { bet: [].concat(T.bet), raise: P.Solver.SIZES[2].raise, raiseP: CONFIG.raisePot ? [].concat(CONFIG.raisePot) : undefined };
+      sp.mr0 = T.raises; sp.mrBy = { 3: T.rivRaises }; sp.rootSizes = null; sp.sizes = null;
+      n = P.Solver.buildTree(sp).nodes; thin = n <= Math.min(T.nodes, v3ThinCap);
+      if (thin) { spec.rootSizes = null; spec.sizes = null; spec.v3thin = 1; }
+    }
+    if (!thin && n > Math.min(CONFIG.v3TurnNodes[q], v3Cap[q])) return;
+    ['depth', 'leaf', 'sizesBy', 'mrBy', 'mr0', 'chanceN'].forEach(function (f) { if (sp[f] !== undefined) spec[f] = sp[f]; });
     spec.v3n = n;
     var it = CONFIG.v3TurnIters[q] * (spec.iters / SEARCH.iterCap[obs ? 'obs' : 'decide'][2]);
     // det mode (no clock): no more iterations than the browser's budget allows for a tree of this size
     spec.iters = Math.max(1, Math.round(spec.msBudget ? Math.min(CONFIG.v3TurnIters[q], it) : Math.min(it, (obs ? 52000 : 100000) / n)));
+    if (thin) { // det: the work a live observation may do (compute.js obsLiveMul x its budget); browser: more clock for this one solve
+      spec.iters = Math.max(1, Math.round(Math.min(T.iters * (spec.msBudget ? 1 : Math.min(1, it / CONFIG.v3TurnIters[1])), spec.msBudget ? 1e9 : T.work / n)));
+      if (spec.msBudget) spec.msBudget *= T.msMul;
+    }
   }
-  var v3Cap = [Infinity, Infinity];
+  var v3Cap = [Infinity, Infinity], v3ThinCap = Infinity;
   function v3Done(sol, spec, obs) { // (v3-solver: too few iterations on this machine -> smaller trees only from now on)
+    if (spec.v3thin) { if (spec.msBudget && sol && !sol.empty && sol.t < Math.min(CONFIG.v3TurnObs.min, spec.iters)) v3ThinCap = Math.min(v3ThinCap, spec.v3n * Math.max(1, sol.t) / CONFIG.v3TurnObs.min); return sol; }
     if (spec.v3n && spec.msBudget && sol && !sol.empty && sol.t < Math.min(CONFIG.v3TurnMin, spec.iters)) v3Cap[obs ? 1 : 0] = Math.min(v3Cap[obs ? 1 : 0], spec.v3n * Math.max(1, sol.t) / CONFIG.v3TurnMin);
     return sol;
   }
@@ -1750,6 +1782,26 @@
     if (!h || !h.startStacks || game.seat === h.bbSeat || actor === game.seat) return false;
     for (i = 0; i < h.p.length; i++) if (h.p[i].inHand) { n++; e = Math.min(e, h.startStacks[i] / st.bb); }
     return n === 2 && e > CONFIG.deepBB;
+  }
+  /* v3-turnfix: weight of the turn gadget's entering model against this opponent's bet of frac x pot */
+  function turnPg(game, opp, frac) {
+    var pg = +CONFIG.bbTurnPg, lo = CONFIG.turnPgFull, hi = CONFIG.turnPgMax, A = CONFIG.turnAdapt;
+    if (frac > lo) pg *= hi > lo ? clamp((hi - frac) / (hi - lo), 0, 1) : 0;
+    if (A && pg > 0) { var t = prof(game.world(), opp).tbl, l = A.L0 + (t ? t.L : 0); pg *= 1 / (1 + Math.exp(-l)); }
+    return pg;
+  }
+  /* v3-turnfix (turnAdapt): after a hand whose turn bettor showed its cards, how much better the flat entering model explains
+     the shown hand than the plain one, both as a distribution over the hands it could hold (our own cards removed) */
+  function turnEvidence(game, S, h, res, W) {
+    var A = CONFIG.turnAdapt, T = S.hand && S.hand.id === h.id ? S.hand.tbet : null;
+    if (!A || !T || res.uncontested || res.shown.indexOf(T.seat) < 0 || !h.holes[T.seat]) return;
+    var my = h.holes[game.seat], x = C.comboIndex(h.holes[T.seat][0], h.holes[T.seat][1]), dead = {}, a = 0, b = 0, tau = +CONFIG.bbTurnTau, k;
+    if (!my) return;
+    T.board.concat(my).forEach(function (c) { dead[c] = 1; });
+    for (k = 0; k < NC; k++) if (!dead[CA[k]] && !dead[CB[k]]) { a += T.w[k] * T.lik[k]; b += T.w[k] * Math.pow(T.lik[k], tau); }
+    if (!(a > 0 && b > 0)) return;
+    var d = Math.log(Math.pow(T.lik[x], tau) / b) - Math.log(T.lik[x] / a), t = prof(W, T.seat), q = t.tbl || (t.tbl = { L: 0, n: 0 });
+    q.L = clamp(q.L * A.decay + clamp(d, -A.clip, A.clip), -A.cap, A.cap); q.n++;
   }
   function oopIp(h, two) {
     var N = h.p.length, a = two[0], b = two[1], da = (a - h.btn + N - 1) % N, db = (b - h.btn + N - 1) % N; // seat after button acts first
@@ -1838,7 +1890,10 @@
       else if (x3 && x3.pg > 0 && x3.e) { spec.gadget.pg = x3.pg; spec.gadget.e = x3.e; } // (Phase 3: the same gadget)
       else if (sf.psy) { spec.gadget.pg = Math.max(sf.psy.c, sf.rmP || 0); spec.gadget.e = sf.psy.e; } // (v3-psyche: how often its river bets are bluffs)
       else if (sf.rmE && lockFor && rmOn()) { spec.gadget.pg = sf.rmP; spec.gadget.e = sf.rmE; } // (v3-exploit)
-      else if (CONFIG.bbTurnPg > 0 && sf.ltT && h.street === 2 && (bbDeepOpp(game, opp) || (CONFIG.turnPgSB && sbDeepOpp(game, opp)))) { spec.gadget.pg = +CONFIG.bbTurnPg; spec.gadget.e = sf.ltT; } // (ov-hu)
+      else if (CONFIG.bbTurnPg > 0 && sf.ltT && h.street === 2 && (bbDeepOpp(game, opp) || (CONFIG.turnPgSB && sbDeepOpp(game, opp)))) { // (ov-hu, v3-turnfix)
+        var tpg = turnPg(game, opp, L.toCall / Math.max(1, L.pot - L.toCall));
+        if (tpg > 0.02) { spec.gadget.pg = tpg; spec.gadget.e = sf.ltT; }
+      }
       else if (CONFIG.bbGadPg > 0 && sf.lt && bbDeepOpp(game, opp)) { spec.gadget.pg = +CONFIG.bbGadPg; spec.gadget.e = sf.lt; } // (bb-belief)
     }
     v3Spec(spec, false);
@@ -1889,6 +1944,7 @@
       if (sol) {
         var a = matchAction(sol, action, En.legal(st));
         if (a >= 0) pend.lik = actionLikelihood(sol, a, h.board);
+        if (a >= 0 && CONFIG.sizeSmooth > 0 && actor !== game.seat && pend.agg && L.toCall === 0 && action.to - h.p[actor].bet <= CONFIG.sizeSmoothMax * L.pot) smoothSize(pend.lik, sol, h.board); // (v3-turnfix)
         if (a >= 0 && actor !== game.seat && action.type === 'raise' && SEARCH.safe !== 'off') pend.safe = safeInfo(sol, a, action, L, h, actor);
         if (a >= 0 && actor !== game.seat && rmOn() && !sol.empty) pend.rm = rmPre(game, sol, action, L, h, actor); // (v3-exploit)
         if (a >= 0 && actor !== game.seat && p2model() && !sol.empty) pend.p2 = p2Pre(game, sol, a, L, h, actor);
@@ -1898,6 +1954,13 @@
     var tw = game.tracker && game.tracker.w[actor];
     pend.trBefore = tw ? Float32Array.from(tw) : null;
     return pend;
+  }
+  /* v3-turnfix (CONFIG.sizeSmooth): share part of the size choice between hands. lik.agg (the size's frequency) is unchanged */
+  function smoothSize(lik, sol, board) {
+    var m = +CONFIG.sizeSmooth, ck = -1, k; sol.tree.root.acts.forEach(function (x, i) { if (x.kind === 'check') ck = i; });
+    if (ck < 0) return;
+    var c = actionLikelihood(sol, ck, board), sh = lik.agg / Math.max(1e-6, 1 - c.agg);
+    for (k = 0; k < NC; k++) lik[k] = (1 - m) * lik[k] + m * Math.max(0, 1 - c[k]) * sh;
   }
   /* Likelihood of root action a for every combo of the actor's range. Never 0 just because a combo was not solved
      individually: tail combos take their residual bucket's strategy (solver H.map); anything still unmapped (a range
@@ -2045,6 +2108,10 @@
         w[k] *= (1 - alpha) * le + alpha * lt;
       }
       if (lv && hb.safe && hb.safe === pend.safe) hb.safe.lt = normMax(lv); // the gadget's entering model (bbGadPg)
+      if (lgT && CONFIG.turnAdapt && !hb.tbet) { // (v3-turnfix) kept for turnEvidence: the first turn bet, belief before it and the plain likelihood
+        var tb = hb.tbet = { seat: s, board: h.board.slice(), w: new Float32Array(NC), lik: new Float32Array(NC) };
+        for (k = 0; k < NC; k++) { tb.lik[k] = Math.max(1e-4, (1 - eps) * pend.lik[k] + eps * ag); tb.w[k] = pend.safe && pend.safe.prior ? pend.safe.prior[k] : 1; }
+      }
       if (lgT && hb.safe && hb.safe === pend.safe) hb.safe.ltT = normMax(lgT); // (ov-hu) the turn gadget's entering model (bbTurnPg)
     } else if (trLik) for (k = 0; k < NC; k++) w[k] *= trLik[k];
     if (pend.agg && s !== game.seat) { // (v3-psyche) how honest this player's river bets have been: the belief, and the safe re-solve's entering model
@@ -3579,6 +3646,7 @@
       var py = P.PsyRead.get(prof(W, s4)); py.hu = st.seats[s4].isHuman ? 1 : 0;
       P.PsyRead.endHand(py, h, s4, !res.uncontested && res.shown.indexOf(s4) >= 0 && h.holes[s4] ? C.comboIndex(h.holes[s4][0], h.holes[s4][1]) : -1, P.Equity.comboStrengths);
     }
+    turnEvidence(game, S, h, res, W); // (v3-turnfix)
     if (rmOn() && S.hand && S.hand.id === h.id && S.hand.b0) for (var s4 = 0; s4 < h.p.length; s4++) { // (v3-exploit) learn from every heads-up postflop pot
       if (s4 === game.seat || !h.p[s4].inHand || !S.hand.b0[s4]) continue;
       var dd = new Uint8Array(52), own4 = h.holes[game.seat], shk = !res.uncontested && res.shown.indexOf(s4) >= 0 && h.holes[s4];
