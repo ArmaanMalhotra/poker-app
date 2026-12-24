@@ -530,7 +530,7 @@
                 behind by the fitted leaf (solver.js FIT: check-down equity + a betting correction learned from full turn and
                 river solves of 6-max heads-up pots) instead of check-down equity / k4. The blueprint leaf of 20bb
                 heads-up tables (bpGate) keeps priority. false = as before.
-     fitTurn    the same for turn solves (instead of k4), with its own table
+     fitTurn    the same for turn solves (instead of k4), with its own table. OFF: no better than k4 on 42 held-out turns (v3Turn is)
      fitMaxBB   the table was trained on 14-38bb hands
      fitDepth   (wasm engine only) 1 = those flop solves also play the turn: betting on fitTurnCards sampled turn cards (sizes
                 fitTurnBet x pot and all-in, fitTurnRaises raises) with the turn's fitted leaf at the end of the turn; 2 = the
@@ -538,7 +538,7 @@
                 (decision, observation), fitHands = hands per side (0 = CONFIG.maxHands)
      bpBigTable bench only: the 20bb heads-up blueprint leaves also in heads-up pots of bigger tables */
   CONFIG.v3Post = true;
-  SEARCH.fitFlop = true; SEARCH.fitTurn = true; SEARCH.fitMaxBB = 45; SEARCH.bpBigTable = false;
+  SEARCH.fitFlop = true; SEARCH.fitTurn = false; SEARCH.fitMaxBB = 45; SEARCH.bpBigTable = false;
   SEARCH.fitDepth = 1; SEARCH.fitTurnCards = 12; SEARCH.fitRiverCards = 8; SEARCH.fitTurnBet = [0.75]; SEARCH.fitTurnRaises = 2; SEARCH.fitIters = [60, 40]; SEARCH.fitHands = 200;
   function fitDeep(spec, obs) { // (called by v3Spec: the engine is wasm)
     var d = +SEARCH.fitDepth, by = {}, k, L = { bet: [].concat(SEARCH.fitTurnBet), raise: P.Solver.SIZES[2].raise };
