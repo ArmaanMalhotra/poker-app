@@ -15,7 +15,8 @@ function off(x) { x = x || {}; x.pfRS = false; return x; }
 
 // bhExcess: a 14bb player facing a covering 100bb river jam plays as against a 15bb jam
 o = { n: 3, stacks: { BTN: 14, SB: 100, BB: 100 }, hero: 'BTN', hole: 'ThTd', board: 'Ks8d4c3s2h', line: [['BTN', 2.2], ['SB', 'f'], ['BB', 'c'], ['BB', 'c'], ['BTN', 'c'], ['BB', 'c'], ['BTN', 'c'], ['BB', 'a']] };
-P.EliteBench.capScale = 1; a = run(o, { bhExcess: false }); b = run(o); // (at 65 iterations TT is still mixing; the real budget is 260+)
+P.EliteBench.capScale = 1; CFG.rm.on = false; a = run(o, { bhExcess: false }); CFG.rm.on = true; b = run(o); // (the response model hides the old bug here)
+// // (at 65 iterations TT is still mixing; the real budget is 260+)
 ok(p(b, 'call') > 0.9 && p(a, 'call') < 0.9, 'bhExcess: TT calls the covering river jam (' + pct(p(a, 'call')) + ' -> ' + pct(p(b, 'call')) + ')');
 o.hole = 'QhJh'; b = run(o); ok(b.pFold > 0.95, 'bhExcess: QJ high folds to it (' + pct(b.pFold) + ')'); P.EliteBench.capScale = 0.25;
 
@@ -116,4 +117,4 @@ ok(a.path === 'post:solver3' && b.path === 'post:solverN' && b.pFold > a.pFold +
 o.stacks.SB = 42.5; b = run(o); ok(b.path === 'post:solver3', 'bhUneven3: even stacks keep the 3-way solver');
 
 print(fails ? fails + ' FAILURES' : 'bughunt: all ok');
-if (fails) quit(1);
+if (fails) throw new Error(fails + ' failures');

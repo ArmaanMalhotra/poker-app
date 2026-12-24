@@ -136,3 +136,21 @@ with nobody behind). In the all-in block the order should be: tiny all-ins, `pfR
 
 Reproduce: `pfspots.js` (spot tables), `pfmw_fit.js` (Pluribus comparison), `pfhu_hv.js` and `pfhu_shallow.js` (heads-up),
 `pfmw_eq.js` (multiway equity), `pfrs_time.js`, `pfcover.js`, all in `sim/bench/diag/`; regression test `sim/test_v3preflop.js`.
+
+## Openers facing a 3-bet (added after the Claude matches)
+Three match reports said Elite calls small 3-bets too often. The fit above never included that decision, so it was checked on the
+Pluribus match (6-max, 100bb, everyone else folded; Pluribus and the professionals together; `sim/bench/diag/pfop3.js`).
+
+| Opener | n | Real f/c/r | Charts | Solve before | Solve now | ll charts | ll before | ll now |
+|---|---|---|---|---|---|---|---|---|
+| in position, not UTG, held-out half | 418 | 48/40/12 | 40/45/15 | 38/52/10 | 51/39/10 | -0.90 | -0.98 | **-0.80** |
+| out of position, not UTG, held-out half | 246 | 41/43/15 | 33/45/22 | 50/36/14 | 46/41/14 | -1.21 | -0.92 | **-0.85** |
+| UTG, in position | 84 | 42/48/11 | 35/45/20 | 43/47/10 | 56/33/10 | **-1.10** | -1.39 | -1.40 |
+| UTG, out of position | 221 | 36/49/15 | 28/50/22 | 51/34/14 | 49/37/14 | **-1.11** | -1.22 | -1.19 |
+
+- `pfRSOpt.model3 {kip: 1.4, ip: 0.15}`: the in-position player realises less in a re-raised pot. Fitted on the other half (408 + 248
+  decisions). Used in every solve with two players left after a re-raise, at tables of 3 or more.
+- `pfRSOpt.deep3: 60`: from 60bb, an opener that was not first to act uses the solve instead of the chart. UTG keeps the chart, because
+  the solve reads UTG's range as too tight. That exception was chosen after seeing the table.
+- At 20bb the change is small: K-T offsuit still calls a small 3-bet, on price. There is no real data at that depth to say whether that is right.
+- No chip result: this is closeness to strong players, not a match.
