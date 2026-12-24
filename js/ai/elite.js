@@ -1041,6 +1041,7 @@
                   position left out keeps the tree's sizes. null (off): nothing tried on any street was clearly better. The closest was
                   { 3: { o: [0.2, 0.4, 0.75, 1.25, 2.0] } } (small river blocks and 2x overbets): +0.014 +- 0.013% of the pot on 70 fresh
                   spots at equal iterations, -0.006 +- 0.015 at equal time. */
+  CONFIG.openStyle = { pressurer: [0.2, 0.3], predator: [0, 0.1], ghost: [-0.1, 0], showman: [0, 0.1, 0.2, 0.3] }; // bb added to a first-in open, by personality ('machine' never varies); null = off
   CONFIG.raisePot = 0.6; CONFIG.jamBet = { 1: 2.5 }; CONFIG.jamBetMw = 1.5; // (3+ players: the check-down leaf overrates jams, so tighter)
   CONFIG.sizeMenu = null;
   CONFIG.v3TurnBet = [0.75]; CONFIG.v3TurnRaises = 2; CONFIG.v3TurnCards = 0; CONFIG.v3TurnIters = [100, 60];
@@ -2079,7 +2080,11 @@
     if (t === 'f') out.action = { type: 'fold' };
     else if (t === 'c') out.action = { type: L.toCall > 0 ? 'call' : 'check' };
     else if (t === 'a') out.action = { type: 'raise', to: L.maxTo };
-    else out.action = { type: 'raise', to: legalTo(L, raiseSize(st, h, seat, xc ? xc.toks : toks, effBB, ante, game, bot)) };
+    else {
+      var rTo = raiseSize(st, h, seat, xc ? xc.toks : toks, effBB, ante, game, bot);
+      if (h.raises === 0 && !limpers && !xc && toks.K > 2 && effBB >= 12) rTo += openStyle(bot, game, h) * bb;
+      out.action = { type: 'raise', to: legalTo(L, rTo) };
+    }
     return out;
   }
   /* (v3-bughunt, bhMwEq) all-in equity of a class against 2+ class ranges: log-linear in the product of its heads-up equity ratios */
@@ -2212,6 +2217,13 @@
   }
 
   /* the tree's raise size, applied to the real situation */
+  /* Opening size as a personal habit (Claude match reports: "every open is 2.1, from every seat, every time"). It depends on who opens
+     and on the hand number, never on the cards, so it tells an opponent nothing. Tables of 3+, first in, chart opens only. */
+  function openStyle(bot, game, h) {
+    var S = CONFIG.openStyle && CONFIG.openStyle[bot.p && bot.p.arch]; if (!S) return 0;
+    var x = Math.imul((game.botSeed ^ Math.imul(h.id + 1, 2654435761)) >>> 0, 2246822519) >>> 0;
+    return S[(x >>> 8) % S.length];
+  }
   function raiseSize(st, h, seat, toks, effBB, ante, game, bot) {
     var bb = st.bb, ch = chart(ante, effBB, key(toks, toks.length), toks.K, toks.oz), d = ch ? ch.near : null;
     var level = 0; toks.forEach(function (t) { if (t.t === 'r' || t.t === 'a') level++; });
