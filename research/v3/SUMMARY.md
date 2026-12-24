@@ -58,7 +58,7 @@ both the old and the improved bot at about the same rate, which says nothing abo
 ## Known weak spots
 
 1. Heads-up 100bb+: the big blind still folds the turn too often. About three quarters of that leak is left.
-2. 100bb turn decisions can use their whole time allowance on a busy computer.
+2. Heads-up 100bb turn decisions take up to 2.5 seconds, which is all the time they are allowed. On a busy computer some are cut short.
 3. Small 3-bets at 20bb: Elite still calls with hands like K-T offsuit, and there is no real data at that depth to judge it by.
 4. Monotone flops and 20bb 3-bet pots: still too many shoves.
 5. The prize-money code for tournaments is checked against theory, not by results: +67 +- 306 a tournament on a 1000 buy-in.
