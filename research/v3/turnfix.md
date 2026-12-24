@@ -19,7 +19,7 @@ Same code (v3-next 40c81fe), same 120 logged GTO Wizard spots, 200bb. Times are 
 
 - By size: 0.33 pot -4.8 +- 1.7 pp, 0.75 pot -2.3 +- 0.9, overbets -0.9 +- 0.8.
 - **Fresh spots:** 60 spots not used to choose the setting: 0.496 -> 0.467, **-2.9 +- 0.9 pp**. During this batch the machine was about 3x slower for the same work (observation median 1.30 s instead of 0.43 s), and the pair took 3.0 s median, 4.6 s p95. So the 1.88 s p95 above holds for a moderately busy Mac, not a saturated one. In the app the turn's hard 2.5 s stop still applies, so a slow machine gets fewer iterations, not a longer wait.
-- **100bb:** @@T100@@
+- **100bb:** **time not cleared.** In self-play on a saturated machine (load 16-19) the pair took 2.9 s median, 4.9 s p95 (18 turn answers, all on the thin tree). That is over the 2.5 s target, but no run without the switch finished under the same load, so how much is the switch and how much the machine is unknown. Run `sim/bench/diag/turntime.js` on an idle machine, with and without `econf=v3TurnObs:null`.
 - **Exploitability** (`turnexp.js`, now through Elite's real decision code, 24 spots): a player who knows Elite's strategy gains 11.15% of the pot with the best size, against 11.86% before (**-0.70 +- 0.48**). By size: 0.33 pot -0.37 +- 0.29, 0.75 pot -0.21 +- 0.23, 1.5 pot +0.03 +- 0.37, all-in -0.81 +- 0.66.
 - **Not shown to win money.** On these spots Elite's real hands change the decision too rarely: call-down value +0.10 +- 0.43 bb per spot. No match or LBR run was made.
 - At 20bb nothing changes. Some 20bb turn trees are over the limit too, so it may help there, but that was not measured.
