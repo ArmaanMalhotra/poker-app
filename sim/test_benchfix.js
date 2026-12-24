@@ -11,7 +11,7 @@ var FILES = ['js/core/rng.js', 'js/core/cards.js', 'js/core/evaluator.js', 'js/c
   'js/ai/ranges.js', 'js/ai/opponentModel.js', 'js/ai/psyche.js', 'js/ai/tourneyPsyche.js', 'js/ai/archetypes.js', 'js/ai/leaks.js', 'js/ai/timing.js',
   'js/ai/chat.js', 'js/ai/brain.js', 'js/ai/solver.js', 'js/ai/elite_preflop.js', 'js/ai/icmpf.js', 'js/ai/elite.js', 'js/game.js'];
 FILES.forEach(function (f) { load(f); });
-var P = globalThis.Poker, C = P.Cards, CFG = P.Elite.CONFIG, fails = 0, t0 = Date.now();
+var P = globalThis.Poker, C = P.Cards, CFG = P.Elite.CONFIG, fails = 0, t0 = Date.now(); CFG.pfV3 = CFG.pfRS = false; // (v3-preflop) these checks pin decisions of the old charts and fallbacks
 P.EliteBench = { iterCap: true, capScale: 0.25 };
 function ok(c, msg) { if (!c) { fails++; print('FAIL ' + msg); } else print('ok   ' + msg); }
 function card(s) { return C.parseCard(s); }
@@ -96,6 +96,9 @@ function pfxSpot(depth, eliteSB, hole, line, conf) {
   ok(JSON.stringify(b20off.vec) === JSON.stringify(b25off.vec), 'pfOpenFam false: a 2.0bb open gets the 2.5bb chart (old behaviour)');
   ok(b20.f > 0.17 && b20.f < 0.25, '200bb BB fold vs a 2.0bb open: ' + (100 * b20.f).toFixed(1) + '% (2.5bb chart: ' + (100 * b25.f).toFixed(1) + '%)');
   ok(b21.f > Math.min(b20.f, b225.f) - 1e-9 && b21.f < Math.max(b20.f, b225.f) + 1e-9, '2.1bb open: between the 2.0 and 2.25 solves (' + (100 * b21.f).toFixed(1) + '%)');
+  // the v3 charts: GTO Wizard's archived BB folds 26.1% to a 2.5bb open (6342 hands); smaller opens are defended wider, in order
+  var v3 = [2, 2.25, 2.5, 3].map(function (x) { return bbFold(x, { pfV3: true }).f; }), txt = v3.map(function (x) { return (100 * x).toFixed(1) + '%'; }).join(' / ');
+  ok(Math.abs(v3[2] - 0.261) < 0.03 && v3[0] > 0.1 && v3[0] < v3[1] && v3[1] < v3[2] && v3[2] < v3[3], 'v3 charts: BB fold vs 2 / 2.25 / 2.5 / 3bb: ' + txt);
   print('BB fold vs open at 200bb: 2.0 ' + (100 * b20.f).toFixed(1) + '%, 2.1 ' + (100 * b21.f).toFixed(1) + '%, 2.25 ' + (100 * b225.f).toFixed(1) + '%, 2.5 ' + (100 * b25.f).toFixed(1) + '%, 3.0 ' + (100 * bbFold(3.0).f).toFixed(1) + '%');
 })();
 

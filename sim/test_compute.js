@@ -4,9 +4,10 @@
       call finds its observation solve ready
    2. integrity: everything a bot sends to the workers is unchanged when the other players' hole cards and the undealt deck are swapped
    3. timing: a bot's earliest action time (minWait) and think time are fixed by the drawn plan alone
-   4. no pondered work is left running after a hand ends */
+   4. no pondered work is left running after a hand ends
+   5. the workers' heads-up solves run on the WebAssembly engine */
 var fails = 0; function ok(c, m) { if (!c) { fails++; print('FAIL ' + m); } else print('ok   ' + m); }
-var LOG = [], blobs = [], jscTimeout = setTimeout;
+var LOG = [], WP = [], WE = { wasm: 0, js: 0 }, blobs = [], jscTimeout = setTimeout;
 globalThis.clearTimeout = function () {}; // (jsc has none; every timer callback in compute.js checks whether it is still wanted)
 globalThis.setTimeout = function (f, ms) { if (!(ms > 3000)) return jscTimeout(f, ms || 0); }; // watchdogs would only keep the test alive
 globalThis.window = globalThis; globalThis.location = { search: '?pool=2', protocol: 'jsc:' }; globalThis.navigator = { hardwareConcurrency: 8, userAgent: 'test' };
@@ -18,10 +19,12 @@ globalThis.console = { log: function () {}, warn: function (m) { print('warn ' +
 globalThis.Worker = function (url) {
   var W = this, self = { postMessage: function (d) { setTimeout(function () { if (W.onmessage) W.onmessage({ data: d }); }, 0); } };
   (new Function('self', blobs[+url.slice(1)]))(self); W.self = self;
+  var wp = self.Poker, S0 = wp.Solver.Solver; WP.push(wp); // count the engines the worker's heads-up solves run on
+  wp.Solver.Solver = function (sp) { var s = new S0(sp); WE[s.we ? 'wasm' : 'js']++; return s; };
   W.postMessage = function (d) { LOG.push(d); setTimeout(function () { self.onmessage({ data: d }); }, 0); }; W.terminate = function () {};
 };
 load('sim/bench/diag/common.js');
-var P = DX.loadAll(); load('js/ai/compute.js');
+var P = DX.loadAll(); load('js/ai/solver_wasm.js'); load('js/ai/compute.js'); // (the order of index.html)
 var CP = P.Compute, C = P.Cards; CP.CFG.floorMs = 60; CP.CFG.guardMs = 400; CP.CFG.watchdogMs = 60000; CP.CFG.ponderIterMax = 60;
 P.Elite.CONFIG.v3cHands = 'off'; P.Elite.CONFIG.maxHands = 120;
 function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
@@ -55,6 +58,10 @@ async function sent(g, ms) { CP.ponder({ state: { hand: null } }, 0); LOG.length
     ok(n > 0 && hits === n, live + '-way: every bot decision continued an early solve (' + hits + '/' + n + ')');
     if (live === 2) ok(obsHit === closing && closing > 0, 'street-closing actions found their observation solve ready (' + obsHit + '/' + closing + ')');
   }
+  // v3-solver's WebAssembly engine really runs in the worker, with the configured number of solves kept loaded
+  ok(blobs.length > 0 && /solver_wasm|SolverWasm/.test(blobs[0]) && WP.length > 0 && WP.every(function (p) { return p.Solver.wasmReady() && p.Solver.WASM.max === CP.CFG.wasmMax; }), WP.length + ' workers: WebAssembly ready, ' + CP.CFG.wasmMax + ' solves kept loaded');
+  ok(WE.wasm > 0 && WE.js === 0, 'heads-up worker solves on the WebAssembly engine: ' + WE.wasm + ', on the JS engine: ' + WE.js);
+  ok(CP.CFG.ponderMax <= CP.CFG.wasmMax && LOG.filter(function (m) { return m.cmd === 'ponder'; }).every(function (m) { return m.chunk === CP.CFG.ponderChunkMs; }), 'no more pondered solves than stay loaded, longer ponder turns');
   // integrity: same public state, different hidden cards
   for (c = 0; c < 2; c++) {
     live = c ? 3 : 2; var out = [];

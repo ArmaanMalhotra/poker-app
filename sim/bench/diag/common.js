@@ -8,7 +8,7 @@ var DX = (function () {
     'js/ai/chat.js', 'js/ai/brain.js'];
   function loadAll(solverPath, elitePath) {
     CORE.forEach(function (f) { load(f); });
-    load(solverPath || 'js/ai/solver.js'); load('js/ai/elite_preflop.js'); load(elitePath || 'js/ai/elite.js'); load('js/game.js');
+    load(solverPath || 'js/ai/solver.js'); load('js/ai/elite_preflop.js'); load('js/ai/icmpf.js'); load(elitePath || 'js/ai/elite.js'); load('js/game.js');
     var Pk = globalThis.Poker;
     // optional overrides: mh=<maxHands> resid=<buckets> det=1 (iteration-capped deterministic solves, CONFIG.iterCap)
     if (args.mh) Pk.Elite.CONFIG.maxHands = +args.mh;

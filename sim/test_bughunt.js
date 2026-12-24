@@ -9,13 +9,15 @@ function p(r, k) { return +(r.probs[k] || 0); }
 function pct(x) { return Math.round(100 * x) + '%'; }
 function rz(r) { return p(r, 'raise') + p(r, 'allin'); }
 function all(d) { return { LJ: d, HJ: d, CO: d, BTN: d, SB: d, BB: d }; }
-var o, a, b;
+var o, a, b, n;
+// the bh* preflop fixes are the fallback of v3-preflop's on-the-fly solve: they are tested with it off, and its own answer (n) beside them
+function off(x) { x = x || {}; x.pfRS = false; return x; }
 
 // bhExcess: a 14bb player facing a covering 100bb river jam plays as against a 15bb jam
 o = { n: 3, stacks: { BTN: 14, SB: 100, BB: 100 }, hero: 'BTN', hole: 'ThTd', board: 'Ks8d4c3s2h', line: [['BTN', 2.2], ['SB', 'f'], ['BB', 'c'], ['BB', 'c'], ['BTN', 'c'], ['BB', 'c'], ['BTN', 'c'], ['BB', 'a']] };
-a = run(o, { bhExcess: false }); b = run(o);
+P.EliteBench.capScale = 1; a = run(o, { bhExcess: false }); b = run(o); // (at 65 iterations TT is still mixing; the real budget is 260+)
 ok(p(b, 'call') > 0.9 && p(a, 'call') < 0.9, 'bhExcess: TT calls the covering river jam (' + pct(p(a, 'call')) + ' -> ' + pct(p(b, 'call')) + ')');
-o.hole = 'QhJh'; b = run(o); ok(b.pFold > 0.95, 'bhExcess: QJ high folds to it (' + pct(b.pFold) + ')');
+o.hole = 'QhJh'; b = run(o); ok(b.pFold > 0.95, 'bhExcess: QJ high folds to it (' + pct(b.pFold) + ')'); P.EliteBench.capScale = 0.25;
 
 // bhJamDepth: a 20bb jam is a 20bb spot even with a 100bb player behind
 o = { n: 6, stacks: { BTN: 20 }, hero: 'SB', hole: 'AhJh', line: [['LJ', 'f'], ['HJ', 'f'], ['CO', 'f'], ['BTN', 'a']] };
@@ -29,8 +31,9 @@ ok(p(a, 'call') > 0.9 && Math.abs(p(b, 'call') - p(c, 'call')) < 0.05, 'bhEffRai
 
 // bhLimpFold: a limper folding to the 3-bet leaves the line on the chart
 o = { n: 6, stacks: all(30), hero: 'CO', hole: 'QhQd', line: [['LJ', 'c'], ['HJ', 'f'], ['CO', 4.5], ['BTN', 'f'], ['SB', 'f'], ['BB', 13], ['LJ', 'f']] };
-a = run(o, { bhLimpFold: false, bhCallers: false }); b = run(o);
+a = run(o, off({ bhLimpFold: false, bhCallers: false })); b = run(o, off()); n = run(o);
 ok(/fallback/.test(a.path) && !/fallback/.test(b.path), 'bhLimpFold: ' + a.path + ' -> ' + b.path);
+ok(/solve/.test(n.path) && n.pFold < 0.05, '... with pfRS: ' + n.path + ', QQ folds ' + pct(n.pFold));
 
 // bhJamCallers: aces do not fold to a jam and two callers; trash does
 o = { n: 6, stacks: all(12), hero: 'BB', hole: 'AhAd', line: [['LJ', 'f'], ['HJ', 'f'], ['CO', 'a'], ['BTN', 'c'], ['SB', 'c']] };
@@ -47,8 +50,9 @@ var R = P.Ranges, w3 = [R.topOf(R.uniform169(), 0.28, false), R.topOf(R.uniform1
 
 // bhCallers, on-tree but no overcall: 55 on the button behind an open and a cold call
 o = { n: 6, stacks: all(100), hero: 'BTN', hole: '5h5d', line: [['LJ', 'f'], ['HJ', 2.2], ['CO', 'c']] };
-a = run(o, { bhCallers: false }); b = run(o);
+a = run(o, off({ bhCallers: false })); b = run(o, off()); n = run(o);
 ok(a.pFold > 0.9 && p(b, 'call') > 0.8, 'bhCallers: 55 on the button behind an open and a call folds ' + pct(a.pFold) + ' -> ' + pct(b.pFold));
+ok(/solve/.test(n.path) && n.pFold < 0.6 && rz(n) < 0.3, '... with pfRS: folds ' + pct(n.pFold) + ', calls ' + pct(p(n, 'call')) + ', raises ' + pct(rz(n)));
 
 // bhEarlySeat: first in from the 10th seat
 [['QhQd', 25], ['AhAd', 25], ['QhQd', 50]].forEach(function (x) {
@@ -65,13 +69,15 @@ ok(a.pFold > 0.9 && p(b, 'call') > 0.8, 'bhCallers: 55 on the button behind an o
 
 // bhCallers: raise + two cold callers / 3-bet + cold call
 o = { n: 6, stacks: all(100), hero: 'CO', hole: '7h6h', line: [['LJ', 'f'], ['HJ', 'f'], ['CO', 2.2], ['BTN', 7], ['SB', 'c'], ['BB', 'f']] };
-a = run(o, { bhCallers: false }); b = run(o);
+a = run(o, off({ bhCallers: false })); b = run(o, off()); n = run(o);
 ok(rz(a) > 0.9 && rz(b) < 0.3, 'bhCallers: 76s re-raises a 3-bet and a cold call ' + pct(rz(a)) + ' -> ' + pct(rz(b)));
-o.hole = 'AhAd'; b = run(o); ok(rz(b) > 0.8, 'bhCallers: AA still re-raises (' + pct(rz(b)) + ')');
+ok(/solve/.test(n.path) && rz(n) < 0.3, '... with pfRS: calls ' + pct(p(n, 'call')) + ', re-raises ' + pct(rz(n)));
+o.hole = 'AhAd'; b = run(o, off()); n = run(o); ok(rz(b) > 0.8 && rz(n) > 0.8, 'bhCallers: AA still re-raises (' + pct(rz(b)) + ', with pfRS ' + pct(rz(n)) + ')');
 o = { n: 6, stacks: all(100), hero: 'BB', hole: '5h5d', line: [['LJ', 'f'], ['HJ', 'f'], ['CO', 2.2], ['BTN', 'c'], ['SB', 'c']] };
-a = run(o, { bhCallers: false }); b = run(o);
+a = run(o, off({ bhCallers: false })); b = run(o, off()); n = run(o);
 ok(rz(a) > 0.9 && p(b, 'call') > 0.6 && b.pFold < 0.05, 'bhCallers: 55 in the BB vs an open and two callers raises ' + pct(rz(a)) + ' -> ' + pct(rz(b)) + ', calls ' + pct(p(b, 'call')));
-o.hole = '7h2d'; b = run(o); ok(b.pFold > 0.6, 'bhCallers: 72o folds (' + pct(b.pFold) + ')');
+ok(/solve/.test(n.path) && p(n, 'call') > 0.6 && n.pFold < 0.05, '... with pfRS: calls ' + pct(p(n, 'call')) + ', raises ' + pct(rz(n)));
+o.hole = '7h2d'; b = run(o, off()); n = run(o); ok(b.pFold > 0.6 && n.pFold > 0.6, 'bhCallers: 72o folds (' + pct(b.pFold) + ', with pfRS ' + pct(n.pFold) + ')');
 
 // bhTinyRaise: QQ behind a 1.4bb all-in with 7 players to act
 function nine(conf, hole) { // the first seat to act jams 1.4bb, the next one is ours
@@ -86,8 +92,9 @@ ok(a.fold > 0.5 && b.fold < 0.1, 'bhTinyRaise: QQ folds to a 1.4bb jam with play
 ok(nine({}, '7h2d').fold > 0.8, 'bhTinyRaise: 72o still folds');
 
 // bhBfRatio: near the bubble a call-off keeps the hand order (55 may not call where 88 folds)
-(function () {
+(function () { // (the chart path of a tournament call-off; the tournament solve has its own tests)
   function call(hole, conf) {
+    conf.icm = {}; for (var k in CFG.icm) conf.icm[k] = CFG.icm[k]; conf.icm.pf = false;
     return BH.withConf(conf, function () {
       var g = new P.Game({ mode: 'sim', format: 'tourney', seed: 11, humanSeat: -1, tiers: Array(3).fill('elite'), archs: Array(3).fill('machine') }), bb = 100;
       g.state.handNo = 30; g.state.seats.forEach(function (s) { s.stack = 1000; }); g.startHand(); bb = g.state.bb;

@@ -6,7 +6,9 @@
    2. Clear folds still fold: 72o vs a 15bb shove with players behind on the bubble (not a small all-in: unchanged path),
       72o in the CO vs a 3bb shove with three players behind, 72o in the SB vs a 3bb shove with the BB behind on the
       bubble (AJo calls there).
-   3. Scope: a 20bb heads-up jam and a 200bb heads-up jam never take the new path; the switch off restores the old path. */
+   3. Scope: a 20bb heads-up jam and a 200bb heads-up jam never take the new path; the switch off restores the old path.
+   Parts 1-3 run with the tournament solve off (CONFIG.icm.pf, v3-icm), which otherwise decides these spots first; part 4 repeats
+   the tournament spots with it on: same calls and folds (AJo may also jam to isolate, so it is checked as never folding). */
 var FILES = ['js/core/rng.js', 'js/core/cards.js', 'js/core/evaluator.js', 'js/core/equity.js', 'js/core/engine.js', 'js/tourney.js', 'js/ai/preflop_data.js',
   'js/ai/ranges.js', 'js/ai/opponentModel.js', 'js/ai/psyche.js', 'js/ai/tourneyPsyche.js', 'js/ai/archetypes.js', 'js/ai/leaks.js', 'js/ai/timing.js',
   'js/ai/chat.js', 'js/ai/brain.js', 'js/ai/solver.js', 'js/ai/elite_preflop.js', 'js/ai/icmpf.js', 'js/ai/elite.js', 'js/game.js'];
@@ -56,8 +58,10 @@ function spot(o) {
   var d, bfv = P.Tourney.bubbleFactor(g.state, hero, h.lastAggressor);
   try { P.EliteDiag = {}; d = P.Elite.decide(g.bots[hero], g.eliteView(hero)); d.path = P.EliteDiag.path; } finally { for (k in save) { if (had[k]) CFG[k] = save[k]; else delete CFG[k]; } P.EliteDiag = undefined; }
   var pc = d.probs && d.probs.call !== undefined ? d.probs.call : (d.meta && d.meta.probs && d.meta.probs.call !== undefined ? d.meta.probs.call : (d.action.type === 'call' ? 1 : 0));
-  return { pCall: pc, act: d.action.type, path: d.path || (d.meta && d.meta.path), notes: (d.meta && d.meta.notes || []).join(' | '), bf: bfv };
+  var pf = (d.probs || (d.meta && d.meta.probs) || {}).fold; if (pf === undefined) pf = d.action.type === 'fold' ? 1 : 0;
+  return { pFold: pf, pCall: pc, act: d.action.type, path: d.path || (d.meta && d.meta.path), notes: (d.meta && d.meta.notes || []).join(' | '), bf: bfv };
 }
+var ICM = CFG.icm, NOICM = {}; for (var ik in ICM) NOICM[ik] = ICM[ik]; NOICM.pf = false; CFG.icm = NOICM;
 var OFF = { tinyAllIn: { on: false } };
 function show(r) { return 'pCall ' + r.pCall.toFixed(2) + ' [' + r.path + '] ' + r.notes; }
 
@@ -108,4 +112,15 @@ var hu200 = spot({ n: 2, cash: true, depth: 200, hero: 'BB', hole: 'AhKd', line:
 ok(hu200.path !== 'pre:allin-tiny' && hu200.pCall === hu200o.pCall, 'heads-up 200bb cash, SB jam: old path, same call probability (' + show(hu200) + ')');
 var full = spot({ level: 4, stacks: S20(15, 'UTG'), hero: 'BB', hole: '7h2d', line: [['UTG', 'a'], ['CO', 'f'], ['BTN', 'f'], ['SB', 'f']] });
 ok(full.path !== 'pre:allin-tiny' && full.pCall < 0.05, '72o in the BB vs a 15bb shove: old path, folds (' + show(full) + ')');
+
+/* ---- 4. the tournament solve (default) agrees on every spot above */
+CFG.icm = ICM;
+function icmSpot(name, fold, o) { var r = spot(o); ok(fold ? r.pFold > 0.95 : r.pFold < 0.05, 'tournament solve on: ' + name + (fold ? ' folds' : ' does not fold') + ' (pFold ' + r.pFold.toFixed(2) + ', ' + show(r) + ')'); return r; }
+userSpots.forEach(function (u) { icmSpot(u.name, false, { level: 4, stacks: u.stacks, hero: 'BB', hole: u.hole, line: u.line }); });
+var i1 = icmSpot('Elite 3bb in the BB vs a 20bb shove, K8o', false, { level: 4, stacks: S20(3, 'BB'), hero: 'BB', hole: 'Kh8d', line: [['UTG', 'a'], ['CO', 'f'], ['BTN', 'f'], ['SB', 'f']] });
+ok(i1.path === 'pre:icm', 'and the solve is what decided it');
+icmSpot('72o in the CO vs a 3bb UTG shove', true, { level: 4, stacks: S20(3, 'UTG'), hero: 'CO', hole: '7h2d', line: [['UTG', 'a']] });
+var B3 = { BTN: 3, SB: 15, BB: 30 };
+icmSpot('72o in the SB vs a 3bb BTN shove, bubble', true, { level: 4, busted: ['x', 'x'], stacks: B3, hero: 'SB', hole: '7h2d', line: [['BTN', 'a']] });
+icmSpot('AJo in the same spot', false, { level: 4, busted: ['x', 'x'], stacks: B3, hero: 'SB', hole: 'AhJd', line: [['BTN', 'a']] });
 print(fails ? fails + ' FAILURES' : 'ALL OK');

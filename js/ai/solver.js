@@ -2063,7 +2063,10 @@
     v.tag = JSON.stringify(q); return v;
   }
   function model(o) { o = o || {}; var m = { oop: FIT.oop, ip: FIT.ip, kappa: FIT.kappa, kip: FIT.kip, sprd: FIT.sprd, cold: FIT.cold, coldB: FIT.coldB, mwO: FIT.mwO, mwD: FIT.mwD, hf: 1, hv: model.hv || (model.hv = playability(FIT.q)) }; for (var k in o) m[k] = o[k]; return m; }
-  function solve(spec) {
+  /* job(spec) -> { step(ms): run for about ms (whole units: one root action of one player's update in one iteration), true when finished; res: the result }.
+     The iteration count is fixed and nothing depends on the clock, so any slicing gives the bit-identical result of solve(). */
+  function solve(spec) { var J = job(spec); J.step(Infinity); return J.res; }
+  function job(spec) {
     if (!CR) init();
     var CL = spec.cold || 0, CB = spec.coldB === undefined ? 0.6 * CL : spec.coldB, MD = spec.mwD || 0, MO = spec.mwO === undefined ? 0.92 : spec.mwO, MH = spec.mwH === undefined ? 1 : spec.mwH, MK = spec.mwK === undefined ? 1 : spec.mwK, pl = spec.p, n = pl.length, i, j, c, OOP = spec.oop === undefined ? 0.1 : spec.oop, MAXN = spec.maxNodes || 160, KA = spec.kappa || 1.15, KI = spec.kip === undefined ? KA : spec.kip, HS = spec.hf === undefined ? 1 : spec.hf, HV = spec.hv || HF, IPB = spec.ip === undefined ? 0.07 : spec.ip, SPRD = spec.sprd || 3.5, SZ = spec.sizes || {};
     var nodes, terms, nseq, seqP;
@@ -2148,13 +2151,13 @@
     }
     var root = build(false);
     if (nodes.length > MAXN) root = build(true);
-    if (nodes.length > 4000) return null;
+    if (nodes.length > 4000) return NONE;
     /* ---- ranges, strategies */
     var act = [], W0 = [];
     for (i = 0; i < n; i++) {
       var w = new Float64Array(169), t = 0, ix = [];
       for (c = 0; c < 169; c++) { w[c] = C.CLASS_COMBOS[c] * (pl[i].w ? pl[i].w[c] : 1); t += w[c]; }
-      if (!(t > 0)) return null;
+      if (!(t > 0)) return NONE;
       for (c = 0; c < 169; c++) { w[c] /= t; if (w[c] > 1e-6 || i === spec.me) ix.push(c); }
       W0.push(w); act.push(ix);
     }
@@ -2230,11 +2233,15 @@
       for (k = 0; k < m; k++) o[ix[k]] *= ms[ix[k]];
       return o;
     }
-    var it = 0, evRoot = null;
+    // spec.full (charts): a class that never takes the line to a node still gets its answer there (its regrets are valid), not an even split
+    var it = 0, evRoot = null, EPS = spec.full ? 1e-3 : 0;
     function walk(nd, me, upd) {
       if (nd.term) return value(nd, me);
-      var A = nd.acts.length, ix = act[me], m = ix.length, o = new Float64Array(169), a, k, x, v = [];
-      for (a = 0; a < A; a++) v.push(walk(nd.kids[a], me, upd));
+      for (var v = [], b = 0; b < nd.acts.length; b++) v.push(walk(nd.kids[b], me, upd));
+      return combine(nd, me, upd, v);
+    }
+    function combine(nd, me, upd, v) { // values of a node's actions -> its value (and the regrets of its player)
+      var A = nd.acts.length, ix = act[me], m = ix.length, o = new Float64Array(169), a, k, x;
       if (nd.p !== me) { for (a = 0; a < A; a++) for (k = 0; k < m; k++) o[ix[k]] += v[a][ix[k]]; return o; }
       for (k = 0; k < m; k++) { x = ix[k]; var s = 0; for (a = 0; a < A; a++) s += nd.sig[x * A + a] * v[a][x]; o[x] = s; if (upd) for (a = 0; a < A; a++) { var r = nd.reg[x * A + a] + v[a][x] - s; nd.reg[x * A + a] = r > 0 ? r : 0; } }
       if (nd === root) evRoot = v;
@@ -2242,9 +2249,12 @@
     }
     for (i = 0; i < n; i++) spread(i);
     var IT = spec.iters || Math.max(40, Math.min(120, Math.round(6000 / (terms.length + 20)))), hasN = []; for (i = 0; i < n; i++) hasN.push(nodes.some(function (nd) { return nd.p === i; }));
-    for (it = 1; it <= IT; it++) for (i = 0; i < n; i++) {
-      if (!hasN[i]) continue;
-      EB = {}; walk(root, i, true);
+    var part = [];
+    function update(i) { // one iteration of one player, a root action per call; true when it is complete
+      if (!hasN[i]) return true;
+      if (!part.length) EB = {};
+      if (part.length < root.acts.length) { part.push(walk(root.kids[part.length], i, true)); return false; }
+      combine(root, i, true, part); part = [];
       nodes.forEach(function (nd) {
         if (nd.p !== i) return;
         var A = nd.acts.length, ix = act[i], v = V[nd.seq];
@@ -2254,14 +2264,27 @@
         }
       });
       spread(i); // new sequence vectors, then the average (own reach x iteration number)
-      nodes.forEach(function (nd) { if (nd.p !== i) return; var A = nd.acts.length, v = V[nd.seq], root0 = nd === root; for (var x = 0; x < 169; x++) { var w = it * (root0 ? 1 : v[x]); if (w > 0) for (var a = 0; a < A; a++) nd.sum[x * A + a] += w * nd.sig[x * A + a]; } });
+      nodes.forEach(function (nd) { if (nd.p !== i) return; var A = nd.acts.length, v = V[nd.seq], root0 = nd === root; for (var x = 0; x < 169; x++) { var w = it * (root0 ? 1 : v[x] + EPS * W0[i][x]); if (w > 0) for (var a = 0; a < A; a++) nd.sum[x * A + a] += w * nd.sig[x * A + a]; } });
+      return true;
     }
     function average() { nodes.forEach(function (nd) { var A = nd.acts.length; for (var x = 0; x < 169; x++) { var t = 0, a; for (a = 0; a < A; a++) t += nd.sum[x * A + a]; for (a = 0; a < A; a++) nd.sig[x * A + a] = t > 0 ? nd.sum[x * A + a] / t : 1 / A; } }); for (var q = 0; q < n; q++) spread(q); EB = {}; }
+    function finish() {
     average(); walk(root, spec.me, false);
     var A = root.acts.length, ev = new Float64Array(169 * A), base = -pl[spec.me].c, M0 = new Float64Array(169).fill(1);
     for (i = 0; i < n; i++) if (i !== spec.me) { var mm = mass(i); for (c = 0; c < 169; c++) M0[c] *= mm[c]; }
     for (c = 0; c < 169; c++) for (j = 0; j < A; j++) ev[c * A + j] = M0[c] > 1e-12 ? evRoot[j][c] / M0[c] - base : 0;
     return { acts: root.acts, pr: root.sig, ev: ev, nodes: nodes.length, terms: terms.length, iters: IT, tree: spec.full ? nodes : null, V: spec.full ? V : null };
+    }
+    it = 1; var up = 0, J = { res: null, done: false, step: function (ms) {
+      for (var t0 = Date.now(); !J.done;) {
+        if (it > IT) { J.res = finish(); J.done = true; break; }
+        if (update(up) && ++up === n) { up = 0; it++; }
+        if (Date.now() - t0 >= ms) break;
+      }
+      return J.done;
+    } };
+    return J;
   }
-  P.PreSolver = { solve: solve, model: model, playability: playability, mwShare: mwShare };
+  var NONE = { res: null, done: true, step: function () { return true; } }; // no solution (tree too big, an empty range)
+  P.PreSolver = { solve: solve, job: job, model: model, playability: playability, mwShare: mwShare };
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));

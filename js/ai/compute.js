@@ -48,9 +48,11 @@
     ownFrac: 1 / 1.6,    // decision solve without the bot's hand in its list: share left for the forced re-solve = 0.6/1.6
     sliceMs: 24,         // main-thread fallback: longest run of solver iterations between yields
     workerChunkMs: 60,   // worker: yields this often so cancel messages get through
+    ponderChunkMs: 150,  // ponder worker: longer turns per solve, because switching solves can mean reloading one into WebAssembly memory
+    wasmMax: 6, wasmMaxSmall: 3, // solves kept loaded per worker by the WebAssembly engine (about 10 MB each); Small = phones, tablets, few cores
     watchdogMs: 900,     // a worker answer this late past the hard cap: the worker is dropped for the fallback
     ponder: true,        // M2: pre-solve the bot's likely next decision while its opponent thinks (?ponder=0 / =1)
-    ponderMax: 12,       // pondered solves kept in the ponder worker (lowest priority dropped first)
+    ponderMax: 6, ponderMaxSmall: 3, // pondered solves kept in a ponder worker (lowest priority dropped first): no more than stay loaded (wasmMax)
     ponderObsWaitMs: 6000, // a pondered observation solve that has not frozen by then is given up (main side)
     // --- v3-compute (research/v3/compute.md): use the time the table already shows. Each switch off = the old behaviour.
     fullThink: true,     // a decision's search may run for the whole drawn think time (up to thinkCapMs), not just the first capMs of it
@@ -88,11 +90,13 @@
     return hc >= 8 ? 3 : 2;
   }
   var POOL = poolSize();
+  if (!POOL) { CFG.ponderMax = CFG.ponderMaxSmall; CFG.wasmMax = CFG.wasmMaxSmall; }
   function now() { return Date.now(); }
 
   /* ------------------------------------------------------------------ worker */
   /* runs inside the worker (its source is shipped as text, so it may only use P = the worker's own Poker namespace) */
-  function workerMain(P) {
+  function workerMain(P, wasmMax) {
+    if (P.Solver.WASM) P.Solver.WASM.max = wasmMax;
     var jobs = {}, queue = [], ch = new MessageChannel(), real = 0, held = false, pc = {}, pumping = false;
     ch.port1.onmessage = function () { var f = queue.shift(); if (f) f(); };
     function later(f) { queue.push(f); ch.port2.postMessage(0); }
@@ -111,7 +115,7 @@
     };
     function snapshot(s, m, build) {
       var H = s.H.map(function (x) { return { n: x.n, combo: x.combo, c1: x.c1, c2: x.c2, w: x.w, pos: x.pos, map: x.map, nRep: x.nRep }; });
-      var o = { t: s.t, ms: s.ms || 0, build: build, H: H, three: m.three };
+      var o = { t: s.t, ms: s.ms || 0, build: build, H: H, three: m.three, we: !!s.we };
       if (m.three) {
         var N = s.tree.cur;
         o.cur = N ? { p: N.p, acts: N.acts, st: P.Solver.regMatch(N.sum, s.H[N.p].n, N.acts.length) } : null;
@@ -241,7 +245,7 @@
     if (typeof S.solver_wasm === 'function') names.push('solver_wasm'); // v3-solver: the solver's WebAssembly engine
     if (typeof S.bpabs === 'function' && typeof S.bpleaf === 'function') names = names.concat(['bpabs', 'bpleaf']); // M1 (code only; tables arrive by message)
     return 'self.Poker = {};\n' + names.map(function (n) { return '(' + S[n].toString() + ')(self.Poker);'; }).join('\n') +
-      '\n(' + workerMain.toString() + ')(self.Poker);\n';
+      '\n(' + workerMain.toString() + ')(self.Poker, ' + CFG.wasmMax + ');\n';
   }
   function toFallback(why) {
     if (mode === 'slice') return;
@@ -328,7 +332,7 @@
 
   /* a worker result with the interface elite.js uses (the methods mirror Solver / Solver3) */
   function Remote(r, spec) {
-    this.t = r.t; this.ms = r.ms; this.buildMs = r.build; this.H = r.H; this.spec = spec; this.remote = true;
+    this.t = r.t; this.ms = r.ms; this.buildMs = r.build; this.we = r.we; this.H = r.H; this.spec = spec; this.remote = true;
     this.tree = r.three ? { root: null, cur: r.cur } : { root: r.root };
     this._st = r.st || null; this._ev = r.ev || null; this._br = r.br !== undefined ? r.br : null; this._cev = r.cev || null;
     this.pt = r.pt || 0; this.pondered = r.pondered || null; // M2: iterations done while pondering / 'warm' | 'frozen'
@@ -486,7 +490,7 @@
       if (ctx.alive && !ctx.alive()) return { ok: false };
       ctx.cache[m.k] = { fp: m.fp, sol: sol || empty(m.three) };
       ctx.solves.push({ it: sol ? sol.t : 0, pt: sol && sol.pt ? sol.pt : 0, pond: sol && sol.pondered ? sol.pondered : undefined, ms: now() - t0, run: sol ? Math.round(sol.ms) : 0, build: sol ? sol.buildMs : 0, three: m.three,
-        forced: !!(m.spec.must && m.spec.must.some(function (x) { return x >= 0; })), empty: !sol, street: m.spec.board.length - 2, leaf: m.three ? undefined : m.spec.leaf });
+        forced: !!(m.spec.must && m.spec.must.some(function (x) { return x >= 0; })), empty: !sol, street: m.spec.board.length - 2, leaf: m.three ? undefined : m.spec.leaf, wasm: sol ? !!sol.we : undefined });
     }
   }
   function liveSeats(h) { var o = []; for (var i = 0; i < h.p.length; i++) if (h.p[i].inHand && !h.p[i].folded) o.push(i); return o; }
@@ -534,11 +538,18 @@
 
   /* ------------------------------------------------------------------ public API (ui.js) */
   var pend = null, thinkIv = [], thinkOpen = null;
-  /* v3-icm: a tournament hand's preflop solve (js/ai/icmpf.js, ~0.2-0.5 s on a laptop, once or twice per hand), in slices of
+  /* v3-icm: a tournament hand's preflop solve (js/ai/icmpf.js, ~0.2-0.5 s on a laptop, once or twice per hand), and the on-the-fly cash
+     solves (elite.js rsJob, up to 1-2 s with 6-7 players in), in slices of
      sliceMs on the main thread so the page stays responsive; it counts as think time. false = the table was left */
   async function icmWarm(game, seat, o) {
     if (!P.Elite || !P.Elite.icmJob) return true;
-    for (var j; (j = P.Elite.icmJob(game.eliteView(seat)));) while (!j.step(CFG.sliceMs)) { await new Promise(yieldMain); if (o && o.alive && !o.alive()) return false; }
+    for (var j; (j = P.Elite.icmJob(game.eliteView(seat)) || P.Elite.rsJob(game.eliteView(seat)));) {
+      for (var t0 = now(), mx = 0, n = 0, fin = false, t; !fin;) {
+        t = now(); fin = j.step(CFG.sliceMs); n++; mx = Math.max(mx, now() - t);
+        if (!fin) { await new Promise(yieldMain); if (o && o.alive && !o.alive()) return false; }
+      }
+      if (PERF) console.log('PERFPF ' + JSON.stringify({ seat: seat, slices: n, longest: mx, ms: now() - t0 }));
+    }
     return true;
   }
   /* o: {scale: think-time multiplier (table speed), alive: () => false once the table was left} -> the decision */
@@ -573,7 +584,7 @@
   /* compute the observation solves `action` will trigger (other Elites' range updates) before it is applied;
      o.hard: absolute time no solve may pass (the bot's turn cap), o.alive as above */
   async function prefetchApply(game, action, o) {
-    if (active()) for (var ws in game.bots) if (isElite(game, +ws)) { await icmWarm(game, +ws, o); break; } // (v3-icm) the watching bots' ranges
+    if (active()) for (var ws in game.bots) if (isElite(game, +ws)) await icmWarm(game, +ws, o); // (v3-icm) the watching bots' ranges (the tournament solve is shared, so only the first one waits)
     pend = null;
     var h = game.state.hand;
     if (!active() || !h || h.done || h.street === 0 || !P.Elite) return;
@@ -703,7 +714,7 @@
       var w = pickWorker(), mul = Math.max(1, CFG.ponderObsMul);
       preg[m.pkey] = { owner: E, kind: 'obs', tag: tag, w: w };
       pws[w].postMessage({ cmd: 'ponder', key: m.pkey, owner: E, kind: 'obs', tag: tag, prio: prio, spec: wire(m.spec), rng: m.spec.rng ? m.spec.rng.s : null,
-        iters: Math.round((m.spec.iters || 200) * mul), ms: (m.spec.msBudget || 400) * mul, minIt: m.spec.msBudget ? CFG.ponderObsMinIt : 1, wantEV: true, chunk: CFG.workerChunkMs, max: CFG.ponderMax });
+        iters: Math.round((m.spec.iters || 200) * mul), ms: (m.spec.msBudget || 400) * mul, minIt: m.spec.msBudget ? CFG.ponderObsMinIt : 1, wantEV: true, chunk: CFG.ponderChunkMs, max: CFG.ponderMax });
     });
     return prom;
   }
@@ -714,7 +725,7 @@
     preg[m.pkey] = { owner: E, kind: 'dec', tag: dt, w: w, load: load }; PST.decPondered++;
     if (hole) nown[m.pkey] = onNoOwn;
     pws[w].postMessage({ cmd: 'ponder', key: m.pkey, owner: E, kind: 'dec', tag: dt, prio: prio, spec: wire(m.spec), rng: m.spec.rng ? m.spec.rng.s : null, three: m.three,
-      iters: CFG.ponderIterMax, ms: 0, minIt: 1, wantEV: !!m.spec.wantEV, own: hole ? P.Cards.comboIndex(hole[0], hole[1]) : -1, chunk: CFG.workerChunkMs, max: CFG.ponderMax });
+      iters: CFG.ponderIterMax, ms: 0, minIt: 1, wantEV: !!m.spec.wantEV, own: hole ? P.Cards.comboIndex(hole[0], hole[1]) : -1, chunk: CFG.ponderChunkMs, max: CFG.ponderMax });
   }
   function stale(game, h, tok, idx) { return tok !== ptok || !PON || game.state.hand !== h || h.actions.length !== idx; }
   /* a = null: E's own decision at the current node; obsOnly: only the observation solve of a */

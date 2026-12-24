@@ -91,7 +91,7 @@ The final version has not been played: the CPU queue was full. The beginner numb
 ## Heads-up charts
 Heads-up had no charts below 100bb (it used 5-max ones, with the small blind out of position after the flop) and noisy ones above.
 `sim/solve_hu.js` now solves 6-200bb without an ante and with a 1bb ante, for opens of 2, 2.25, 2.5 and 3bb, in about a minute;
-`sim/build_pf_v3.py` packs them (52 files, 274 KB, two or three loaded at a time). From 60bb without an ante the small blind raises or
+`sim/build_pf_v3.py` packs them (108 files, 274 KB, two or three loaded at a time). From 60bb without an ante the small blind raises or
 folds, as GTO Wizard does almost always. It opens 2bb up to 30bb deep, 2.25bb up to 75bb, 2.5bb deeper.
 
 | Heads-up, fold/call/raise/jam | Before | Now | Reference |
@@ -106,6 +106,12 @@ folds, as GTO Wizard does almost always. It opens 2bb up to 30bb deep, 2.25bb up
 
 Known weak spots: at 20bb the BB jams too much against a small raise (26-29% against about 19% published), and at 10bb the SB
 still folds a little too much. The published table has a small ante, so part of the gap in the short-stack rows is expected.
+
+**Tests.** The first full `sim/partest.sh` run passed except `benchfix`, `ovhu`, `bbbelief` and `m0fix`. Their failing checks pin
+decisions of the old charts (e.g. "heads-up 20bb keeps the 5-max chart"). The first three now run with `pfV3` off (`benchfix` and
+`ovhu` also with `pfRS` off), so they still test their own mechanisms but not the new defaults; `m0fix` checks both. Two pinned
+decisions really changed at 200bb heads-up: KK facing a 4-bet no longer always jams, and the small blind that 4-bet calls a 5-bet to
+49.5bb with 99 (before: the `sbV5F` rule folded it). No reference was available for either. Tier hash `99d31d41`, unchanged.
 
 ## If v3-bughunt's pricing (`bhCallers`, `noOvercall`, `extraCallers`) is merged too
 `pfRS` should win where both apply: it prices fold equity, re-raises and players behind, and matches the real decisions above;
