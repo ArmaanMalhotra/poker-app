@@ -5,7 +5,32 @@ Pure Python, one process per site-stake directory. The output is raw human data:
 Row per hand (pickle, one list per table, in time order): (t, n, players, start stacks bb, net bb, shown hole cards or None, board, acts, sd)
 acts: (player, street, kind f/x/c/b/r, add/pot-before fraction faced or made, facing-bettor index or -1, nr on street)"""
 import ast, glob, os, pickle, re, sys
+from collections import Counter
+from itertools import combinations
 from multiprocessing import Pool
+
+RK = '23456789TJQKA'
+def cards(s): return [s[i:i + 2] for i in range(0, len(s), 2)]
+def five(c):
+    r = sorted((RK.index(x[0]) for x in c), reverse=True); m = sorted(Counter(r).items(), key=lambda t: (-t[1], -t[0])); k = tuple(x[0] for x in m); n = [x[1] for x in m]; fl = len(set(x[1] for x in c)) == 1
+    st = r[0] if len(m) == 5 and r[0] - r[4] == 4 else 3 if r == [12, 3, 2, 1, 0] else -1
+    if fl and st >= 0: return (8, st)
+    if n[0] == 4: return (7,) + k
+    if n[:2] == [3, 2]: return (6,) + k
+    if fl: return (5,) + tuple(r)
+    if st >= 0: return (4, st)
+    return ((3,) if n[0] == 3 else (2,) if n[:2] == [2, 2] else (1,) if n[0] == 2 else (0,)) + k
+def best(h, b): return max(five(c) for c in combinations(cards(h) + cards(b), 5))
+def payout(put, live, hole, board):  # showdown by the shown cards (a mucked hand lost); layered side pots
+    v = {i: best(hole[i], board) if hole[i] else (-1,) for i in live}; win = [0.0] * len(put); lo = 0
+    if all(x == (-1,) for x in v.values()) or len(board) != 10: return None
+    for lv in sorted(set(put[i] for i in live)):
+        pot = sum(max(0, min(x, lv) - lo) for x in put); el = [i for i in live if put[i] >= lv]; b = max(v[i] for i in el); w = [i for i in el if v[i] == b]
+        for i in w: win[i] += pot / len(w)
+        lo = lv
+    pot = sum(max(0, x - lo) for x in put); w = [i for i in live if win[i] > 0]
+    if pot and w: win[w[0]] += pot
+    return win
 
 def parse(path, tag):
     out = {}
@@ -56,10 +81,10 @@ def hand(c):
     # return the uncalled part of the last bet
     s = sorted(put); top = s[-1]; sec = s[-2]
     if top > sec: i = put.index(top); put[i] = sec
-    live = [i for i in range(n) if not fold[i]]; pot = sum(put); w = ast.literal_eval(c['winnings'])
+    live = [i for i in range(n) if not fold[i]]; pot = sum(put); w = ast.literal_eval(c.get('winnings', '[0]'))
     if len(live) == 1: net = [-x for x in put]; net[live[0]] += pot
     elif sum(w) > 0: net = [w[i] - put[i] for i in range(n)]
-    else: net = None
+    else: w = payout(put, live, hole, board); net = [w[i] - put[i] for i in range(n)] if w else None
     if net and abs(sum(net)) > 0.12 * pot + 0.1: net = None
     h, m, s = c['time'].split(':')
     t = ((int(c['day']) * 24 + int(h)) * 60 + int(m)) * 60 + int(s)

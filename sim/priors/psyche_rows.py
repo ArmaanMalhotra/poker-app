@@ -96,5 +96,5 @@ def job(fn):
     return tag, len(rows), len(size), len(ids)
 if __name__ == '__main__':
     fs = [f for f in glob.glob(sys.argv[1] + '/*.pkl') if os.path.getsize(f) > 100]
-    with Pool(3) as p:
+    with Pool(2) as p:
         for r in p.imap_unordered(job, fs): print(r, flush=True)
