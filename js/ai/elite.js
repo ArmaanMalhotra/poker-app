@@ -141,11 +141,14 @@
     //   short      a raiser with less than this share of the depth the chart is read at counts as a different spot
     //   openTight  a bigger open means a tighter range: top (2.5 / size)^openTight of the chart's opens
     //   model      overrides of the equity-realisation model (P.PreSolver FIT, fitted to GTO Wizard's real heads-up decisions); maxNodes: size at which the tree is trimmed
+    //   model3     the same for two players left after a re-raise at tables of 3+: the in-position player realises less there. Fitted on half
+    //              of the Pluribus-match decisions of openers facing a 3-bet, checked on the other half (research/v3/preflop.md)
+    //   deep3      an opener facing a 3-bet at least this deep (bb), not first to act at the table: solve instead of the chart (0 = off)
     // pfV3: re-solved charts in js/ai/pf/v3/ (index PF3 below) with the fitted equity-realisation model; a table size, ante or
     // depth that has no v3 chart keeps the old one. false = the old charts everywhere.
     pfV3: true,
     pfRS: true, pfRSLimp: 0, pfRSBB: false,
-    pfRSOpt: { up: 1.18, down: 0.8, short: 0.7, openTight: 0.5, model: {}, maxNodes: 160 }
+    pfRSOpt: { up: 1.18, down: 0.8, short: 0.7, openTight: 0.5, model: {}, model3: { kip: 1.4, ip: 0.15 }, deep3: 60, maxNodes: 160 }
   };
   /* ==== v3-bughunt (research/v3/bughunt.md): correctness fixes, all ON; false = the old (wrong) behaviour, kept only for
      paired tests. With equal starting stacks play changes only through bhLimpFold, bhJamCallers, bhEarlySeat (10 players) and bhCallers.
@@ -463,6 +466,7 @@
     for (i = 0; i < h.p.length; i++) if (i !== seat && h.p[i].inHand && !rsFolded(h, i, idx)) eff = Math.max(eff, h.startStacks[i]);
     eff = Math.min(eff, me) / st.bb;
     if (callers) return 'callers'; // the charts have no call (or, 6-max big blind, a rarely visited and noisy one)
+    if (R0.deep3 && K > 2 && lvl === 2 && own && eff >= R0.deep3 && seatOrder(h)[0] !== seat && h.p.filter(function (x, q) { return x.inHand && !rsFolded(h, q, idx); }).length === 2) return 'opener vs 3-bet';
     if (CONFIG.pfRSBB && K > 2 && lvl === 1 && seat === h.bbSeat) return 'bb vs open';
     if (h.startStacks[toks[lastR].seat] / st.bb < R0.short * eff) return 'short raiser';
     for (i = 0; i <= lastR; i++) {
@@ -552,7 +556,7 @@
     var h = st.hand, bb = st.bb, N = h.p.length, i, s;
     var idx = k !== undefined ? k : upto >= 0 && toks && upto < toks.length ? toks[upto].ai : h.actions.length;
     if (seat === undefined) seat = idx < h.actions.length ? h.actions[idx].seat : h.toAct;
-    var ck = (CONFIG.pfV3 ? 'v' : '') + JSON.stringify(CONFIG.pfRSOpt.model) + N + '|' + (st.ante || 0) / bb + '|' + (h.btn - h.bbSeat + N) % N + '|', rel = function (x) { return (x - h.bbSeat + N) % N; };
+    var ck = (CONFIG.pfV3 ? 'v' : '') + JSON.stringify([CONFIG.pfRSOpt.model, CONFIG.pfRSOpt.model3]) + N + '|' + (st.ante || 0) / bb + '|' + (h.btn - h.bbSeat + N) % N + '|', rel = function (x) { return (x - h.bbSeat + N) % N; };
     for (i = 0; i < N; i++) { s = (h.bbSeat + i) % N; ck += (h.p[s].inHand ? Math.round(10 * h.startStacks[s] / bb) : 'x') + ','; }
     for (i = 0; i < idx; i++) if (rsVol(h.actions[i])) ck += h.actions[i].type[0] + rel(h.actions[i].seat) + (h.actions[i].type === 'raise' || h.actions[i].type === 'bet' ? Math.round(20 * h.actions[i].to / bb) : '');
     if (rsCache[ck] !== undefined) return rsCache[ck];
@@ -578,6 +582,7 @@
       if (s === seat) sp.me = sp.p.length;
       sp.p.push({ c: bet[s] / bb, S: (h.startStacks[s] - (tot[s] - bet[s])) / bb, acted: acted[s], vol: vol[s], cold: !!cold[s], bb: s === h.bbSeat, blind: s === h.bbSeat || s === h.sbSeat, pos: i, w: rsRange(st, s, idx, ante, s === seat && vol[s], true) });
     }
+    if (N > 2 && lvl >= 2 && sp.p.length === 2 && CONFIG.pfRSOpt.model3) for (i in CONFIG.pfRSOpt.model3) sp[i] = CONFIG.pfRSOpt.model3[i];
     var res = null;
     if (sp.me >= 0 && sp.p.length >= 2) {
       var cal = 0, lim = 0; sp.p.forEach(function (x, j) { if (j !== sp.me && Math.abs(x.c - sp.cur) < 1e-6 && x.vol) cal++; });
