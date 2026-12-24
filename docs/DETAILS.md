@@ -125,6 +125,8 @@ A tournament in progress keeps the structure it started with. Every dial lives i
 
 ## Elite tier
 
+**December 2026 rebuild (v3):** new solver engine, flop and turn leaves, preflop solves on the fly, prize money in tournaments, opponent model. `research/v3/SUMMARY.md` lists every switch and result; the sections below describe the parts that did not change.
+
 **Goal:** near-equilibrium bots that only strong players should beat. Elite decisions go through `js/ai/elite.js`, not the `brain.js` pipeline. Background and sources are in `research/` (`elite_ai_techniques.md`, `gto_reference_numbers.md`, `elite_psychology.md`).
 
 **Preflop** (`sim/solve_preflop.js` → `js/ai/elite_preflop.js`):
@@ -142,7 +144,7 @@ A tournament in progress keeps the structure it started with. Every dial lives i
 - **Showdowns:** an O(n) card-removal-aware sweep per board. Rivers are solved exactly; flop and turn are depth-limited, valuing the end of the street by equity over the run-outs.
 - **Accuracy and cost:** exploitability under 0.15% of the pot in 100–300 iterations (about 100–300 ms).
 - **Range tracking (Pluribus-style):** each action multiplies the actor's range by the solved strategy's probability of taking it, blended with the HUD-stat model by sample size, with a 1.5% uniform floor.
-- **Multiway (3-way) pots:** solved by `Solver3`. Larger multiway pots and off-tree spots fall back to the reads engine, run at Elite accuracy.
+- **Multiway (3-way) pots:** solved by `Solver3`. Larger multiway pots and uneven 3-way all-ins use the n-way solver `SolverN`. Off-tree spots fall back to the reads engine, run at Elite accuracy.
 - **Search:** depth-limited with k=4 continuation leaves (Pluribus) and safe re-solving (`CONFIG.search.safe='all'`). It runs in a Web Worker (`js/ai/compute.js`), with a time-sliced main-thread fallback. Think time is used as search time, with a 2.5 s hard cap.
 - **No hidden information:** each Elite bot has its own store and seat view, and never sees other hands, the deck or the RNG.
 
@@ -154,7 +156,7 @@ A tournament in progress keeps the structure it started with. Every dial lives i
 **Psychology:**
 - **Tilt resistance** 0.97–0.99, and no session-result effects.
 - **Opponent tilt detection:** an Elite-only read that needs both loss pressure (decayed, in stacks) and a VPIP/aggression shift. Against the scripted tilter, precision is about 0.72 and recall about 0.68 heads-up.
-- **Postflop opponent model:** `P.OppModel` plus Phase 3 fold-target locks are built but ship off (`CONFIG.p2.on`, `CONFIG.p3.on`), because in testing they showed no significant gain. See `research/elite-v2.md`.
+- **Postflop opponent model:** `P.OppModel` plus Phase 3 fold-target locks are built but ship off (`CONFIG.p2.on`, `CONFIG.p3.on`), because in testing they showed no significant gain. See `research/elite-v2.md`. Their replacement, the response model `P.RespModel` (`CONFIG.rm`), is on: `research/v3/exploit.md`.
 - **Image:** after showing a river bluff it expects more calls.
 - **Deliberate gears:** Pressure Machine runs "hyper"; The Showman switches on a timer, about every 35 hands.
 - **Timing** carries no information: it is independent of the hand, the action and how hard the decision was (not even street or pot move it). Styles differ only in their random texture: the Ghost is nearly constant, the Showman tanks and snaps theatrically at random. Chat is sparse.
