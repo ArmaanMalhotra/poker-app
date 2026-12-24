@@ -17,3 +17,4 @@ a = R('6 20 BTN c,f,f,r4,f,f,r9'); ok(a.at('72o')[2] + a.at('72o')[3] < 0.05, 'B
 // heads-up v3 charts
 a = R('2 20 SB -'); ok(a.f < 0.15, 'heads-up 20bb SB folds ' + a.f.toFixed(2)); a = R('2 200 BB r2.5'); ok(a.f < 0.32 && a.f > 0.2, 'heads-up 200bb BB folds ' + a.f.toFixed(2));
 print(n + ' checks, ' + bad + ' FAILURES');
+if (bad) throw new Error(bad + ' failures');
