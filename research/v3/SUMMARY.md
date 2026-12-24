@@ -62,7 +62,8 @@ both the old and the improved bot at about the same rate, which says nothing abo
 3. Small 3-bets at 20bb: Elite still calls with hands like K-T offsuit, and there is no real data at that depth to judge it by.
 4. Monotone flops and 20bb 3-bet pots: still too many shoves.
 5. The prize-money code for tournaments is checked against theory, not by results: +67 +- 306 a tournament on a 1000 buy-in.
-6. Phones and Safari were not tested.
+6. While prize money matters (three or more players left), tournaments still use the slower JavaScript engine, because the fast one cannot price it. In a browser check they got 36 to 60 passes per solve instead of several hundred, and the new flop leaf is not used there.
+7. Phones and Safari were not tested.
 
 ## What to test first
 
