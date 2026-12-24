@@ -1217,7 +1217,7 @@
     return any ? out : null;
   }
   /* ==== v3-psyche: psychology reads (research/v3/psyche.md; P.PsyRead in js/ai/psyche.js) ====
-     Two habits that really predicted what players did next on 640k human hands, learned per opponent from zero, capped:
+     Two habits that really predicted what players did next on about 620k human hands, capped:
        river   the share of bluffs in its river bets and raises, by size: moves Elite's belief to that share and, with weight
                pmax x confidence, the opponent's entering range in the safe re-solve. true: learned from balance; 'pop': starts from what
                people in general do (big bets and raises are under-bluffed) and learns this player's own deviation
@@ -1225,7 +1225,8 @@
                fold / raise log-odds in the preflop opponent model (pfx)
        timing  fast / slow river bets as a tell: no human data to support it, off
      who: 'human' = only the seat the table marks as human (isHuman), 'all' = everyone (bench). */
-  var PSY = CONFIG.psy = { river: false, tilt: false, timing: false, who: 'human', pmax: 0.6, min: 0.1 };
+  var PSY = CONFIG.psy = { river: 'pop', tilt: false, timing: false, who: 'human', pmax: 1.2, min: 0.1 }; // pmax x confidence 0.7 = 0.84 for a new player
+  // tilt is off: it finds the habit but lost 0.13 +- 0.13 bb/100 against it and 0.21 +- 0.07 when the read was wrong
   function psyCfg() { // bench: tgtconf=psyBench:river=pop/tilt=1/who=all
     var o = CONFIG.psyBench;
     if (!o || typeof o !== 'string') return CONFIG.psy || PSY;

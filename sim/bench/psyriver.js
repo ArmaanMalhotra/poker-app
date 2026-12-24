@@ -7,11 +7,11 @@
 load('sim/bench/lib.js'); load('sim/bench/scripted.js'); load('sim/bench/humanbots.js'); load('sim/bench/psybots.js');
 (function () {
   var P = BENCH.loadAll(), A = BENCH.args, En = P.Engine, OPP = A.opp || 'elite', DEPTH = +(A.depth || 20), SEED = +(A.seed || 1), t0 = Date.now(), lastP = t0;
-  var ARMS = (A.arms || 'pop').split('+'), CONF = { pop: 'river=pop', pop2: 'river=pop/pmax=1.2', bal: 'river=1' };
+  var ARMS = (A.arms || 'pop').split('+'), CONF = { pop: 'river=pop/pmax=0.6', pop2: 'river=pop/pmax=1.2', bal: 'river=1' };
   P.EliteBench = { iterCap: true, capScale: +(A.caps || 0.35) };
   function mk(P, s, g, sd) { var k = OPP.slice(OPP.indexOf(':') + 1); return OPP[0] === 'h' ? HUMANBOTS.make(k, P, s, g, sd) : OPP[0] === 'p' ? PSYBOTS.make(k, P, s, g, sd) : SCRIPTED.make(k, P, s, g, sd); }
   function run(k, arm) { // play deal k up to Elite's first river decision facing a bet; null if there is none
-    var c = arm ? arm.split('_wb') : null; P.EliteDiag = {}; P.Elite.CONFIG.psyBench = arm ? CONF[c[0]] + (c[1] ? '/wb=' + c[1] : '') : '';
+    var c = arm ? arm.split('_wb') : null; P.EliteDiag = {}; P.Elite.CONFIG.psyBench = arm ? CONF[c[0]] + (c[1] ? '/wb=' + c[1] : '') : 'river=0';
     var g = BENCH.makeGame({ seats: [{ tier: 'elite' }, OPP === 'elite' ? { tier: 'elite' } : { factory: function (P, s, g) { return mk(P, s, g, BENCH.mix(SEED, k)); }, name: 'opp' }], seed: BENCH.mix(SEED, k), depth: DEPTH });
     g.__benchRs = {}; g.state.seats[1].isHuman = true; BENCH.prepHand(g, k % 2, DEPTH, BENCH.mix(SEED, k + 1)); g.startHand();
     var h = g.state.hand, gd = 0;

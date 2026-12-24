@@ -4,10 +4,11 @@ Branch `v3-psyche`. This is about reading the human opponent, not about Elite's 
 
 ## Short version
 
-- Two habits held up in real hands and are built: **players loosen up before the flop just after losing a big pot**, and **each player's big river bets have their own honesty level**.
+- Two habits held up in real hands and were built: **players loosen up before the flop just after losing a big pot**, and **each player's big river bets have their own honesty level**.
 - Much of the folklore did not hold up. After a big loss, players on average do **not** start calling everything after the flop, do **not** spew bluffs, and do **not** clearly go after the player who beat them.
 - The most valuable finding is not emotional at all: people **under-bluff big river bets and nearly all river raises**.
-- Defaults and test results are in the last two sections.
+- **On:** the river correction, for the human seat only. The gain is real but small: about 0.2 to 0.4 bb/100 against players who under-bluff.
+- **Off:** the after-loss read. It spots the habit reliably, but acting on it did not win money. Timing tells are also off, because nothing here could test them.
 
 ## Where the evidence comes from
 
@@ -64,13 +65,42 @@ Gain in forecasting the next decision, in 1e-4 nats per decision (positive is be
 
 ## What the bot now does
 
-The reader is `P.PsyRead` in `js/ai/psyche.js`; the switches are `CONFIG.psy` in `js/ai/elite.js`. It uses public information only, applies only to the seat marked human, starts at zero for every opponent, fades with time, and stays silent until the evidence exceeds its own uncertainty.
+The reader is `P.PsyRead` in `js/ai/psyche.js`; the switches are `CONFIG.psy` in `js/ai/elite.js`. It uses public information only and applies only to the seat marked human.
 
-- **`tilt`**: for 10 hands after the human loses half a stack or more, it treats their opening, calling and raising ranges as looser, by the amount *this* player has shown. Capped at 0.6 log-odds. It also learns the smaller opposite effect after a big win.
-- **`river`**: from river bets that were shown down, it learns whether this player bluffs less or more than a balanced player, separately for raises and by size, and weighs their river bluffs accordingly. Capped at 1.2 log-odds.
-- **`timing`**: think times are recorded but not used.
+- **`river: 'pop'` (on).** When the human bets or raises the river, Elite works out how many bluffs it expects there and lowers that to what people really do at that size (the table above; 16% for raises, a looser count that includes weak pairs). It starts from people in general rather than from neutral, because that predicted far better. It never adds bluffs without evidence from this player, and it is capped.
+- **Working with the response model (`CONFIG.rm`).** That model learns from the same showdowns. So while it is on, this read uses only the population part and fades out as the model gets to know the player. Nothing is counted twice.
+- **`tilt` (off).** For 10 hands after the human loses half a stack or more, it would treat their ranges as looser by the amount this player has shown, up to 0.6 log-odds.
+- **`timing` (off).** Think times are recorded but not used.
 
-@@RESULTS@@
+## Test results
+
+**River read** (`sim/bench/psyriver.js`). Heads-up, 20bb. Each river bet Elite faces is replayed with the read on and off, and Elite's whole range is valued against the hand the opponent really holds. Two strengths were fixed in advance and tried on fresh deals; the stronger one ships.
+
+| Opponent | River bets | Bluffs / balanced | Weaker (0.42), bb/100 | **Shipped (0.84), bb/100** |
+|---|---|---|---|---|
+| Never bluffs the river (matching bot) | 45 | 2% / 26% | +0.11 ± 0.20 | **+0.37 ± 0.20** |
+| `pros` human-model bot | 37 | 11% / 27% | +0.03 ± 0.16 | **+0.22 ± 0.15** |
+| Balanced (Elite itself) | 26 | 31% / 28% | +0.05 ± 0.15 | +0.13 ± 0.65 |
+| Over-bluffs the river (worst case) | 39 | 56% / 28% | -0.56 ± 0.56 | -0.11 ± 0.72 |
+
+**After-loss read.**
+
+- Detection, six-handed: found in 79% of sessions by hand 150 and 100% by hand 300. False alarms about 7%.
+- Value (`sim/bench/psyvalue.js`, first preflop decision, 20bb): **-0.13 ± 0.13 bb/100** against a permanently tilted bot (34,165 deals) and **-0.21 ± 0.07** when the read is wrong (99,999 deals). I did not find out why. The likely suspect is how the shift is turned into re-raises and all-ins, which rose the most.
+
+**What this does not show**
+
+- The river samples are small (26 to 45 bets per opponent; the balanced one is the thinnest and could hide a loss of about 0.5 bb/100), at one stack depth, heads-up only. The intervals are rough at that size.
+- The `pros` bot folds like real professionals, but its river *betting* is scripted. The evidence that people under-bluff comes from the 2009 hands, not from that bot.
+- A raise by Elite is valued as a call, so any effect on its raising is not measured.
+- With the response model off, the river read can also learn one player's own honesty, but slowly: about 8 shown river bets in 600 six-handed hands. That mode was not tested for money.
+- No full match was completed. The one attempt gave +3 ± 71 bb/100 over 60 deals, which says nothing.
+
+## Next ideas
+
+1. Fix how the after-loss read is used, for example by changing only calls and value raises, then retest with `psyvalue.js`.
+2. Replay the real river bets from the 2009 hands through Elite, to value the correction against actual people.
+3. Elite's older tilt rule assumes a tilted player folds less after the flop. The human average points slightly the other way, so it deserves its own test.
 
 ## Sources
 
