@@ -10,7 +10,7 @@ globalThis.__BRIDGE_LIB = true;
 load('sim/bench/lib.js'); load('sim/bench/ext/slumbot_proto.js'); load('sim/bench/ext/bridge.js');
 (function () {
   var A = BENCH.args, P = BENCH.loadAll(), C = P.Cards, NC = C.NCOMBO, CA = C.COMBO_A, CB = C.COMBO_B, B = BRIDGE, S = P.Solver;
-  if (A.econf) A.econf.split(',').forEach(function (kv) { var p = kv.split(':'), v = p.slice(1).join(':'); try { v = JSON.parse(v); } catch (e) { } P.Elite.CONFIG[p[0]] = v; });
+  if (A.econf) A.econf.split(',').forEach(function (kv) { var p = kv.split(':'), v = p.slice(1).join(':').replace(/;/g, ','); try { v = JSON.parse(v); } catch (e) { } P.Elite.CONFIG[p[0]] = v; });
   var lines = read(A['in']).split('\n'), EVERY = +(A.every || 3), MAX = +(A.max || 40), POS = A.pos || 'BB', ST = +(A.st || 2), OFF = +(A.off || 0), REF = A.ref === '1';
   var snap = A.snap ? JSON.parse(read(A.snap)) : null, r0 = B.handle({ cmd: 'init', restore: snap && (snap.snap || snap) });
   if (!r0.ok) throw new Error('init ' + r0.error);
@@ -63,7 +63,7 @@ load('sim/bench/lib.js'); load('sim/bench/ext/slumbot_proto.js'); load('sim/benc
     // the same score for models that share the size choice between hands: lik of the size = any-bet frequency x a smoothed size share
     var AN = R.acts.length; function sc(fn) { var t = 0, x = 0; for (var k9 = 0; k9 < NC; k9++) { if (eB[k9] < 0 || CA[k9] === my[0] || CA[k9] === my[1] || CB[k9] === my[0] || CB[k9] === my[1]) continue; var m9 = Ho.map[k9], l9 = m9 >= 0 ? st0[m9 * AN + a] : o.betFreq, y9 = m9 >= 0 ? 1 - st0[m9 * AN] : o.anyBet, v9 = dec.spec.ranges[opp][k9] * Math.max(1e-4, fn(l9, y9)); t += v9; if (k9 === oc) x = v9; } return Math.log(x / t); }
     var s0 = sc(function (l) { return l; }), sh = o.betFreq / Math.max(1e-3, o.anyBet);
-    o.mrg = [sc(function (l, y) { return y; }), sc(function (l, y) { return Math.sqrt(l * y); }), sc(function (l, y) { return 0.5 * l + 0.5 * y * sh; }), sc(function (l, y) { return Math.sqrt(y); }), sc(function (l, y) { return Math.sqrt(0.5 * l + 0.5 * y * sh); }), sc(function (l, y) { return 0.9 * y + 0.1; }), sc(function (l, y) { return 0.9 * l + 0.1 * sh; })].map(function (x) { return r3(x - s0); });
+    o.mrg = [sc(function (l, y) { return y; }), sc(function (l, y) { return 0.7 * l + 0.3 * y * sh; }), sc(function (l, y) { return 0.5 * l + 0.5 * y * sh; }), sc(function (l, y) { return Math.sqrt(y); }), sc(function (l, y) { return Math.sqrt(0.5 * l + 0.5 * y * sh); }), sc(function (l, y) { return 0.9 * y + 0.1; }), sc(function (l, y) { return 0.9 * l + 0.1 * sh; })].map(function (x) { return r3(x - s0); });
     if (REF) { // REF variants: 'name:hands:depth:leaf:iters:rivers' (hands 0 = every combo)
       (A.vars || 'k4f:0:0:k4:150,ex:0:1:eq:120:16').split(',').forEach(function (vs) {
         var v = vs.split(':'), sp = {}, nm = v[0]; for (var q in obs.spec) sp[q] = obs.spec[q];

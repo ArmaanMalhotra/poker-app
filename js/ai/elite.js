@@ -1036,7 +1036,8 @@
      v3TurnNodes[1] plays the river out on a thinner tree instead of falling back to the k4 leaf. The safe gadget holds Elite's fold at
      that solve's answer, so with k4 there v3Turn never reached the turn fold. bet = turn sizes besides the observed one, raises /
      rivRaises = bets + raises per street, nodes / iters / work (nodes x iterations, det mode) = limits, msMul = clock multiplier,
-     min = iterations below which this machine's node limit falls, spr = deepest stack (x pot). null = off. */
+     min = iterations below which this machine's node limit falls, spr = deepest stack (x pot). Only hands deeper than deepBB: at 20bb it
+     was not measured. null = off. */
   CONFIG.v3TurnObs = null;
   /* sizeSmooth: reading an opponent's first bet of a street of at most sizeSmoothMax x pot, P(size | hand) = (1 - m) x solve +
      m x P(any bet | hand) x the size's share. Belief update only: the safe gadget does not use it. 0 = off */
@@ -1610,7 +1611,8 @@
     if (!v3Engine() || spec.util) return; // (prize-equity payoffs, v3-icm: JS engine only)
     spec.eng = 'wasm'; spec.alg = CONFIG.v3Alg || 'dcfr'; spec.exactRo = !!CONFIG.v3ExactRo;
     fitDeep(spec, obs); // (v3-postflop: flops)
-    if (!CONFIG.v3Turn || spec.board.length !== 4 || Math.min(spec.stacks[0], spec.stacks[1]) > (obs && CONFIG.v3TurnObs ? Math.max(CONFIG.v3TurnSPR, CONFIG.v3TurnObs.spr) : CONFIG.v3TurnSPR) * spec.pot) return;
+    var deepObs = obs && !!CONFIG.v3TurnObs && spec.jamMax !== undefined; // (deepTree sets jamMax only above deepBB: shallow hands are untouched)
+    if (!CONFIG.v3Turn || spec.board.length !== 4 || Math.min(spec.stacks[0], spec.stacks[1]) > (deepObs ? Math.max(CONFIG.v3TurnSPR, CONFIG.v3TurnObs.spr) : CONFIG.v3TurnSPR) * spec.pot) return;
     var q = obs ? 1 : 0, sp = {}, by = {}, k, n;
     for (k in spec) sp[k] = spec[k];
     for (k in spec.sizesBy || {}) by[k] = spec.sizesBy[k];
@@ -1618,15 +1620,15 @@
     sp.depth = 1; sp.leaf = 'eq'; sp.sizesBy = by; sp.mrBy = { 3: +CONFIG.v3TurnRaises };
     if (CONFIG.v3TurnCards > 0) sp.chanceN = { 3: +CONFIG.v3TurnCards };
     n = P.Solver.buildTree(sp).nodes;
-    var T = obs ? CONFIG.v3TurnObs : null, thin = false;
+    var T = deepObs ? CONFIG.v3TurnObs : null, thin = false;
     if (n > Math.min(CONFIG.v3TurnNodes[q], v3Cap[q]) && T) { // (v3-turnfix: the observed bet and few other lines, still every river card)
       by[2] = { bet: [].concat(T.bet), raise: P.Solver.SIZES[2].raise, raiseP: CONFIG.raisePot ? [].concat(CONFIG.raisePot) : undefined };
-      sp.mrBy = { 2: T.raises, 3: T.rivRaises }; sp.rootSizes = null; sp.sizes = null;
+      sp.mr0 = T.raises; sp.mrBy = { 3: T.rivRaises }; sp.rootSizes = null; sp.sizes = null;
       n = P.Solver.buildTree(sp).nodes; thin = n <= Math.min(T.nodes, v3ThinCap);
       if (thin) { spec.rootSizes = null; spec.sizes = null; spec.v3thin = 1; }
     }
     if (!thin && n > Math.min(CONFIG.v3TurnNodes[q], v3Cap[q])) return;
-    ['depth', 'leaf', 'sizesBy', 'mrBy', 'chanceN'].forEach(function (f) { if (sp[f] !== undefined) spec[f] = sp[f]; });
+    ['depth', 'leaf', 'sizesBy', 'mrBy', 'mr0', 'chanceN'].forEach(function (f) { if (sp[f] !== undefined) spec[f] = sp[f]; });
     spec.v3n = n;
     var it = CONFIG.v3TurnIters[q] * (spec.iters / SEARCH.iterCap[obs ? 'obs' : 'decide'][2]);
     // det mode (no clock): no more iterations than the browser's budget allows for a tree of this size

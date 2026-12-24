@@ -120,6 +120,16 @@ function rspot(depth, line, elite, conf) { // root spec sizes of Elite's decisio
   var TL = [R1(2.5), C1, K1, R1(1.65), C1, K1, R1(4)];
   var tp = rspot(200, TL, 'bb', { bbTurnPg: 1, bbTurnTau: 0.5 }), tp0 = rspot(200, TL, 'bb', { bbTurnPg: 0 });
   ok(tp.pgs.length && tp.pgs.some(function (x) { return x === 1; }) && tp0.pgs.every(function (x) { return x <= 0; }), '200bb BB facing a turn bet: turn gadget pg 1 with bbTurnPg (' + tp.pgs + ' vs ' + tp0.pgs + ')');
+  // 4c. v3TurnObs: the observation of a deep turn bet plays the river out on the thin tree; off = the k4 leaf; small trees and 20bb unchanged
+  if (P.Solver.wasmReady && P.Solver.wasmReady()) (function () {
+    var OB = CFG.v3TurnObs || { bet: [0.75], raises: 2, rivRaises: 1, nodes: 2500, iters: 80, work: 150000, msMul: 2, min: 30, spr: 60 };
+    function obsOf(depth, line, conf) { var o = []; P.EliteDiag = { onSolve: function (s, spec, t) { if (t.kind === 'obs' && spec.board.length === 4 && spec.toAct === 1) o.push([spec.depth || 0, spec.v3thin || 0, spec.v3n || 0, s.t]); } }; try { rspot(depth, line, 'bb', conf); } finally { P.EliteDiag = undefined; } return o; }
+    var T2 = [R1(2.5), C1, K1, R1(1.65), C1, K1, R1(4)], on = obsOf(200, T2, { v3TurnObs: OB }), off = obsOf(200, T2, { v3TurnObs: null });
+    ok(on.length && on.every(function (x) { return x[0] === 1 && x[1] === 1 && x[2] <= OB.nodes && x[3] > 0; }), 'v3TurnObs: 200bb turn bet, the observation solve plays the river out on the thin tree (' + JSON.stringify(on) + ')');
+    ok(off.length && off.every(function (x) { return x[0] === 0; }), '... off: the k4 leaf (' + JSON.stringify(off) + ')');
+    var S2 = [R1(2), C1, K1, R1(1.3), C1, K1, R1(3)], s1 = obsOf(20, S2, { v3TurnObs: OB }), s0 = obsOf(20, S2, { v3TurnObs: null });
+    ok(s0.length && JSON.stringify(s1) === JSON.stringify(s0), '... 20bb, where the full tree fits: identical (' + JSON.stringify(s1) + ')');
+  })();
   // 4b. v3-turnfix: the size cap (full weight up to 1.05 x pot, none from 1.6 x) and the showdown-adaptive weight
   var CAP = { bbTurnPg: 1, bbTurnTau: 0.5, turnPgFull: 1.05, turnPgMax: 1.6 }, TJ = TL.slice(0, 6).concat([R1(20)]);
   var c1 = rspot(200, TL, 'bb', CAP), c2 = rspot(200, TJ, 'bb', CAP), c3 = rspot(200, TJ, 'bb', { bbTurnPg: 0 });

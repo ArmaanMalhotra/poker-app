@@ -302,7 +302,7 @@
     }
     function mk(X, p, b, s, lastRaise, raises, checked, isRoot) {
       nodes++;
-      var maxR = X.street !== street0 && spec.mrBy && spec.mrBy[X.street] !== undefined ? spec.mrBy[X.street] : MAX_RAISES; // (v3-solver: coarser later streets)
+      var maxR = X.street !== street0 && spec.mrBy && spec.mrBy[X.street] !== undefined ? spec.mrBy[X.street] : X.street === street0 && spec.mr0 ? spec.mr0 : MAX_RAISES; // (v3-solver: coarser later streets; mr0, v3-turnfix: the current one)
       var node = new TN('a', p, b, s, X.pc, null), o = 1 - p, sz = sizesOf(X.street, isRoot); node.bd = X.board;
       node.acts = []; node.kids = [];
       var cur = Math.max(b[0], b[1]), toCall = cur - b[p], pot = X.pc + b[0] + b[1];
