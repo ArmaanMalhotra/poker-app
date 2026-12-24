@@ -925,6 +925,38 @@
     three: true, threeLeaf: 'k4', threeHands: 100, threeResid: 10, threeRunouts: 10, threeRivers: 12, threeMsMul: 1.9, threeMinIters: 12,
     iterCap: { decide: { 1: 180, 2: 220, 3: 260 }, obs: { 1: 110, 2: 140, 3: 150 }, decide3: { 1: 30, 2: 60, 3: 260 } }
   };
+  /* ---- v3-postflop (research/v3/postflop.md): leaves of heads-up pots at 6-max stack depths -----------------------------
+     CONFIG.v3Post  false = the whole block off (top-level so that dup.js tgtconf=v3Post:false can pair it)
+     fitFlop    flop solves of a hand whose effective starting stack is at most fitMaxBB value a flop that ends with chips
+                behind by the fitted leaf (solver.js FIT: check-down equity + a betting correction learned from full turn and
+                river solves of 6-max heads-up pots) instead of check-down equity / k4. The blueprint leaf of 20bb
+                heads-up tables (bpGate) keeps priority. false = as before.
+     fitTurn    the same for turn solves (instead of k4), with its own table. OFF: no better than k4 on 42 held-out turns (v3Turn is)
+     fitMaxBB   the table was trained on 14-38bb hands
+     fitDepth   (wasm engine only) 1 = those flop solves also play the turn: betting on fitTurnCards sampled turn cards (sizes
+                fitTurnBet x pot and all-in, fitTurnRaises raises) with the turn's fitted leaf at the end of the turn; 2 = the
+                river too (fitRiverCards per turn); 0 = the fitted leaf at the end of the flop. fitIters = iteration caps
+                (decision, observation), fitHands = hands per side (0 = CONFIG.maxHands)
+     bpBigTable bench only: the 20bb heads-up blueprint leaves also in heads-up pots of bigger tables */
+  CONFIG.v3Post = true;
+  SEARCH.fitFlop = true; SEARCH.fitTurn = false; SEARCH.fitMaxBB = 45; SEARCH.bpBigTable = false;
+  SEARCH.fitDepth = 1; SEARCH.fitTurnCards = 12; SEARCH.fitRiverCards = 8; SEARCH.fitTurnBet = [0.75]; SEARCH.fitTurnRaises = 2; SEARCH.fitIters = [60, 40]; SEARCH.fitHands = 200;
+  function fitDeep(spec, obs) { // (called by v3Spec: the engine is wasm)
+    var d = +SEARCH.fitDepth, by = {}, k, L = { bet: [].concat(SEARCH.fitTurnBet), raise: P.Solver.SIZES[2].raise };
+    if (!d || spec.leaf !== 'fit' || spec.board.length !== 3) return;
+    for (k in spec.sizesBy || {}) by[k] = spec.sizesBy[k];
+    by[2] = L; by[3] = L; spec.sizesBy = by; spec.mrBy = { 2: +SEARCH.fitTurnRaises, 3: +SEARCH.fitTurnRaises };
+    if (spec.msBudget) spec.msBudget *= SEARCH.msMul; // (the same wall time as a k4 solve)
+    spec.depth = d; spec.chanceN = { 2: +SEARCH.fitTurnCards, 3: +SEARCH.fitRiverCards };
+    if (d > 1 || !P.Solver.FIT[2]) spec.leaf = 'eq';
+    if (SEARCH.fitHands > 0) { spec.maxHands = +SEARCH.fitHands; spec.resid = Math.round(spec.maxHands / 10); }
+    spec.iters = Math.max(1, Math.round(SEARCH.fitIters[obs ? 1 : 0] * (spec.iters / SEARCH.iterCap[obs ? 'obs' : 'decide'][1])));
+  }
+  function fitOn(game, street) {
+    if (!CONFIG.v3Post || !(street === 1 ? SEARCH.fitFlop : street === 2 ? SEARCH.fitTurn : false) || !(P.Solver.FIT && P.Solver.FIT[street])) return false;
+    var st = game && game.state, h = st && st.hand, two = h && h.startStacks && hu(h);
+    return !!two && Math.min(h.startStacks[two[0]], h.startStacks[two[1]]) <= SEARCH.fitMaxBB * st.bb;
+  }
   /* ------------------------------------------------------------------ v3-solver (research/v3/solver.md): heads-up solves
      v3Wasm    run them on the WebAssembly SIMD engine (sim/wasm/cfr.c, js/ai/solver_wasm.js): same algorithm, several times
                the iterations per second; falls back to the JS engine where WebAssembly SIMD is missing
@@ -1464,6 +1496,7 @@
   function v3Spec(spec, obs) { // (v3-solver: engine and depth of a heads-up solve; after the leaf and tree options are set)
     if (!v3Engine() || spec.util) return; // (prize-equity payoffs, v3-icm: JS engine only)
     spec.eng = 'wasm'; spec.alg = CONFIG.v3Alg || 'dcfr'; spec.exactRo = !!CONFIG.v3ExactRo;
+    fitDeep(spec, obs); // (v3-postflop: flops)
     if (!CONFIG.v3Turn || spec.board.length !== 4 || Math.min(spec.stacks[0], spec.stacks[1]) > CONFIG.v3TurnSPR * spec.pot) return;
     var q = obs ? 1 : 0, sp = {}, by = {}, k, n;
     for (k in spec) sp[k] = spec[k];
@@ -1486,7 +1519,7 @@
   }
   function setLeaf(mode, spec, game) {
     deepTree(spec, game);
-    spec.leaf = leafFor(mode, spec); if (spec.leaf === 'eq' && mode === 'k4' && spec.msBudget) spec.msBudget /= SEARCH.msMul;
+    spec.leaf = mode === 'k4' && fitOn(game, spec.board.length - 2) ? 'fit' : leafFor(mode, spec); if ((spec.leaf === 'eq' || spec.leaf === 'fit') && mode === 'k4' && spec.msBudget) spec.msBudget /= SEARCH.msMul;
     if (mode === 'k4' && (spec.board.length === 3 ? spec.leaf === 'k4' || SEARCH.bpFlop : spec.board.length === 4 && SEARCH.bpTurn) && bpGate(game)) spec.leaf = 'bp'; // (M1)
   }
   /* M1 blueprint leaves: the depth of the shipped table this hand may use, or 0. Explicit guard: a heads-up table (exactly
@@ -1499,6 +1532,7 @@
     var st = game.state, h = st.hand, n = 0, e = Infinity, i;
     if (!h || st.ante > 0 || !h.startStacks) return 0;
     for (i = 0; i < h.p.length; i++) if (h.p[i].inHand) { n++; e = Math.min(e, h.startStacks[i] / st.bb); }
+    if (n !== 2 && SEARCH.bpBigTable) { var hl = hu(h); if (!hl) return 0; n = 2; e = Math.min(h.startStacks[hl[0]], h.startStacks[hl[1]]) / st.bb; } // (v3-postflop)
     if (n !== 2 || !(e >= SEARCH.bpMinBB && e <= SEARCH.bpMaxBB)) return 0;
     var ds = SEARCH.bpDepths || [], d = 0, bd = Infinity;
     for (i = 0; i < ds.length; i++) { var x = Math.abs(Math.log(ds[i] / e)); if (x < bd) { bd = x; d = ds[i]; } }
