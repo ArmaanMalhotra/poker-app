@@ -44,6 +44,7 @@
    fcal=1   (ov-pop) the target's predicted vs actual opponent fold frequency after its heads-up postflop bets (res.foldCal)
    opp=h:<pool>  human-model bots (sim/bench/humanbots.js: pros | hhq | low | sticky); hum=1 flags every opponent seat as a
             human seat (state.seats[s].isHuman, which the app sets for the player's seat), so Elite's human-only layers apply
+   uneven   lo-hi: random stacks (log-uniform, bb) per seat and deal instead of `depth` for everyone, e.g. uneven=5-150 (lib.js prepHand)
    tiltthr  thresholds for the tilt-detection precision/recall (default 0.15,0.25,0.4); tiltkey = profile field to read.
             Tilt metrics are produced automatically when the opponent is s:tilter.
    Reports bb/100 for the target with 95% CIs: naive (seat-hands as iid), duplicate, duplicate + all-in EV,

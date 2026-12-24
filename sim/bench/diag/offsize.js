@@ -45,8 +45,8 @@ for (var li = 0; li < lines.length && done < MAX; li++) {
     var cands = [], c0 = 0, un = {};
     names.forEach(function (nm) {
       var s = new S.Solver(mk(y, Object.assign({ leaf: leaf, gadget: { p: bt, alt: alt } }, MENUS[nm]))), c = cost(s), cap = CAP.decide[bl - 2]; if (!c0) c0 = c;
-      s.tree.root.acts.forEach(function (a2) { if (a2.kind !== 'fold' && a2.kind !== 'call') un[a2.to] = 1; }); var pr = s.spec.prune;
-      if (pr) { s.run(pr.at, 0); s.run(Math.max(10, Math.round((cap * c0 - pr.at * c) / cost(s))), 0); } else s.run(Math.max(10, Math.round(cap * c0 / c)), 0);
+      s.tree.root.acts.forEach(function (a2) { if (a2.kind !== 'fold' && a2.kind !== 'call') un[a2.to] = 1; });
+      s.run(Math.max(10, Math.round(cap * c0 / c)), 0);
       cands.push(s);
     });
     var tos = Object.keys(un).map(Number), deep = bl === 4 ? { depth: 1, chanceN: { 3: +(A.rn4 || 12) }, sizesBy: { 3: LATER } } : {}, base = { leaf: 'eq', sizes: { bet: [0.33, 0.75, 1.5], raiseP: [0.5, 1.1] } };

@@ -4,7 +4,7 @@
    locked into a richer reference game (every candidate size at the root, richer later sizes; turn: + river, flop: + turn and
    river on sampled cards), the rest is re-solved (Elite re-solves later nodes anyway) and the hero's value is read off (midpoint of the two
    best-response bounds). Output "MN {...}": value of each menu in % of the root pot relative to the first, and to the free solve. */
-load('sim/bench/diag/common.js');
+load('sim/bench/diag/common.js'); // menu fields = solver spec fields
 var A = DX.args, P = DX.loadAll(), S = P.Solver, SR = P.Elite.CONFIG.search, CAP = SR.iterCap.decide;
 var MENUS = JSON.parse(read(A.menus)), TY = A.ty.split(','), OFF = +(A.off || 0), EV = +(A.every || 1), MAX = +(A.max || 1000), REFIT = +(A.refit || 120), FREE = +(A.free || 250);
 var MHS = { 3: 100, 4: 120, 5: 250 }, LATER = { bet: [0.4, 1.0], raiseP: [0.7] }, LATEF = { bet: [0.66], raiseP: [0.7] };
@@ -34,8 +34,7 @@ for (var li = 0; li < lines.length && done < MAX; li++) {
   names.forEach(function (nm) {
     var s = new S.Solver(mk(o, Object.assign({ leaf: leaf }, MENUS[nm]))), c = cost(s); if (!c0) c0 = c;
     s.tree.root.acts.forEach(function (a) { if (a.kind !== 'fold' && a.kind !== 'check' && a.kind !== 'call') union[a.to] = 1; });
-    var pr = s.spec.prune;
-    if (pr) { s.run(pr.at, 0); var left = cap * c0 - pr.at * c, c2 = cost(s); s.run(Math.max(10, Math.round(left / c2)), 0); } else s.run(Math.max(10, Math.round(cap * c0 / c)), 0);
+    s.run(MENUS[nm].iters || Math.max(10, Math.round(cap * c0 / c)), 0); // (iters in a menu: fixed count, e.g. for the wasm turn trees)
     cands.push(s);
   });
   var ro = { leaf: 'eq', extraTo: Object.keys(union).map(Number), rootSizes: { bet: [], raise: [] }, sizes: bl === 5 ? { bet: [0.25, 0.5, 1.0, 2.0], raiseP: [0.45, 1.0] } : { bet: [0.3, 0.6, 1.2], raiseP: [0.7] } };

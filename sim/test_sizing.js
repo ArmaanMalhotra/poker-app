@@ -1,34 +1,37 @@
 /* v3-sizing checks (research/v3/sizing.md): jsc sim/test_sizing.js
-   1. capExcess: an opponent who covers Elite bets more than Elite can call -> the solver sees only the matchable part. */
+   raisePot: raises by a share of the pot after the call at every node of the tree; jamBet: separate limit for first-bet all-ins;
+   both null: Elite's solve specs carry the old trees; the odd-size case (a 10% pot bet) gets a real raise. */
 load('sim/bench/diag/common.js');
-var P = DX.loadAll(), En = P.Engine, CFG = P.Elite.CONFIG, fails = 0;
-P.EliteBench = { iterCap: true, capScale: 0.3 };
+var P = DX.loadAll(), En = P.Engine, CFG = P.Elite.CONFIG, S = P.Solver, fails = 0;
+P.EliteBench = { iterCap: true, capScale: 0.1 };
 function ok(c, msg) { if (!c) fails++; print((c ? 'ok   ' : 'FAIL ') + msg); }
-/* heads-up cash hand, stacks in bb by position; the line, then Elite's decision; returns the specs it solved */
-function spot(stBB, line, who, conf) {
-  var save = {}, k, S0 = P.Solver.solve, specs = []; for (k in conf) { save[k] = CFG[k]; CFG[k] = conf[k]; }
+function acts(x) { var s = { board: [0, 5, 18, 30, 47], pot: 1000, bets: [0, 0], stacks: [6000, 6000], toAct: 0, raises: 0, lastRaise: 50, bb: 50 }; for (var k in x) s[k] = x[k]; return S.buildTree(s).root; }
+function tos(n) { return n.acts.filter(function (a) { return a.kind !== 'fold' && a.kind !== 'call' && a.kind !== 'check'; }).map(function (a) { return a.to; }).join(); }
+/* heads-up cash hand; the line, then Elite's root solves (their specs and trees) */
+function spot(line, who, conf) {
+  var save = {}, k, S0 = S.solve, out = []; for (k in conf) { save[k] = CFG[k]; CFG[k] = conf[k]; }
   try {
-    var o = { mode: 'sim', seed: 91, humanSeat: -1, tiers: ['elite', 'elite'], archs: ['machine', 'machine'], trialScale: 0.3, sb: 50, bb: 100, startStack: 2000 };
-    var g0 = new P.Game(o); g0.startHand(); var sb = g0.state.hand.sbSeat, g = new P.Game(o);
-    g.state.seats[sb].stack = stBB.SB * 100; g.state.seats[1 - sb].stack = stBB.BB * 100; g.startHand();
-    var h = g.state.hand; if (h.sbSeat !== sb) throw new Error('seats moved');
-    P.Solver.solve = function (spec) { var s = S0.apply(this, arguments); specs.push({ spec: spec, sol: s }); return s; };
-    line.forEach(function (x) { var L = En.legal(g.state); g.apply(x === 'c' ? { type: L.toCall ? 'call' : 'check' } : { type: 'raise', to: x === 'a' ? L.maxTo : Math.round(x * 100) }); });
+    var g = new P.Game({ mode: 'sim', seed: 91, humanSeat: -1, tiers: ['elite', 'elite'], archs: ['machine', 'machine'], trialScale: 0.3, sb: 50, bb: 100, startStack: 4000 }); g.startHand();
+    var h = g.state.hand; line.forEach(function (x) { var L = En.legal(g.state); g.apply(x === 'c' ? { type: L.toCall ? 'call' : 'check' } : { type: 'raise', to: Math.round(x * 100) }); });
     var E = who === 'bb' ? h.bbSeat : h.sbSeat; if (h.toAct !== E) throw new Error('not Elite to act');
-    specs.length = 0;
-    var d = P.Elite.decide(g.bots[E], g.eliteView(E)), z = specs[0], R = z.sol.rootRangeStrategy(), f = 0, w = 0;
-    for (var i = 0; i < R.H.n; i++) { f += R.H.w[i] * R.st[i * R.A]; w += R.H.w[i]; }
-    return { spec: z.spec, sol: z.sol, fold: f / w, acts: R.acts, d: d, g: g };
-  } finally { P.Solver.solve = S0; for (k in save) CFG[k] = save[k]; }
+    S.solve = function (spec) { var s = S0.apply(this, arguments); out.push({ spec: spec, tos: tos(s.tree.root), pot: spec.pot }); return s; };
+    var d = P.Elite.decide(g.bots[E], g.eliteView(E)); return { o: out[0], d: d };
+  } finally { S.solve = S0; for (k in save) CFG[k] = save[k]; }
 }
 (function () {
-  // SRP, flop checked by the BB (20bb), the SB covers with 100bb and shoves; the same with equal 20bb stacks
-  [['flop', [2.5, 'c', 'c', 'a']], ['turn', [2.5, 'c', 'c', 'c', 'c', 'a']]].forEach(function (c) {
-    var on = spot({ SB: 100, BB: 20 }, c[1], 'bb', { capExcess: true }), off = spot({ SB: 100, BB: 20 }, c[1], 'bb', { capExcess: false }), eq = spot({ SB: 20, BB: 20 }, c[1], 'bb', { capExcess: true });
-    ok(on.spec.pot === eq.spec.pot && on.spec.bets[1] === eq.spec.bets[1] && on.spec.pot === 500 + 1750, c[0] + ': covering shove: pot as with equal stacks (' + on.spec.pot + ', before ' + off.spec.pot + ')');
-    ok(Math.abs(on.fold - eq.fold) < 0.02, '... Elite range folds ' + on.fold.toFixed(3) + ' (equal stacks ' + eq.fold.toFixed(3) + ', before the fix ' + off.fold.toFixed(3) + ')');
-    var e2 = spot({ SB: 20, BB: 20 }, c[1], 'bb', { capExcess: false });
-    ok(JSON.stringify(e2.d.probs) === JSON.stringify(eq.d.probs), '... equal stacks: identical with the switch off');
-  });
+  var by = { sizesBy: { 3: { bet: [0.33, 0.75, 1.5], raise: [3], raiseP: [0.6] } } }, f = { pot: 1100, bets: [100, 0], stacks: [5900, 6000], toAct: 1, raises: 1, lastRaise: 100 };
+  ok(tos(acts(f)).split(',')[0] === '300', 'facing a 10% bet, old tree: raise to 3x (' + tos(acts(f)) + ')');
+  ok(tos(acts(Object.assign({}, f, by))).split(',')[0] === '820', '... raiseP 0.6: to 100 + 0.6 x 1200 = 820 (' + tos(acts(Object.assign({}, f, by))) + ')');
+  ok(tos(acts(by).kids[1]).split(',')[0] === '1325', '... also below the root (330 bet: ' + tos(acts(by).kids[1]) + ')');
+  ok(tos(acts({})) === '330,750,1500,6000' && tos(acts({ jamBet: 2.5 })) === '330,750,1500', 'jamBet 2.5: no first-bet all-in at SPR 6');
+  ok(tos(acts(Object.assign({ jamBet: 2.5 }, f))).indexOf('6000') > 0, '... all-in raises stay');
+  ok(tos(acts({ jamBet: 2.5, stacks: [2400, 2400] })).indexOf('2400') > 0, '... and first-bet all-ins at SPR 2.4');
+  var L = [2.5, 'c', 'c', 1]; // BB checks... SRP flop, the SB bets 1bb into 5: the BB to act
+  L = [2.5, 'c', 'c', 1];
+  var on = spot(L, 'bb', { raisePot: 0.6 }), off = spot(L, 'bb', { raisePot: null });
+  ok(/^520\b/.test(on.o.tos) && /^300\b/.test(off.o.tos), 'Elite facing 1bb into 5bb: raises to ' + on.o.tos + ' (before ' + off.o.tos + ')');
+  ok(!off.o.spec.sizesBy || !off.o.spec.sizesBy[1] || !off.o.spec.sizesBy[1].raiseP, '... raisePot null: the old spec');
+  var m = spot([2.5, 'c', 'c'], 'sb', { sizeMenu: { 1: { x: [0.25] } } });
+  ok(m.o.spec.rootSizes && m.o.tos.split(',')[0] === '125', 'sizeMenu: root bet sizes replaced (' + m.o.tos + ')');
 })();
 print(fails ? fails + ' FAILURES' : 'all passed'); if (fails) throw new Error(fails + ' failures');

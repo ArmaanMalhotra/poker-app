@@ -13,7 +13,9 @@ load('sim/bench/lib.js');
 (function () {
   var P = BENCH.loadAll(), A = BENCH.args, CFG = P.Elite.CONFIG;
   var N = +(A.n || 10), SEED = +(A.seed || 1), NP = +(A.players || 5), CAPS = +(A.caps || 0.3), CHIPS_AT = +(A.chipsAt || 40);
-  var TGT = BENCH.parseKV(A.tgtconf || 'tinyAllIn:{"on":true}'), BASE = BENCH.parseKV(A.base || 'tinyAllIn:{"on":false}');
+  function parse(x) { return x[0] === '{' ? JSON.parse(x) : BENCH.parseKV(x); } // (JSON when an object has more than one key)
+  var TGT = parse(A.tgtconf || 'tinyAllIn:{"on":true}'), BASE = parse(A.base || 'tinyAllIn:{"on":false}');
+  if (P.IcmPf) P.IcmPf.CFG.cacheN = 60;
   // object-valued keys (tinyAllIn: {...}) are merged into the default object, so tinyAllIn:{"on":false} keeps maxBB etc.
   function merged(c) { var o = {}, k, q; for (k in c) { var v = c[k], d = CFG[k]; if (v && typeof v === 'object' && !Array.isArray(v) && d && typeof d === 'object') { o[k] = {}; for (q in d) o[k][q] = d[q]; for (q in v) o[k][q] = v[q]; } else o[k] = v; } return o; }
   TGT = merged(TGT); BASE = merged(BASE);
