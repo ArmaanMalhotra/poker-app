@@ -85,7 +85,7 @@ if (tryLoad('js/rating.js')) (function () {
   Rt.update(s4, 'mixed', [good, bad]); ok(s4.streak.cur === 0 && s4.streak.best === 7, 'mistake resets the streak, best kept');
   // the real grader feeds it: play hands with Learn's quick grade on every human decision
   ['js/core/engine.js', 'js/tourney.js', 'js/ai/opponentModel.js', 'js/ai/psyche.js', 'js/ai/tourneyPsyche.js', 'js/ai/archetypes.js', 'js/ai/leaks.js', 'js/ai/timing.js',
-    'js/ai/chat.js', 'js/ai/brain.js', 'js/ai/solver.js', 'js/ai/elite_preflop.js', 'js/ai/elite.js', 'js/game.js', 'js/learn.js'].forEach(function (f) { load(f); });
+    'js/ai/chat.js', 'js/ai/brain.js', 'js/ai/solver.js', 'js/ai/elite_preflop.js', 'js/ai/icmpf.js', 'js/ai/elite.js', 'js/game.js', 'js/learn.js'].forEach(function (f) { load(f); });
   P.Learn._setApi({ HUMAN: 0, settings: function () { return {}; } });
   var s5 = Rt.blank(), rated = 0, hands = 0, skipped = 0;
   for (var seed = 11; seed < 14; seed++) {

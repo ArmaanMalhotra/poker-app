@@ -1099,6 +1099,14 @@ def main(argv=None):
         elif args.cmd == 'act':
             S.act(args.words)
             print(render(S))
+            # PLAY_AUTONEXT=N (arena matches): deal the next hand as soon as one ends, until N hands are finished
+            tgt = int(os.environ.get('PLAY_AUTONEXT') or 0)
+            while tgt and S.pub['hand']['over']:
+                if len(S.pub['results']) >= tgt:
+                    print('\nMATCH OVER: all %d hands played. Write your report now.' % len(S.pub['results']))
+                    break
+                S.deal()
+                print('\n' + render(S))
         elif args.cmd == 'next':
             S.deal()
             print(render(S))
