@@ -584,17 +584,62 @@
       var blind = seat === h.bbSeat || seat === h.sbSeat;
       sp.raiseTo = rnd5((lvl === 0 ? (blind ? 3.5 : 2.5) + cal : lvl === 1 ? (blind ? 3.7 : 3) * sp.cur + Math.max(0, cal - 1) * sp.cur : 2.2 * sp.cur) * bb) / bb;
       sp.raiseTo = Math.max(sp.raiseTo, sp.cur + sp.lastInc);
-      var t0 = Date.now(), r = null; try { r = P.PreSolver.solve(sp); } catch (e) { r = null; if (P.EliteDiag) P.EliteDiag.rsErr = String(e); }
+      if (rsDefer) throw { rsJob: rsStart(sp, ck) }; // (rsJob: this solve is wanted; run it in slices)
+      res = rsDone(rsStart(sp, ck)); rsStats.sync++;
+    }
+    rsPut(ck, res);
+    return res;
+  }
+  var rsDefer = false, rsStats = { sync: 0, jobs: 0, maxMs: 0 };
+  function rsPut(ck, res) { if (rsKeys.length > 300) delete rsCache[rsKeys.shift()]; rsKeys.push(ck); rsCache[ck] = res; }
+  function rsFail(e) { if (P.EliteDiag) P.EliteDiag.rsErr = String(e); return null; }
+  function rsStart(sp, ck) { return { sp: sp, ck: ck, t0: Date.now(), j: null, r: null }; }
+  function rsStep(q, ms) { try { if (!q.j) { q.j = P.PreSolver.job(q.sp); if (ms < Infinity) return false; } if (!q.j.step(ms)) return false; q.r = q.j.res; } catch (e) { q.r = rsFail(e); } return true; }
+  function rsDone(q) { rsStep(q, Infinity); return rsWrap(q); }
+  function rsWrap(q) {
+      var r = q.r, sp = q.sp, t0 = q.t0, res = null;
       if (r) {
         var A = r.acts.length, ti = r.acts.map(function (x) { return x.t; });
         res = { sol: r, spec: sp, to: sp.raiseTo, ms: Date.now() - t0, hasR: ti.indexOf('r') >= 0, hasA: ti.indexOf('a') >= 0,
           probs: function (c) { var o = { f: 0, c: 0, r: 0, a: 0 }; for (var j = 0; j < A; j++) o[ti[j]] = r.pr[c * A + j]; return o; },
           ev: function (c) { var o = {}; for (var j = 0; j < A; j++) o[ti[j]] = r.ev[c * A + j]; return o; } };
       }
+      return res;
+  }
+  /* (compute.js) the next on-the-fly preflop solve this seat's decision or range lookups need, as { step(ms) -> finished } to run
+     in slices, or null. The solutions land in rsAt's cache, so what is played is the same with and without it. Which solves are
+     wanted depends on the public line only (never on the hole cards), and rsNeed follows the order of preflopDecide. */
+  function rsJob(game) {
+    if (!rsOn() || !game || !game.state || !game.state.hand) return null;
+    rsDefer = true;
+    try { rsNeed(game); } catch (e) {
+      if (!e || !e.rsJob) throw e;
+      var q = e.rsJob; rsStats.jobs++;
+      return { step: function (ms) { var t = Date.now(), done = rsStep(q, ms); if (done) rsPut(q.ck, rsWrap(q)); rsStats.maxMs = Math.max(rsStats.maxMs, Date.now() - t); return done; } };
+    } finally { rsDefer = false; }
+    return null;
+  }
+  function rsNeed(game) {
+    var st = game.state, h = st.hand, seat = game.seat, ante = st.ante > 0, p = h.p[seat];
+    if (h.done || !p || !p.inHand || p.folded) return;
+    if (h.street > 0) { // its own range, looked up once when the beliefs start (handBeliefs)
+      var H = store(game.world()).hand;
+      if (!(H && H.id === h.id && H.init)) pfRangeOf(st, seat, effStackStart(st, seat) / st.bb, ante, true);
+      return;
     }
-    if (rsKeys.length > 300) delete rsCache[rsKeys.shift()];
-    rsKeys.push(ck); rsCache[ck] = res;
-    return res;
+    if (h.toAct !== seat) return;
+    if (icmScope(st, seat)) { var D = icmAt(st), N = D && D.node; if (N && !N.T && D.order[N.p] === seat) return; }
+    var L = En.legal(st), toks = pfHistory(st), eff = effStack(st, seat) / st.bb;
+    if (L.toCall < L.stack && !lastAggAllIn(h)) { if (rsWhy(st, toks, toks ? toks.length : 0, seat, ante)) rsAt(st, null, -1, ante); return; }
+    if (!toks || st.tour || !rsBehind(h, seat) || !(L.toCall > 0)) return;
+    var me = { seat: seat, p: {} };
+    if (tinyOn() && tinyAllInCall(me, game, toks, 0, eff, [])) return;
+    if (CONFIG.bhJamDepth) eff = Math.min(eff, jamDepth(st, h, seat));
+    if (toks.some(function (t) { return t.t === 'c' && !t.limp && t.seat !== seat; }) || CONFIG.pfJamChart === false || !chartHasCallOff(st, toks, eff, ante)) rsAt(st, null, -1, ante);
+  }
+  function chartHasCallOff(st, toks, eff, ante) { // chartCallOff's conditions for having an answer
+    for (var q = toks.length - 1; q >= 0; q--) if (toks[q].t === 'r' || toks[q].t === 'a') { if (toks[q].t === 'a' && !chart(ante, eff, key(toks, toks.length), toks.K, toks.oz)) return false; break; }
+    return !!pfStrategyAt(st, toks, toks.length, 0, eff, ante) && !!jamNode(st, toks, eff, ante);
   }
   /* equilibrium preflop range of a seat implied by its actions (class weights), or null if off the tree */
   function pfRangeOf(state, seat, effBB, ante, own) { // own: Elite's own range (its re-solved decisions are looked up, not guessed)
@@ -3346,5 +3391,5 @@
     }
   }
 
-  P.Elite = { mwEq: mwEq, CONFIG: CONFIG, decide: decide, coachSpot: coachSpot, icmJob: icmJob, thinkPlan: thinkPlan, preAct: preAct, postAct: postAct, afterHand: afterHand, chart: chart, pfHistory: pfHistory, extraSeats: extraSeats, pfRangeOf: pfRangeOf, pfStrategyAt: pfStrategyAt, rsAt: rsAt, rsWhy: rsWhy, rsRange: rsRange, deepTree: deepTree, harmonic: harmonic, prof: prof , pfx: { delta: pfxDelta, Q: pfxQ, stat: pfxStat, record: pfxRecord, tilt: pfxTilt }};
+  P.Elite = { mwEq: mwEq, CONFIG: CONFIG, decide: decide, coachSpot: coachSpot, icmJob: icmJob, rsJob: rsJob, rsStats: rsStats, rsClear: function () { rsCache = {}; rsKeys = []; }, thinkPlan: thinkPlan, preAct: preAct, postAct: postAct, afterHand: afterHand, chart: chart, pfHistory: pfHistory, extraSeats: extraSeats, pfRangeOf: pfRangeOf, pfStrategyAt: pfStrategyAt, rsAt: rsAt, rsWhy: rsWhy, rsRange: rsRange, deepTree: deepTree, harmonic: harmonic, prof: prof , pfx: { delta: pfxDelta, Q: pfxQ, stat: pfxStat, record: pfxRecord, tilt: pfxTilt }};
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));
