@@ -134,6 +134,8 @@
     // pfRS: preflop spots the charts do not have are solved on the fly (rsWhy / rsAt / P.PreSolver) instead of being read off
     // the nearest chart node or handed to the reads fallback. false = the old behaviour everywhere.
     // pfRSLimp: 0 = with open-limpers in an unraised pot keep the chart (limpers as dead money); 1 = solve those spots too
+    // pfRSBB: also solve the big blind against a single raise (not heads-up). Closer to strong players at 100bb than the chart, but
+    //         unproven at other depths, too loose against the small blind when short, and it skips the per-player exploit step
     // pfRSOpt:
     //   up / down  a raise more than `up` x / less than `down` x the chart's size counts as a different spot
     //   short      a raiser with less than this share of the depth the chart is read at counts as a different spot
@@ -142,7 +144,7 @@
     // pfV3: re-solved charts in js/ai/pf/v3/ (index PF3 below) with the fitted equity-realisation model; a table size, ante or
     // depth that has no v3 chart keeps the old one. false = the old charts everywhere.
     pfV3: true,
-    pfRS: true, pfRSLimp: 0,
+    pfRS: true, pfRSLimp: 0, pfRSBB: false,
     pfRSOpt: { up: 1.18, down: 0.8, short: 0.7, openTight: 0.5, model: {}, maxNodes: 160 }
   };
 
@@ -405,6 +407,7 @@
     for (i = 0; i < h.p.length; i++) if (i !== seat && h.p[i].inHand && !rsFolded(h, i, idx)) eff = Math.max(eff, h.startStacks[i]);
     eff = Math.min(eff, me) / st.bb;
     if (callers) return 'callers'; // the charts have no call (or, 6-max big blind, a rarely visited and noisy one)
+    if (CONFIG.pfRSBB && K > 2 && lvl === 1 && seat === h.bbSeat) return 'bb vs open';
     if (h.startStacks[toks[lastR].seat] / st.bb < R0.short * eff) return 'short raiser';
     for (i = 0; i <= lastR; i++) {
       if (toks[i].t !== 'r' || toks[i].seat < 0) continue;
