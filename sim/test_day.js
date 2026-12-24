@@ -39,5 +39,9 @@ load('sim/bench/lib.js');
       ok(a / t < (d === 40 ? 0.09 : 0.05) && (kq.a || 0) < 0.3 && (p3.a || 0) < 0.6, d + 'bb heads-up, big blind facing a raise: all-in ' + (100 * a / t).toFixed(1) + '% of hands (published 40bb solution 6%), KQo ' + (100 * (kq.a || 0)).toFixed(0) + '%, 33 ' + (100 * (p3.a || 0)).toFixed(0) + '%');
     });
   })();
+  (function () { // the charts still answer an opponent's deep shoves (the capped tree has no such lines)
+    var miss = []; [40, 45, 50].forEach(function (d) { [0, 2, 2.25, 3].forEach(function (oz) { [false, true].forEach(function (an) { ['a', 'ra', 'ca', 'cra'].forEach(function (k) { var l = E.chart(an, d, k, 2, oz), aa = l && l.probs(cls('AA')), t2 = l && l.probs(cls('72o')); if (!l || !(aa.c > 0.95) || !(t2.f > 0.95)) miss.push(k + '@' + d + '/' + oz + (an ? 'a' : '')); }); }); }); });
+    ok(!miss.length, 'heads-up at 40-50bb: an answer to every shove (open, over a raise, over a limp, limp-raise): aces call, 7-2 folds' + (miss.length ? '; missing ' + miss.join(' ') : ''));
+  })();
   print(bad ? bad + ' FAILED' : 'all passed'); if (bad) throw new Error('test_day failed');
 })();

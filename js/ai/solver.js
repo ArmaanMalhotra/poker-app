@@ -2172,7 +2172,7 @@
     var v = new Float64Array(169);
     for (var c = 0; c < 169; c++) {
       var hi = C.CLASS_HI[c], lo = C.CLASS_LO[c], g = Math.min(hi - lo, hi === 12 ? lo + 1 : 99), s = C.CLASS_SUITED[c];
-      v[c] = C.CLASS_PAIR[c] ? q.pr + (q.prH || 0) * Math.max(0, hi - 5) / 7 : (hi === 12 && lo < 8 ? q.ace || 0 : 0) + (s ? q.s : 0) + (g <= 1 ? q.g1 : g === 2 ? q.g2 : g === 3 ? q.g3 : g === 4 ? q.g4 : g >= 6 ? q.g6 : 0) * (s ? 0.7 : 1) + q.low * Math.max(0, 8 - hi) / 6 + (lo >= 8 ? q.bw : 0);
+      v[c] = C.CLASS_PAIR[c] ? q.pr : (s ? q.s : 0) + (g <= 1 ? q.g1 : g === 2 ? q.g2 : g === 3 ? q.g3 : g === 4 ? q.g4 : g >= 6 ? q.g6 : 0) * (s ? 0.7 : 1) + q.low * Math.max(0, 8 - hi) / 6 + (lo >= 8 ? q.bw : 0);
     }
     v.tag = JSON.stringify(q); return v;
   }

@@ -24,6 +24,10 @@ not played GTO Wizard, Slumbot or a long match. It is not at parity with a solve
 | People bluff big river bets too rarely | ignored | used against the human only | 620,000 real hands; worth about 0.2 to 0.4 bb/100 | [psyche](psyche.md) |
 | Thinking time | started when it was Elite's turn | starts while chips and cards are moving | think times not changed | [compute](compute.md) |
 
+**Added the same evening**, from nine more Claude sessions at the $1000 day table ([day](day.md)): no all-in raises above 1.5 pots on the flop,
+slower-moving preflop reads, wider assumed shoving ranges for short stacks, and no deep heads-up shoves over a raise. Each was checked
+against a solver; none has a measured win rate.
+
 Also on: raise sizes set by the pot ([sizing](sizing.md)), a limit on flop all-ins (2.5x pot, 1.5x with three or more players), a solver for
 pots with four or more players, and opening sizes that differ by personality.
 
