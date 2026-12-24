@@ -131,6 +131,38 @@
     // turnPgSB: the same turn gadget when Elite is the SB facing the BB's turn bet (its turn folds: +2.0 +- 1.9 / +1.0 +- 1.7 bb, n.s.)
     bbTurnPg: 0, bbTurnTau: 1, turnPgSB: false
   };
+  /* ==== v3-bughunt (research/v3/bughunt.md): correctness fixes, all ON; false = the old (wrong) behaviour, kept only for
+     paired tests. With equal starting stacks play changes only through bhLimpFold, bhJamCallers, bhEarlySeat (10 players) and bhCallers.
+       bhExcess    postflop: chips an opponent bets beyond what the other player can match come back to it, so they are taken out of
+                   the solve's pot and bet (before, a short stack facing a covering jam was offered the whole overbet as pot)
+       bhJamDepth  preflop: a call of an all-in is read at the depth actually at stake (min of the bet and Elite's stack), not at
+                   the depth of the deepest live player (a 20bb shove at a 100bb table was answered with a 100bb range)
+       bhEffRaise  preflop: a raise that covers every other live stack is an all-in on the chart, and the size mapping between the
+                   chart's raise and its all-in uses the stack in play, not the raiser's own (100bb raising to 20bb into 20bb)
+       bhLimpFold  preflop: an open-limper (dead money, already folded on the chart) folding later adds no second fold to the line
+       bhNoRaise   preflop: when Elite may not raise, the chart's raise share calls (as facing an all-in) instead of vanishing
+       bhJamCallers preflop: the solved tree stops at 3 players in a pot, so facing a jam and two callers its node only has a fold and
+                   Elite folded every hand, aces included. Such a node (no call action) is now priced by exact equity
+       bhEarlySeat preflop, first in from a seat the chart does not have (10-handed; 6+ while the big charts load): the chart's first
+                   seat, no wider than the opening share for the real number of players behind; before, the reads engine, whose
+                   raise class is anchored on the open-jam's EV and folded AA 80% / QQ 93% at 25bb
+       bhCallers   preflop: a raise with more cold callers than the tree has: the surplus callers become dead money for the raising
+                   range (non-premium raises halved) and the rest calls by its multiway price; before, the reads engine, which
+                   priced a squeeze against the raiser alone and raised ~100% (76s over a 3-bet and a cold call). Raised
+                   pots on no chart at all (a limp-re-raise, ...): the top 3% raises, everything else by the same price. Also
+                   where the tree has the line but no overcall (raise, cold call, Elite not in the BB: 55 folded 97%)
+       bhMwEq      preflop equity against several ranges: Ranges.multiwayEq (the shared approximation, untouched for the other tiers)
+                   is 3 to 8 points too low against real calling ranges (55 against three: 15% for a true 24%), so Elite folded
+                   too much in every multiway all-in. mwEq is refitted to 1560 Monte Carlo spots (sim/bench/diag/bh_mweq.js) (held-out error 1.4 points)
+       bhBfRatio   tournaments: the bubble-factor correction of a chart call-off scales the chart's probability by the change of the
+                   exact one (before, it was a difference: where the two disagreed 55 kept half its calls and 88 none)
+       bhTinyRaise small all-in with players behind: a raise behind was counted as a lost call for every hand, so QQ folded 82% to a
+                   1.4bb jam with 8 players to act; hands with 55%+ against the top 12% now keep their share of the main pot
+       bhUneven3   3-way postflop solve with a shortest stack below bhUneven3 x the second deepest (or a bet above it): the n-way
+                   solver with real stacks and side pots; decide3 gives everyone the shortest stack, so a 12bb bet with a 5bb
+                   player in the pot was priced as a 5bb call. 0 = off */
+  CONFIG.bhJamCallers = true; CONFIG.bhEarlySeat = true; CONFIG.bhCallers = true; CONFIG.bhMwEq = true; CONFIG.bhBfRatio = true; CONFIG.bhTinyRaise = true; CONFIG.bhUneven3 = 0.6;
+  CONFIG.bhExcess = true; CONFIG.bhJamDepth = true; CONFIG.bhEffRaise = true; CONFIG.bhLimpFold = true; CONFIG.bhNoRaise = true;
 
   /* ------------------------------------------------------------------ preflop chart lookup */
   var DIG = '0123456789abcdefghijklmnopqrstuvwxyz';
@@ -290,10 +322,19 @@
     var h = state.hand, K = pfSize(state), n = seatOrder(h).length, i;
     var toks = [], off = false, spare = Math.max(0, n - K), nb = Math.max(0, K - n), seen = {}, entered = false, mapped = false;
     for (i = 0; i < K - n; i++) toks.push({ t: 'f', seat: -1 });
+    var limpedS = {}, reach = h.p.map(function (p, j) { return p.inHand ? h.startStacks[j] : 0; }); // (v3-bughunt) reach: the most each live seat can have in front
     h.actions.forEach(function (a) {
       if (off || a.street !== 0 || a.seat < 0) return;
+      if (a.type === 'ante') reach[a.seat] -= a.add;
       if (a.type === 'sb' || a.type === 'bb' || a.type === 'ante' || a.type === 'return' || a.type === 'deal') return;
-      var t = a.type === 'fold' ? 'f' : (a.type === 'call' || a.type === 'check') ? 'c' : (a.allIn ? 'a' : 'r');
+      var t = a.type === 'fold' ? 'f' : (a.type === 'call' || a.type === 'check') ? 'c' : (a.allIn ? 'a' : 'r'), inPlay = h.startStacks[a.seat];
+      if (t === 'f') reach[a.seat] = 0;
+      if (CONFIG.bhEffRaise && (t === 'r' || t === 'a')) { // the stack in play: the deepest other live player
+        var mo = 0; for (var j = 0; j < reach.length; j++) if (j !== a.seat && reach[j] > mo) mo = reach[j];
+        if (a.to >= mo) t = 'a';
+        inPlay = Math.min(inPlay, Math.max(mo, a.facing + a.to - (a.add || 0)));
+      }
+      if (t === 'f' && limpedS[a.seat] && CONFIG.bhLimpFold) return; // its chart seat has folded already
       // open-limps (not in the solved tree, where only the SB may limp): treat the limper as dead money and
       // play on as if it had folded (isolation raises are sized up per limper in raiseSize())
       var limp = t === 'c' && a.raiseNum === 0 && a.seat !== h.sbSeat && a.seat !== h.bbSeat, ghost = false;
@@ -304,7 +345,8 @@
         else { nb++; if (spare > 0) mapped = true; } // an entrant ahead of an unabsorbed spare seat: shifted onto the chart
       }
       if (t !== 'f') entered = true;
-      toks.push({ t: limp ? 'f' : t, limp: limp, ghost: ghost, seat: a.seat, to: a.to, pot: a.pot, cur: a.to - (a.add || 0), stack: h.startStacks[a.seat], facing: a.facing, raiseNum: a.raiseNum });
+      if (limp) limpedS[a.seat] = 1;
+      toks.push({ t: limp ? 'f' : t, limp: limp, ghost: ghost, seat: a.seat, to: a.to, pot: a.pot, cur: a.to - (a.add || 0), stack: inPlay, facing: a.facing, raiseNum: a.raiseNum });
     });
     if (off) return null;
     toks.K = K; toks.spare = spare; toks.entered = entered; toks.mapped = mapped;
@@ -340,11 +382,13 @@
     Ntree.acts.forEach(function (a) { if (a.t === 'r') rAct = a; });
     // sizes as pot fractions of the raise increment over the bet it faced (tk.cur = the current bet before the raise)
     var potBefore = Math.max(1, tk.pot) / bb, curBefore = tk.cur / bb, x = (tk.to / bb - curBefore) / potBefore;
-    var jamTo = tk.stack / bb, B = (jamTo - curBefore) / potBefore;
+    var jamTo = tk.stack / bb; if (CONFIG.bhEffRaise) jamTo = Math.min(jamTo, effBB); // (v3-bughunt) all-in for the depth the chart is read at
+    var B = (jamTo - curBefore) / potBefore;
     var A = rAct ? (rAct.to - curBefore) / potBefore : null;
     var alt = toks.slice(0, upto).map(function (t) { return { t: t.t, ghost: t.ghost }; });
     alt[j].t = tk.t === 'r' ? 'a' : 'r';
     var other = chart(ante, effBB, key(alt, upto), K, oz);
+    if (CONFIG.bhEffRaise && tk.t === 'r' && tk.to / bb >= effBB - 1e-6 && other) return other.probs(cls); // it puts the stack in play all-in
     if (A === null || A >= B) return base ? base.probs(cls) : (other ? other.probs(cls) : null);
     var wR = clamp(harmonic(Math.max(0, A), B, x), 0, 1); // weight on the "standard raise" branch (a valid mixture)
     if (P.EliteDiag && cls === 0) (P.EliteDiag.pfmap = P.EliteDiag.pfmap || []).push({ hand: state.hand.id, upto: upto, x: x, A: A, B: B, wR: wR, t: tk.t, seat: tk.seat, effBB: effBB, to: tk.to / bb, cur: tk.cur / bb, pot: potBefore, rTo: rAct ? rAct.to : null, jamTo: jamTo, facing: (tk.facing || 0) / bb, key: key(toks, j) });
@@ -1179,6 +1223,7 @@
     if (lockFor && x3 && x3.fq && spec.lock) spec.lock.fq = x3.fq;
     var pq = lockFor ? popPlan(game, opp) : null; // (ov-pop H4-lite: population fold offsets vs the human seat)
     if (pq) { spec.lock = spec.lock || { player: 1 - me, shift: 0 }; spec.lock.pq = pq; if (P.EliteDiag) P.EliteDiag.pop = (P.EliteDiag.pop || 0) + 1; } // Phase 3 per-spot fold-frequency targets (other nodes: the global shift)
+    trimExcess(spec);
     var xp = x2 && x2.xp;
     if (xp && xp.sh) spec.lock = { player: 1 - me, shift: 0, sh: xp.sh }; // Phase 2 budgeted spot locks (exploit solve only)
     if (x2 && x2.br) spec.wantBR = 1 - me;   // one BR pass of the opponent (budget); the worker returns it with the result
@@ -1245,7 +1290,7 @@
     streetSnap(hb, h);
     var pend = { actor: actor, two: !!two, agg: action.type === 'raise' || action.type === 'bet' };
     if (two) {
-      var L = En.legal(st), extra = action.type === 'raise' ? [Math.min(action.to, L.maxTo)] : null, sol = null;
+      var L = En.legal(st), extra = action.type === 'raise' ? [matchedTo(st, h, actor, Math.min(action.to, L.maxTo))] : null, sol = null;
       // our own action: the unforced decision solve we just ran is already a public-information solve of this node
       var last = actor === game.seat ? store(game.world()).lastSolve : null;
       if (last && last.handId === h.id && last.actionIndex === h.actions.length && last.actor === actor && last.sol && !last.sol.forced) sol = last.sol;
@@ -1300,7 +1345,8 @@
     var sp = {}, q; for (q in sol.spec) sp[q] = sol.spec[q];
     sp.extraTo = null; sp.leaf = 'eq';
     var tos = P.Solver.buildTree(sp).root.acts.filter(function (A) { return A.kind !== 'fold' && A.kind !== 'check' && A.kind !== 'call'; }).map(function (A) { return A.to; });
-    var to = Math.min(action.to, L.maxTo), dmin = 1e18;
+    var to = Math.min(action.to, L.maxTo), dmin = 1e18, SP = sol.spec;
+    if (CONFIG.bhExcess && SP) to = Math.min(to, Math.max(SP.bets[1 - R.p] + SP.stacks[1 - R.p], L.currentBet)); // (as matchedTo: chips that can be called)
     tos.forEach(function (t) { dmin = Math.min(dmin, Math.abs(t - to)); });
     return { seat: actor, prior: null, alt: alt, added: to - h.p[actor].bet, off: dmin > SEARCH.safeTol * L.pot, dist: dmin / Math.max(1, L.pot) };
   }
@@ -1311,6 +1357,21 @@
     for (x = 0; x < Hh.n; x++) { var best = -1e18; for (k = 0; k < R.acts.length; k++) if (ev[k][x] > best) best = ev[k][x]; gh[x] = Math.max(0, best - ev[a][x]); }
     for (k = 0; k < NC; k++) g[k] = Hh.map[k] >= 0 ? gh[Hh.map[k]] : 0;
     return g;
+  }
+  /* (v3-bughunt, CONFIG.bhExcess) heads-up: the part of a bet the other player cannot match is returned (rules engine:
+     returnUncalled), so it is neither in the pot nor at risk: moved from the bet back to the bettor's stack in a solve's spec */
+  function trimExcess(spec) {
+    if (!CONFIG.bhExcess) return;
+    for (var q = 0; q < 2; q++) {
+      var x = spec.bets[q] - (spec.bets[1 - q] + spec.stacks[1 - q]);
+      if (x > 0) { spec.bets[q] -= x; spec.stacks[q] += x; spec.pot -= x; }
+    }
+  }
+  /* the same for a raise-to of `actor`: at most what the other player of a heads-up pot can have in front */
+  function matchedTo(st, h, actor, to) {
+    var two = CONFIG.bhExcess && hu(h); if (!two) return to;
+    var o = two[0] === actor ? two[1] : two[0];
+    return Math.min(to, Math.max(st.seats[o].stack + h.p[o].bet, h.currentBet));
   }
   function solveForExtra(game, actor, extra) {
     var st = game.state, h = st.hand, L = En.legal(st), two = hu(h), hb = handBeliefs(game);
@@ -1324,6 +1385,7 @@
       maxHands: Math.round(CONFIG.maxHands * CONFIG.obsHandsFrac), resid: CONFIG.resid, flopRunouts: CONFIG.flopRunouts, bb: st.bb, noRaise: !L.canRaise, extraTo: extra, owner: game.seat,
       rng: new P.RNG((game.botSeed ^ (h.id * 2246822519) ^ (h.actions.length * 31)) >>> 0)
     };
+    trimExcess(spec);
     setLeaf(SEARCH.obsLeaf, spec, game);
     bbAggr(spec, game, actor, me, L);
     v3Spec(spec, true);
@@ -1417,16 +1479,21 @@
     var toks = pfHistory(st);
     if (!toks) { tag('pre:fallback:extra-seat-entered'); return null; } // too many early entrants to map onto the chart
     // a spare early seat (more dealt in than the chart has seats), first in: reads engine (fallback)
-    if (toks.spare > 0 && !toks.entered && seat !== h.sbSeat && seat !== h.bbSeat) { notes.push('early seat outside the ' + toks.K + '-max chart'); tag('pre:fallback:early-seat'); return null; }
+    var early = toks.spare > 0 && !toks.entered && seat !== h.sbSeat && seat !== h.bbSeat;
+    if (early && !(CONFIG.bhEarlySeat && !toks.length)) { notes.push('early seat outside the ' + toks.K + '-max chart'); tag('pre:fallback:early-seat'); return null; }
     var facingAllIn = L.toCall > 0 && (L.toCall >= L.stack || !L.canRaise && othersAllIn(h, seat));
     if (facingAllIn || lastAggAllIn(h)) {
       var tny = tinyOn() ? tinyAllInCall(bot, game, toks, cls, effBB, notes) : null;
       if (tny) { tag('pre:allin-tiny'); return tny; }
+      if (CONFIG.bhJamDepth) effBB = Math.min(effBB, jamDepth(st, h, seat)); // (v3-bughunt)
       var cco = CONFIG.pfJamChart !== false ? chartCallOff(bot, game, toks, cls, effBB, ante, notes) : null;
       if (cco) { tag('pre:allin-chart'); return cco; }
       var aic = allInCall(bot, game, cls, notes) || null; tag(aic ? 'pre:allin-call' : 'pre:fallback:allin-noranges'); return aic;
     }
     var pr = pfStrategyAt(st, toks, toks.length, cls, effBB, ante);
+    if (early && pr && R.PLAY.pct[cls] > R.openPct(seatsBehind(h, seat), effBB)) pr = { f: 1, c: 0, r: 0, a: 0 }; // (v3-bughunt, bhEarlySeat)
+    var xc = CONFIG.bhCallers && (!pr || noOvercall(h, seat, toks, effBB, ante)) ? extraCallers(game, seat, toks, cls, effBB, ante, L, pr) : null; if (xc) { pr = xc.pr; notes.push(xc.note); tag('pre:chart:callers'); } // (v3-bughunt)
+    if (pr && CONFIG.bhNoRaise && !L.canRaise) { pr.c = (pr.c || 0) + (pr.r || 0) + (pr.a || 0); pr.r = 0; pr.a = 0; } // (v3-bughunt)
     var limpers = toks.filter(function (t) { return t.limp; }).length;
     if (!pr && seat === h.bbSeat && L.toCall === 0 && limpers) { pr = (chart(ante, effBB, bbVsLimpKey(toks.K), toks.K) || { probs: function () { return null; } }).probs(cls); tag('pre:chart:bb-vs-limp'); }
     if (!pr) { tag('pre:fallback:off-tree'); return null; } // off the solved tree (odd lines): caller falls back to the reads engine
@@ -1448,7 +1515,7 @@
       if (t === 'r' || t === 'a') return L.canRaise;
       return true;
     });
-    if (pfxOn()) pfxExploit(bot, game, toks, cls, effBB, ante, pr, keys, notes); // Phase 2: exact EVs vs the per-node model
+    if (xc) { /* off the tree: nothing to exploit against */ } else if (pfxOn()) pfxExploit(bot, game, toks, cls, effBB, ante, pr, keys, notes); // Phase 2: exact EVs vs the per-node model
     else exploitPreflop(bot, game, pr, notes);
     if (CONFIG.sbV5F > 0 && L.toCall > 0 && sbDeep(game)) sbV5(st, h, seat, L, cls, pr, notes);
     var tot = 0; keys.forEach(function (t) { tot += pr[t] || 0; });
@@ -1457,14 +1524,66 @@
     if (P.EliteDiag) { P.EliteDiag.pfK = toks.K; P.EliteDiag.pfMapped = toks.mapped; }
     var probs = keys.map(function (t) { return (pr[t] || 0) / tot; });
     var t = keys[sample(probs, rng)];
-    notes.push(chartLabel(toks, effBB, ante));
+    notes.push(chartLabel(xc ? xc.toks : toks, effBB, ante));
     var out = { probs: {}, cls: t };
     keys.forEach(function (k, i) { out.probs[k === 'f' ? 'fold' : k === 'c' ? (L.toCall > 0 ? 'call' : 'check') : k === 'r' ? 'raise' : 'allin'] = probs[i]; });
     if (t === 'f') out.action = { type: 'fold' };
     else if (t === 'c') out.action = { type: L.toCall > 0 ? 'call' : 'check' };
     else if (t === 'a') out.action = { type: 'raise', to: L.maxTo };
-    else out.action = { type: 'raise', to: legalTo(L, raiseSize(st, h, seat, toks, effBB, ante, game, bot)) };
+    else out.action = { type: 'raise', to: legalTo(L, raiseSize(st, h, seat, xc ? xc.toks : toks, effBB, ante, game, bot)) };
     return out;
+  }
+  /* (v3-bughunt, bhMwEq) all-in equity of a class against 2+ class ranges: log-linear in the product of its heads-up equity ratios */
+  var MWC = [[-0.070, 0.506, -0.115, -0.043, 0.945], [-0.017, 0.313, -0.129, -0.051, 1.491], [0.044, 0.257, -0.231, -0.090, 1.551],
+    [0.061, 0.184, -0.232, -0.096, 1.535], [0.195, 0.184, -0.258, -0.088, 1.353]], MWB = [0, 1, 0.78, 0.62, 0.5];
+  var mwOld = R.multiwayEq;
+  function mwEq(cls, ranges) {
+    var n = ranges.length, i, lp = 0, e1 = R.EQ1[cls], e3 = R.EQ3[cls];
+    if (!CONFIG.bhMwEq || n < 2) return mwOld(cls, ranges);
+    for (i = 0; i < n; i++) lp += Math.log(Math.max(1e-3, R.eqVsClassWeights(cls, ranges[i]) / e1));
+    var k = Math.min(n, 6) - 2, c = MWC[k], b = (k === 0 ? 1.02 * Math.sqrt(e1 * e3) : e3 * MWB[k]) * Math.pow(0.82, Math.max(0, n - 6));
+    return clamp(b * Math.exp(c[0] + lp * (c[1] + (C.CLASS_PAIR[cls] ? c[2] : 0) + (C.CLASS_SUITED[cls] ? c[3] : 0) + c[4] * (e1 - 0.5))), 0.005, 0.99);
+  }
+  /* (v3-bughunt) helpers of bhEarlySeat / bhCallers / bhJamCallers */
+  function seatsBehind(h, seat) { var o = seatOrder(h); return Math.max(1, o.length - 1 - o.indexOf(seat)); }
+  function noCallNode(toks, effBB, ante) { // the chart knows this line but has no call in it (its cap on players per pot)
+    var n = chart(ante, effBB, key(toks, toks.length), toks.K, toks.oz);
+    return !!n && !n.near.acts.some(function (a) { return a.t !== 'f'; });
+  }
+  function noOvercall(h, seat, toks, effBB, ante) { // on the chart behind a raise and a cold call, where the tree only lets us raise or fold
+    var n = chart(ante, effBB, key(toks, toks.length), toks.K, toks.oz), m = 0, i;
+    if (!n || h.raises < 1 || n.near.acts.some(function (a) { return a.t === 'c'; })) return false;
+    for (i = 0; i < h.p.length; i++) if (i !== seat && h.p[i].inHand && !h.p[i].folded && h.p[i].bet >= h.currentBet) m++;
+    return m >= 2;
+  }
+  function extraCallers(game, seat, toks, cls, effBB, ante, L, on) { // on: the chart's strategy when the line itself is on it
+    var st = game.state, h = st.hand, bb = st.bb, t2 = toks.slice(), i, j, c = on || null, drop = 0;
+    ['K', 'spare', 'entered', 'mapped', 'oz'].forEach(function (k) { t2[k] = toks[k]; });
+    if (!(L.toCall > 0) || h.raises < 1) return null;
+    var pct = R.PLAY.pct[cls], own = pct <= (h.raises > 2 ? 0.015 : 0.03) ? { f: 0, c: 0, r: 1, a: 0 } : { f: 1, c: 0, r: 0, a: 0 }; // a line no chart has (a limp-re-raise, ...): only the top raises
+    while (!c) { // the latest cold call becomes a fold (as open-limpers do), until the line is on the chart
+      for (i = t2.length - 1; i >= 0 && !(t2[i].t === 'c' && t2[i].seat !== seat && t2[i].seat >= 0); i--);
+      if (i < 0) { c = own; break; }
+      var s = t2[i].seat, o = {}, later = [];
+      for (j = i + 1; j < t2.length; j++) if (t2[j].seat === s) { if (t2[j].t !== 'f') c = own; later.push(j); }
+      if (c) break;
+      for (j in t2[i]) o[j] = t2[i][j]; o.t = 'f'; t2[i] = o;
+      while (later.length) t2.splice(later.pop(), 1); // its real fold: already out
+      drop++; c = pfStrategyAt(st, t2, t2.length, cls, effBB, ante);
+    }
+    var ranges = [], cut = on || pct <= 0.05 ? 1 : 0.5, r = (c.r || 0) * cut, a = (c.a || 0) * cut, tot = (c.f || 0) + (c.c || 0) + (c.r || 0) + (c.a || 0);
+    if (!(tot > 0)) return null;
+    for (i = 0; i < h.p.length; i++) {
+      if (i === seat || !h.p[i].inHand || h.p[i].folded || h.p[i].bet < h.currentBet && !h.p[i].allIn) continue;
+      ranges.push(pfRangeOf(st, i, effStackStart(st, i) / bb, ante) || R.topOf(R.uniform169(), h.raises > 1 ? 0.08 : 0.2, false));
+    }
+    var call = Math.min(L.toCall, L.stack), fin = h.p[seat].total + call, win = 0;
+    for (i = 0; i < h.p.length; i++) if (h.p[i].inHand) win += i === seat ? fin : Math.min(h.p[i].total, fin);
+    var ip = seat !== h.sbSeat && seat !== h.bbSeat, real = (ip ? 0.88 : 0.76) * (C.CLASS_PAIR[cls] || C.CLASS_SUITED[cls] ? 1 : 0.9);
+    var eq = mwEq(cls, ranges), left = Math.max(0, effStack(st, seat) - h.p[seat].bet - call), imp = (C.CLASS_PAIR[cls] ? 0.1 : C.CLASS_SUITED[cls] ? 0.04 : 0) * Math.min(0.3 * left, win); // implied odds of a set / flush
+    var ev = (real * eq * win - call + imp) / bb, pc = 1 / (1 + Math.exp(-ev / clamp(0.1 * call / bb, 0.08, 0.35)));
+    pc = Math.max(pc, (c.c || 0) / tot); r /= tot; a /= tot;
+    var o2 = Math.max(0, 1 - r - a); return { pr: { f: o2 * (1 - pc), c: o2 * pc, r: r, a: a }, toks: t2, note: (on ? 'no overcall on the chart' : c === own ? 'off every chart' : drop + ' surplus caller' + (drop > 1 ? 's' : '') + ' as dead money') + ', call EV ' + ev.toFixed(2) + 'bb (eq ' + Math.round(100 * eq) + '%)' };
   }
   function sbV5(st, h, seat, L, cls, pr, notes) {
     var mine = 0, after = 0, i, a;
@@ -1486,6 +1605,8 @@
     var d = ch.lo === ch.hi ? ch.lo + 'bb' : ch.lo + '/' + ch.hi + 'bb';
     return 'chart ' + name + d + (ch.lo === ch.hi && Math.abs(effBB - ch.lo) > 0.05 * ch.lo ? ' (' + Math.round(effBB) + 'bb deep)' : '');
   }
+  /* (v3-bughunt, CONFIG.bhJamDepth) facing an all-in: the depth at stake in bb = the bet, or Elite's whole stack if smaller */
+  function jamDepth(st, h, seat) { return Math.max(1, Math.min(h.currentBet, st.seats[seat].stack + h.p[seat].bet) / st.bb); }
   function othersAllIn(h, seat) { for (var i = 0; i < h.p.length; i++) if (i !== seat && h.p[i].inHand && !h.p[i].folded && !h.p[i].allIn) return false; return true; }
   function lastAggAllIn(h) {
     for (var k = h.actions.length - 1; k >= 0; k--) { var a = h.actions[k]; if (a.street !== 0) return false; if (a.type === 'raise' || a.type === 'bet') return !!a.allIn; }
@@ -1569,8 +1690,8 @@
       // opener now facing the shove) usually fold, so their chips are just dead money
       var matchedIt = h.p[s].allIn || h.p[s].bet >= h.currentBet;
       if (!matchedIt) continue;
-      var eff = effStackStart(st, s) / st.bb, w = pfRangeOf(st, s, eff, ante);
-      var trW = jamRange(game, st, h, s, eff, ante, w) || R.classWeights(game.tracker.w[s], null);
+      var eff = effStackStart(st, s) / st.bb; if (CONFIG.bhJamDepth) eff = Math.min(eff, jamDepth(st, h, seat)); // (v3-bughunt)
+      var w = pfRangeOf(st, s, eff, ante), trW = jamRange(game, st, h, s, eff, ante, w) || R.classWeights(game.tracker.w[s], null);
       var nS = game.world().stats.sample(s);
       // all-in calls are pure range-vs-hand maths: lean on what this player has actually been doing as soon as
       // there is any sample at all (the population model already starts from sensible priors)
@@ -1583,7 +1704,7 @@
       ranges.push(w);
     }
     if (!ranges.length) return null;
-    var eq = ranges.length === 1 ? R.eqVsClassWeights(cls, ranges[0]) : R.multiwayEq(cls, ranges);
+    var eq = ranges.length === 1 ? R.eqVsClassWeights(cls, ranges[0]) : mwEq(cls, ranges);
     var callAmt = Math.min(L.toCall, L.stack);
     var winPot = 0;
     var myFinal = h.p[seat].total + callAmt;
@@ -1597,7 +1718,8 @@
     // pfjam.js nash=1: BB calls 21.7 / 14.7 / 11.4 / 8.9 / 4.2% at 20 / 30 / 40 / 50 / 100bb, ~4.3bb / depth, top
     // hands by HU equity): that caller faces the widest jam range that is ever right, so any real jammer is tighter
     if (CONFIG.pfJamChart !== false && ranges.length === 1 && h.raises <= 1 && R.huPercentile) {
-      var effB = effStackStart(st, seat) / st.bb, share = clamp(4.3 / Math.max(1, effB), 0.02, 1), pc = R.huPercentile[cls];
+      var effB = effStackStart(st, seat) / st.bb; if (CONFIG.bhJamDepth) effB = Math.min(effB, jamDepth(st, h, seat));
+      var share = clamp(4.3 / Math.max(1, effB), 0.02, 1), pc = R.huPercentile[cls];
       if (CONFIG.deepCapOrder && effB > CONFIG.deepBB) pc = deepCapPct(cls, share); // (ov-hu) AK above JJ vs a deep jam
       if (pc > share) { var capP = clamp(1 - (pc - share) / 0.02, 0, 1); if (capP < pCall) { pCall = capP; notes.push('off-chart jam: push/fold cap ' + Math.round(share * 100) + '%'); } }
     }
@@ -1673,12 +1795,17 @@
         if (m & (1 << i)) { pr *= B[i].pC; rs.push(B[i].w); pot += B[i].add; if (B[i].chips) chips = true; } else pr *= 1 - B[i].pC;
       }
       if (pr < 1e-6) continue;
-      var eq = rs.length === 1 ? R.eqVsClassWeights(cls, rs[0]) : R.multiwayEq(cls, rs);
+      var eq = rs.length === 1 ? R.eqVsClassWeights(cls, rs[0]) : mwEq(cls, rs);
       if (m === 0) eq0 = eq;
       if (chips && !iAllIn) eq *= T.realize; // someone can still bet Elite off its share of the pot
       evNR += pr * (eq * (pot - callAmt) - (1 - eq) * callAmt * bf); // ICM: chips lost weigh bf, chips won 1
     }
-    var ev = pNoRaise * evNR - (1 - pNoRaise) * callAmt * bf, evBB = ev / bb;
+    var evR = -callAmt * bf;
+    if (CONFIG.bhTinyRaise && pNoRaise < 1) { // (v3-bughunt) a hand ahead of a raising range does not fold to the raise: at least its share of the main pot
+      var top = R.topOf(R.uniform169(), 0.12, true), addR = 0; B.forEach(function (b) { if (b.pR > 0) addR = Math.max(addR, b.add); });
+      if (R.eqVsClassWeights(cls, top) >= 0.55) { var eqR = mwEq(cls, live.concat([top])); evR = Math.max(evR, eqR * (pot0 + addR - callAmt) - (1 - eqR) * callAmt * bf); }
+    }
+    var ev = pNoRaise * evNR + (1 - pNoRaise) * evR, evBB = ev / bb;
     var tau = T.tau * clamp(callAmt / bb / 4, 0.1, 1), pCall = 1 / (1 + Math.exp(-evBB / tau));
     notes.push('small all-in (' + D.toFixed(1) + 'bb): call ' + (callAmt / bb).toFixed(2) + 'bb into ' + ((pot0 - callAmt) / bb).toFixed(1) + 'bb, eq ' + Math.round((eq0 === null ? 0 : eq0) * 100) + '%' +
       (B.length ? ', ' + B.length + ' behind (raise ' + Math.round((1 - pNoRaise) * 100) + '%)' : '') + (bf > 1.005 ? ', bf ' + bf.toFixed(2) : '') + ', EV ' + evBB.toFixed(2) + 'bb');
@@ -1702,7 +1829,7 @@
     var j = -1, q, c;
     for (q = toks.length - 1; q >= 0; q--) if (toks[q].t === 'r' || toks[q].t === 'a') { j = q; break; }
     if (j < 0 || toks[j].seat < 0) return null;
-    var ck = toks.K + '|' + (ante ? 1 : 0) + '|' + effBB.toFixed(3) + '|' + toks.oz + '|' + toks.map(function (t) { return t.t + t.seat + ':' + (t.to || 0) + (t.ghost ? 'g' : ''); }).join(',');
+    var ck = toks.K + '|' + (ante ? 1 : 0) + '|' + effBB.toFixed(3) + '|' + toks.oz + '|' + st.bb + '|' + toks.map(function (t) { return t.t + t.seat + ':' + (t.to || 0) + '/' + (t.stack || 0) + (t.ghost ? 'g' : ''); }).join(',');
     if (jamCache.k === ck) return jamCache.v;
     var s = toks[j].seat, wb = new Float64Array(169), pa = new Float64Array(169), pR = new Float64Array(169), ok = true, ma = 0;
     for (c = 0; c < 169; c++) wb[c] = 1;
@@ -1742,12 +1869,14 @@
     var p0 = 1 - (pr.f || 0) / tot; // raising is not possible (or not modelled) facing an all-in: r/a count as a call
     var J = jamNode(st, toks, effBB, ante);
     if (!J) return null;
+    var nc = !!CONFIG.bhJamCallers && noCallNode(toks, effBB, ante); // (v3-bughunt)
     // the other live ranges: anyone who has matched the bet (as allInCall), from the chart
     var others = [];
     for (var s = 0; s < h.p.length; s++) {
       if (s === seat || s === J.s || !h.p[s].inHand || h.p[s].folded) continue;
       if (!(h.p[s].allIn || h.p[s].bet >= h.currentBet)) continue;
-      var wo = pfRangeOf(st, s, effStackStart(st, s) / st.bb, ante);
+      var wo = pfRangeOf(st, s, CONFIG.bhJamDepth ? Math.min(effBB, effStackStart(st, s) / st.bb) : effStackStart(st, s) / st.bb, ante);
+      if (!wo && nc) wo = R.topOf(R.uniform169(), 0.06, true); // a caller the tree does not have
       if (!wo) return null;
       others.push(wo);
     }
@@ -1755,7 +1884,8 @@
     for (var j = 0; j < h.p.length; j++) if (h.p[j].inHand) winPot += j === seat ? myFinal : Math.min(h.p[j].total, myFinal);
     var bf = 1;
     if (st.tour && P.Tourney) bf = P.Tourney.bubbleFactor(st, seat, h.lastAggressor >= 0 ? h.lastAggressor : -1);
-    function soft(w, b) { var rs = [w].concat(others), eq = rs.length === 1 ? R.eqVsClassWeights(cls, w) : R.multiwayEq(cls, rs); return 1 / (1 + Math.exp(-((eq * winPot - callAmt * b) / st.bb) / 0.35)); }
+    function soft(w, b) { var rs = [w].concat(others), eq = rs.length === 1 ? R.eqVsClassWeights(cls, w) : mwEq(cls, rs); return 1 / (1 + Math.exp(-((eq * winPot - callAmt * b) / st.bb) / 0.35)); }
+    if (nc) p0 = soft(J.w0, 1);
     var pCall = p0, fUse = J.f0, lam = CONFIG.noExploit ? 0 : clamp(2 * (bot.p.exploitWeight || 0), 0, 1);
     if (lam > 0) {
       var pj = prof(game.world(), J.s), cnt = pj.jn && pj.jn[J.key + '@' + jamBucket(effStackStart(st, J.s) / st.bb)];
@@ -1774,13 +1904,13 @@
       for (c = 0; c < 169; c++) model[c] = J.w0[c] + ext[c];
     } else if (fUse < J.f0 - 1e-9) model = R.topOf(J.w0, fUse / J.f0, true); // tighter: the weakest jams go first
     var shift = 0, s0 = model || bf !== 1 ? soft(J.w0, 1) : 0, sb = bf !== 1 ? soft(J.w0, bf) : s0;
-    if (bf !== 1) shift = sb - s0; // bubble pressure: always
+    if (bf !== 1) shift = !CONFIG.bhBfRatio ? sb - s0 : sb < s0 ? p0 * (sb / s0 - 1) : (1 - p0) * (1 - (1 - sb) / Math.max(1e-9, 1 - s0)); // bubble pressure: always; (v3-bughunt) as a ratio
     if (model) {
       var dx = lam * (soft(model, bf) - sb);
       // budget (pfx): what the extra calls (folds) would lose against the equilibrium jam range
       if (pfxOn() && dx) {
         var eqE = (R.eqVsClassWeights(cls, J.w0) * winPot - callAmt * bf) / st.bb, eqM = (R.eqVsClassWeights(cls, model) * winPot - callAmt * bf) / st.bb;
-        if (others.length) { eqE = (R.multiwayEq(cls, [J.w0].concat(others)) * winPot - callAmt * bf) / st.bb; eqM = (R.multiwayEq(cls, [model].concat(others)) * winPot - callAmt * bf) / st.bb; }
+        if (others.length) { eqE = (mwEq(cls, [J.w0].concat(others)) * winPot - callAmt * bf) / st.bb; eqM = (mwEq(cls, [model].concat(others)) * winPot - callAmt * bf) / st.bb; }
         var Bq = pfxBudget(game, bot), av = PFX.capFrac * (Bq.loan + Math.max(0, Bq.k)), ex = Math.max(0, -dx * eqE);
         if (ex > av) { dx *= av / ex; ex = av; }
         var gn = Math.max(0, dx * eqM);
@@ -2298,6 +2428,7 @@
     if (!two) {
       var nLive = liveIn(h).length;
       if (mwnWants(h, nLive)) return decideN(bot, game, rng, notes); // (overnight ov-multi, CONFIG.mwnOn)
+      if (nLive === 3 && SEARCH.three && uneven3(st, h)) return decideN(bot, game, rng, notes); // (v3-bughunt)
       if (nLive === 3 && SEARCH.three) return decide3(bot, game, rng, notes);
       tag(nLive >= 4 ? 'post:fallback:multiway4' : 'post:fallback:multiway'); return null;
     }
@@ -2443,6 +2574,11 @@
     for (var i = 0; i < h.p.length; i++) if (h.p[i].inHand && !h.p[i].folded && h.p[i].allIn) return true;
     return false;
   }
+  function uneven3(st, h) { // (v3-bughunt, bhUneven3) nobody all-in, and the shortest stack is not the game the two others play
+    if (!(CONFIG.bhUneven3 > 0) || !CONFIG.mwn) return false;
+    var v = liveIn(h).map(function (s) { return h.p[s].allIn ? 0 : st.seats[s].stack; }), d = liveIn(h).map(function (s) { return st.seats[s].stack + h.p[s].bet; }).sort(function (a, b) { return a - b; });
+    return Math.min.apply(null, v) > 0 && (h.currentBet > d[0] || d[0] < CONFIG.bhUneven3 * d[1]);
+  }
   function mwnBudget(game, street, n) {
     var M = CONFIG.mwn, B = game.bench || P.EliteBench, nf = M.iterMul[n] || 0.5;
     if (B && B.iterCap) {
@@ -2517,7 +2653,8 @@
     proxy.tier = 'advanced';
     proxy.p = Object.create(bot.p);
     proxy.p.leaks = {};
-    var d = P.Brain.decide(proxy, game.state, game.world(), game.aiRng);
+    var d; R.multiwayEq = mwEq; // (v3-bughunt, bhMwEq) the reads engine prices Elite's multiway spots with it too
+    try { d = P.Brain.decide(proxy, game.state, game.world(), game.aiRng); } finally { R.multiwayEq = mwOld; }
     d.meta.notes = (d.meta.notes || []).concat(['reads (multiway / off-tree)']);
     return d;
   }
@@ -2658,7 +2795,7 @@
   }
   function coachPost(game, bot, action, L) {
     var st = game.state, h = st.hand, seat = game.seat, hole = h.holes[seat], combo = C.comboIndex(hole[0], hole[1]), two = hu(h);
-    var extra = action && action.type === 'raise' ? [Math.min(action.to, L.maxTo)] : null;
+    var extra = action && action.type === 'raise' ? [matchedTo(st, h, seat, Math.min(action.to, L.maxTo))] : null;
     if (two) {
       var bd = budget(game, 'decide', h.street);
       var sol = solveFor(game, seat, bd.iters, bd.ms, bot, true, { coach: { extraTo: extra } });
@@ -2806,5 +2943,5 @@
     }
   }
 
-  P.Elite = { CONFIG: CONFIG, decide: decide, coachSpot: coachSpot, thinkPlan: thinkPlan, preAct: preAct, postAct: postAct, afterHand: afterHand, chart: chart, pfHistory: pfHistory, extraSeats: extraSeats, pfRangeOf: pfRangeOf, pfStrategyAt: pfStrategyAt, deepTree: deepTree, harmonic: harmonic, prof: prof , pfx: { delta: pfxDelta, Q: pfxQ, stat: pfxStat, record: pfxRecord, tilt: pfxTilt }};
+  P.Elite = { mwEq: mwEq, CONFIG: CONFIG, decide: decide, coachSpot: coachSpot, thinkPlan: thinkPlan, preAct: preAct, postAct: postAct, afterHand: afterHand, chart: chart, pfHistory: pfHistory, extraSeats: extraSeats, pfRangeOf: pfRangeOf, pfStrategyAt: pfStrategyAt, deepTree: deepTree, harmonic: harmonic, prof: prof , pfx: { delta: pfxDelta, Q: pfxQ, stat: pfxStat, record: pfxRecord, tilt: pfxTilt }};
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));
