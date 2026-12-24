@@ -952,8 +952,10 @@
                   against a richer tree): river +0.06 / +0.10% of the pot (out of / in position), turn facing 10% bets +0.5%.
        jamBet     {street: x}: first bet all-in only when the stack is at most x pots (null = the raise limit, 12 pots; 4 deep heads-up).
                   Off: measured as neutral on the flop, so it is there to merge with a flop leaf fix.
-       sizeMenu   {street: {o: [...], x: [...]}}: root bet sizes when Elite is first to act / checked to; null = the tree's sizes. Off: no menu
-                  tried (blocks, overbets, one or two sizes, per-spot pruning) beat the standard one at equal solve time. */
+       sizeMenu   {street: {o: [...], x: [...]}}: root bet sizes of Elite's own first bet when it is first to act / checked to; a street or
+                  position left out keeps the tree's sizes. null (off): nothing tried on any street was clearly better. The closest was
+                  { 3: { o: [0.2, 0.4, 0.75, 1.25, 2.0] } } (small river blocks and 2x overbets): +0.014 +- 0.013% of the pot on 70 fresh
+                  spots at equal iterations, -0.006 +- 0.015 at equal time. */
   CONFIG.raisePot = 0.6; CONFIG.jamBet = null; CONFIG.sizeMenu = null;
   CONFIG.v3TurnBet = [0.75]; CONFIG.v3TurnRaises = 2; CONFIG.v3TurnCards = 0; CONFIG.v3TurnIters = [100, 60];
   CONFIG.v3TurnNodes = [2000, 1000]; CONFIG.v3TurnMin = 45; CONFIG.v3TurnSPR = 25;
@@ -1493,12 +1495,14 @@
     if (spec.v3n && spec.msBudget && sol && !sol.empty && sol.t < Math.min(CONFIG.v3TurnMin, spec.iters)) v3Cap[obs ? 1 : 0] = Math.min(v3Cap[obs ? 1 : 0], spec.v3n * Math.max(1, sol.t) / CONFIG.v3TurnMin);
     return sol;
   }
-  function sizeMenus(spec) { // v3-sizing: CONFIG.raisePot / jamBet / sizeMenu (bbAggr, sbAggr and ownSizes set root options after this and win)
+  function sizeMenus(spec) { // v3-sizing: CONFIG.raisePot / jamBet
     var Z = P.Solver.SIZES, RP = CONFIG.raisePot, st = spec.board.length - 2, by = spec.sizesBy || {}, o = {}, k, b;
     if (RP) { for (k = 1; k <= 3; k++) { b = by[k] || Z[k]; o[k] = { bet: b.bet, raise: b.raise, raiseP: [].concat(RP) }; } spec.sizesBy = o; }
     if (CONFIG.jamBet && CONFIG.jamBet[st] !== undefined) spec.jamBet = +CONFIG.jamBet[st];
-    var M = CONFIG.sizeMenu && CONFIG.sizeMenu[st], m = M && spec.bets[0] === spec.bets[1] && M[spec.toAct === 1 ? 'x' : 'o'];
-    if (m) spec.rootSizes = { bet: m, raise: Z[st].raise };
+  }
+  function ownMenu(spec, game, actor) { // v3-sizing: CONFIG.sizeMenu, the root of Elite's own first bet only
+    var st = spec.board.length - 2, M = CONFIG.sizeMenu && CONFIG.sizeMenu[st], m = M && actor === game.seat && spec.bets[0] === spec.bets[1] && M[spec.toAct === 1 ? 'x' : 'o'];
+    if (m) spec.rootSizes = { bet: m, raise: P.Solver.SIZES[st].raise };
   }
   function setLeaf(mode, spec, game) {
     deepTree(spec, game);
@@ -1623,6 +1627,7 @@
     setLeaf(SEARCH.leaf, spec, game);
     v3cHands(spec, 'dec');
     var own = SEARCH.ownSizes && SEARCH.ownSizes[h.street];
+    ownMenu(spec, game, actor);
     if (own) spec.rootSizes = own;
     bbAggr(spec, game, actor, me, L);
     sbAggr(spec, game, actor, me, L);
@@ -1781,6 +1786,7 @@
     spec.util = icmUtil(st, oi, spec.stacks, spec.pot) || undefined; // (v3-icm)
     setLeaf(SEARCH.obsLeaf, spec, game);
     v3cHands(spec, 'obs');
+    ownMenu(spec, game, actor);
     bbAggr(spec, game, actor, me, L);
     v3Spec(spec, true);
     return v3Done(P.Solver.solve(spec), spec, true);

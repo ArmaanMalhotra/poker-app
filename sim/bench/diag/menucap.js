@@ -5,7 +5,7 @@ load('sim/bench/diag/common.js');
 var A = DX.args, P = DX.loadAll(), N = +(A.n || 6), DEPTH = +(A.depth || 20), HANDS = +(A.hands || 400), PER = +(A.per || 40), cnt = {}, seen = {};
 P.EliteBench = { iterCap: true, capScale: +(A.caps || 0.35) };
 P.EliteDiag = { onSolve: function (s, spec, t) {
-  if (t.kind !== 'decide' || spec.board.length < 3 || spec.lock && spec.lock.fq) return;
+  if (t.kind !== 'decide' || spec.board.length < 3 || (A.len && +A.len !== spec.board.length) || spec.lock && spec.lock.fq) return;
   var bl = spec.board.length, face = spec.bets[0] !== spec.bets[1], ty = face ? 'f' : spec.toAct ? 'x' : 'o', k = bl + ty;
   var e = Math.min(spec.stacks[0] + spec.bets[0], spec.stacks[1] + spec.bets[1]), toCall = Math.abs(spec.bets[0] - spec.bets[1]);
   if (spec.stacks[0] === 0 || spec.stacks[1] === 0 || e - Math.max(spec.bets[0], spec.bets[1]) < 0.15 * spec.pot) return; // nothing to size
