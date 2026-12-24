@@ -8,7 +8,7 @@ var FILES = ['js/core/rng.js', 'js/core/cards.js', 'js/core/evaluator.js', 'js/c
   'js/ai/ranges.js', 'js/ai/opponentModel.js', 'js/ai/psyche.js', 'js/ai/tourneyPsyche.js', 'js/ai/archetypes.js', 'js/ai/leaks.js', 'js/ai/timing.js',
   'js/ai/chat.js', 'js/ai/brain.js', 'js/ai/solver.js', 'js/ai/elite_preflop.js', 'js/ai/icmpf.js', 'js/ai/elite.js', 'js/game.js'];
 FILES.forEach(function (f) { load(f); });
-var P = globalThis.Poker, C = P.Cards, En = P.Engine, CFG = P.Elite.CONFIG, fails = 0;
+var P = globalThis.Poker, C = P.Cards, En = P.Engine, CFG = P.Elite.CONFIG, fails = 0; CFG.pfV3 = CFG.pfRS = false; // (v3-preflop) these checks pin decisions of the old charts and fallbacks
 P.EliteBench = { iterCap: true, capScale: 0.25 };
 function ok(c, msg) { if (!c) { fails++; print('FAIL ' + msg); } else print('ok   ' + msg); }
 
