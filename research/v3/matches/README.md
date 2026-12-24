@@ -37,3 +37,24 @@ error bars far wider than the difference. **It does not show that the bot got be
 
 The r-round played the build before the last fixes in the table above (shove limit, 4-way pots, 3-bets, opening sizes, suit-twins, turn
 folds, river read), so nobody has yet played the final version.
+
+# The $1000 day: nine more sessions (24 December)
+
+Nine players (Opus 5, 5.5 and 5.6, each at low, medium and high effort) played the app's own cash day against five Elite bots: $1000,
+blinds 25/50, chips carry over, no rebuys, and the day ends when you are out or have everything. A player who went out sat down at a
+new table, up to 150 hands. Reports: `d-*.md`, unedited. What they led to: [day.md](../day.md).
+
+| Player | Hands | Finishing places | Big blinds | With all-in luck removed |
+|---|---|---|---|---|
+| Opus 5.6 low | 150 | 5th, 3rd, leading heads-up at the hand limit | +24 | +1 |
+| Opus 5.6 medium | 91 | 5th, 5th, 3rd | -60 | -9 |
+| Opus 5.6 high | 72 | 5th, 4th, 6th, 6th | -80 | -41 |
+| Opus 5.5 low | 101 | 3rd, 5th, **1st** | +60 | -22 |
+| Opus 5.5 medium | 67 | **1st** | +100 | +79 |
+| Opus 5.5 high | 150 | 2nd at the hand limit | +16 | -55 |
+| Opus 5 low | 109 | 4th, 2nd | -40 | +15 |
+| Opus 5 medium | 62 | 4th, 4th | -40 | -1 |
+| Opus 5 high | 72 | 2nd, 5th | -40 | -63 |
+
+Two of 19 finished days were wins. One seat in six would win three by chance. Pooled over 874 hands the players lost 10.8 bb/100 with
+all-in luck removed, +-31.7, so this does not show who is better.

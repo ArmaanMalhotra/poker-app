@@ -64,6 +64,7 @@ function step(g, tok) {
 }
 function stratOf(sol, H) { var rr = sol.rootRangeStrategy(), out = [], Hh = rr.H, a, h, tw = 0, ag = []; for (a = 0; a < rr.A; a++) ag.push(0); for (h = 0; h < Hh.n; h++) { tw += Hh.w[h]; for (a = 0; a < rr.A; a++) ag[a] += Hh.w[h] * rr.st[h * rr.A + a]; }
   for (h = 0; h < H.n; h++) { var m = Hh.map[H.combo[h]]; for (a = 0; a < rr.A; a++) out.push(m >= 0 ? rr.st[m * rr.A + a] : ag[a] / tw); } return out; }
+function padActs(st, map, nA) { var A = map.length, n = st.length / A, o = [], h, a, r; for (h = 0; h < n; h++) { r = []; for (a = 0; a < nA; a++) r.push(0); for (a = 0; a < A; a++) r[map[a]] = st[h * A + a]; o = o.concat(r); } return o; }
 function runSpot(id, sc, board, depth, pre) {
   var ref = null, cands = {}, order = [], start;
   for (var vi = 0; vi < VARS.length; vi++) {
@@ -79,14 +80,15 @@ function runSpot(id, sc, board, depth, pre) {
           var s1 = i < toks.length ? step(g, toks[i]) : { sol: (g.decideBot(), lastSol(g, g.toAct())) };
           if (!s1.sol) break;
           if (!ref) {
-            var sp = {}, k; for (k in s1.sol.spec) sp[k] = s1.sol.spec[k]; sp.must = null; sp.gadget = null; sp.lock = null; sp.leaf = 'eq'; sp.maxHands = MH; sp.resid = Math.round(MH / 10); sp.rng = new P.RNG(7); sp.noRaise = false; sp.rootSizes = null; sp.extraTo = null; delete sp.net;
+            var sp = {}, k; for (k in s1.sol.spec) sp[k] = s1.sol.spec[k]; sp.must = null; sp.gadget = null; sp.lock = null; sp.leaf = 'eq'; sp.maxHands = MH; sp.resid = Math.round(MH / 10); sp.rng = new P.RNG(7); sp.noRaise = false; sp.rootSizes = null; sp.extraTo = null; sp.depth = 0; delete sp.net;
             ref = new S.Solver(sp); start = ref; var idc = 0; (function num(x) { x._id = idc++; if (x.kids) x.kids.forEach(num); })(ref.tree.root);
           }
           node = i === 0 ? ref.tree.root : node; if (!node || node.t !== 'a') break;
-          var ac = s1.sol.tree.root.acts, same = ac.length === node.acts.length && ac.every(function (a, j) { return a.kind === 'fold' || a.kind === 'check' || Math.abs(a.to - node.acts[j].to) < 1; });
+          // a candidate may offer fewer actions than the reference tree (its missing ones count as never played), not other ones
+          var ac = s1.sol.tree.root.acts, mapA = ac.map(function (a) { for (var j = 0; j < node.acts.length; j++) { var b = node.acts[j]; if ((a.kind === 'fold' || a.kind === 'check' || a.kind === 'call') ? b.kind === a.kind : b.kind !== 'fold' && b.kind !== 'check' && b.kind !== 'call' && Math.abs(a.to - b.to) < 1) return j; } return -1; }), same = mapA.indexOf(-1) < 0;
           var key = VARS[vi].name + ' ' + node.p; if (!cands[key]) { cands[key] = {}; order.push(key); }
-          if (same) { if (!cands[key][node._id]) cands[key][node._id] = { lab: path || 'root', st: stratOf(s1.sol, ref.H[node.p]) }; }
-          else if (!A.quiet) print('# mismatch ' + id + ' ' + VARS[vi].name + ' ' + path + ' ' + JSON.stringify(ac.map(function (a) { return a.to; })) + ' ' + JSON.stringify(node.acts.map(function (a) { return a.to; })));
+          if (same) { if (!cands[key][node._id]) cands[key][node._id] = { lab: path || 'root', st: padActs(stratOf(s1.sol, ref.H[node.p]), mapA, node.acts.length) }; }
+          else if (!A.quiet) printErr('# mismatch ' + id + ' ' + VARS[vi].name + ' ' + path + ' ' + JSON.stringify(ac.map(function (a) { return a.to; })) + ' ' + JSON.stringify(node.acts.map(function (a) { return a.to; })));
           if (i === toks.length || !s1.act) break;
           var next = null; node.acts.forEach(function (a, j) { if ((toks[i] === 'x' && a.kind === 'check') || (toks[i] === 'c' && a.kind === 'call') || (s1.to && a.kind !== 'call' && a.kind !== 'check' && a.kind !== 'fold' && Math.abs(a.to - s1.to) < 1)) next = node.kids[j]; });
           path += (path ? '-' : '') + toks[i]; node = next; g.apply(s1.act);
@@ -97,7 +99,7 @@ function runSpot(id, sc, board, depth, pre) {
   if (!ref) return null;
   var o = ['SPOT ' + id, 'B ' + ref.spec.board.length + ' ' + ref.spec.board.join(' '), 'P ' + [ref.spec.pot, ref.spec.stacks[0], ref.spec.stacks[1], 50].join(' ')];
   ref.H.forEach(function (H) { var l = []; for (var x = 0; x < H.n; x++) l.push(H.combo[x] + ' ' + H.c1[x] + ' ' + H.c2[x] + ' ' + H.w[x].toPrecision(5)); o.push('H ' + H.n + ' ' + l.join(' ')); });
-  (function em(x) { var t = x.t === 'a' ? 'a' : x.t === 'f' ? 'f' : 's'; o.push('N ' + [t, x.p, x.acts ? x.acts.length : 0, x.b[0], x.b[1], x.s[0], x.s[1], x.pc !== undefined ? x.pc : ref.potCommon, x.w].join(' ') + (x.acts ? ' ' + x.acts.map(function (a) { return a.to; }).join(' ') : '')); if (x.kids) x.kids.forEach(em); })(ref.tree.root);
+  (function em(x) { var t = x.t === 'a' ? 'a' : x.t === 'f' ? 'f' : 's'; o.push('N ' + [t, x.p, x.acts ? x.acts.length : 0, x.b[0], x.b[1], x.s[0], x.s[1], x.pc !== undefined ? x.pc : ref.potCommon, x.t === 's' ? 0 : x.w || 0].join(' ') + (x.acts ? ' ' + x.acts.map(function (a) { return a.to; }).join(' ') : '')); if (x.kids) x.kids.forEach(em); })(ref.tree.root);
   if (A.nocand !== '1') { o.push('C REF 0 0'); o.push('C REF 1 0');
     order.forEach(function (key) { var c = cands[key], ids = Object.keys(c); o.push('C ' + key + ' ' + ids.length); ids.forEach(function (q) { o.push('L ' + q + ' ' + c[q].lab + ' ' + c[q].st.map(function (z) { return +z.toFixed(4); }).join(' ')); }); }); }
   o.push('END'); return o.join('\n');

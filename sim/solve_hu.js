@@ -6,7 +6,8 @@
 ['js/core/rng.js', 'js/core/cards.js', 'js/ai/preflop_data.js', 'js/ai/ranges.js', 'js/ai/solver.js'].forEach(function (f) { load(f); });
 var P = globalThis.Poker, C = P.Cards, args = {};
 Array.prototype.slice.call(globalThis.arguments || []).forEach(function (a) { var i = a.indexOf('='); args[a.slice(0, i)] = a.slice(i + 1); });
-var MODEL = P.PreSolver.model(args.model ? JSON.parse(args.model) : {}), IT = +(args.iters || 600), ANTE = +(args.ante || 0), NOLIMP = +(args.nolimp || 60), DIG = '0123456789abcdefghijklmnopqrstuvwxyz';
+function mod(o) { o = Object.assign({}, o); if (o.q) { o.hv = P.PreSolver.playability(o.q); delete o.q; } return P.PreSolver.model(o); } // q: class terms (sim/bench/post/flopfit.py)
+var MODEL = mod(args.model ? JSON.parse(args.model) : {}), IT = +(args.iters || 600), ANTE = +(args.ante || 0), NOLIMP = +(args.nolimp || 60), DIG = '0123456789abcdefghijklmnopqrstuvwxyz';
 function tree(S, o, noLimp) {
   var iso = S <= 12 ? 2.5 : S <= 25 ? 3 : 3.5, sz = { c: iso, r: S <= 25 ? 2.6 * o : S <= 45 ? 3.2 * o : 3.8 * o };
   var sp = Object.assign({ me: 0, dead: ANTE, cur: 1, level: 0, lastInc: 1, raiseTo: o, full: true, iters: IT, noLimp: noLimp, sizes: sz,

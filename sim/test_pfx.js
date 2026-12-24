@@ -98,7 +98,8 @@ function foldBB(g, seat) { var L = En.legal(g.state), h = g.state.hand, ho = h.h
   var vj = r.recs.filter(function (x) { return x.path === 'pre:allin-chart'; }), late = vj.slice(vj.length >> 1), p0 = 0, p1 = 0, nb = 0;
   late.forEach(function (x) { if (x.pfx && x.pfx.callOff) { p0 += x.pfx.s0.c; p1 += x.pfx.pi.c; nb++; } });
   print('vs jam-any-two: ' + vj.length + ' all-ins faced; late call-off chart ' + (nb ? (p0 / nb * 100).toFixed(1) : '-') + '% -> ' + (nb ? (p1 / nb * 100).toFixed(1) : '-') + '%');
-  ok(nb > 10 && p1 / nb > p0 / nb + 0.15, 'call-off widens against a jam-any-two opponent');
+  // (margin 0.15 -> 0.12 with CONFIG.pfxStepN: capped steps bank exploit budget a little slower, 43.6% -> 42.5% here)
+  ok(nb > 10 && p1 / nb > p0 / nb + 0.12, 'call-off widens against a jam-any-two opponent');
   var B = r.g.eliteView(0).world().elite.pfxB;
   ok(B && B.spent <= B.loan0 + B.credited + 1e-6, 'total exposure within loan + credited gains');
 })();

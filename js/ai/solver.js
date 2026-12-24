@@ -2121,7 +2121,7 @@
    spec: { me: index of the player to act, dead: bb already in the pot from folded seats and antes, cur, level (raises so far),
            lastInc, oop, iters, p: [ { c: bb in front, S: total stack incl. c, acted, vol, bb: is the big blind, blind: is a blind, pos: postflop
            order (higher acts later), w: 169 class weights or null (any two) }, ... in table order ],
-           optional: kappa, kip (slope of the in-position player), ip, sprd, hf (weight of the class playability term), hv (that term per class; .tag names it) (realisation model), noLimp, sizes: {history: raise-to}, full: also return the tree }
+           optional: kappa, kip (slope of the in-position player), ip, sprd, hf (weight of the class playability term), hv (that term per class; .tag names it) (realisation model), noLimp, jamX, sizes: {history: raise-to}, full: also return the tree }
    solve(spec) -> { acts: [{t:'f|c|r|a', to}], pr: Float64Array(169 x acts), ev: Float64Array(169 x acts) (bb, relative to
            folding), nodes, iters } ------------------------------------------------------------------------------------ */
 (function (P) {
@@ -2172,7 +2172,7 @@
     var v = new Float64Array(169);
     for (var c = 0; c < 169; c++) {
       var hi = C.CLASS_HI[c], lo = C.CLASS_LO[c], g = Math.min(hi - lo, hi === 12 ? lo + 1 : 99), s = C.CLASS_SUITED[c];
-      v[c] = C.CLASS_PAIR[c] ? q.pr : (s ? q.s : 0) + (g <= 1 ? q.g1 : g === 2 ? q.g2 : g === 3 ? q.g3 : g === 4 ? q.g4 : g >= 6 ? q.g6 : 0) * (s ? 0.7 : 1) + q.low * Math.max(0, 8 - hi) / 6 + (lo >= 8 ? q.bw : 0);
+      v[c] = C.CLASS_PAIR[c] ? q.pr + (q.prH || 0) * Math.max(0, hi - 5) / 7 : (hi === 12 && lo < 8 ? q.ace || 0 : 0) + (s ? q.s : 0) + (g <= 1 ? q.g1 : g === 2 ? q.g2 : g === 3 ? q.g3 : g === 4 ? q.g4 : g >= 6 ? q.g6 : 0) * (s ? 0.7 : 1) + q.low * Math.max(0, 8 - hi) / 6 + (lo >= 8 ? q.bw : 0);
     }
     v.tag = JSON.stringify(q); return v;
   }
@@ -2195,6 +2195,7 @@
       for (var k = 1; k <= n; k++) { var q = (s.p + k) % n; if (s.fold[q] || s.allin[q]) continue; if (!s.acted[q] || s.c[q] < s.cur - 1e-6) return q; }
       return -1;
     }
+    function potIf(s, p, call) { var t = spec.dead + call; for (var k = 0; k < n; k++) t += s.c[k]; return t; }
     function rec(s, trim) {
       var liveN = 0, q; for (q = 0; q < n; q++) if (!s.fold[q]) liveN++;
       var p = liveN > 1 ? next(s) : -1;
@@ -2221,7 +2222,9 @@
         if (to > 0) to = Math.max(to, s.cur + s.inc);
         var allowR = to > 0 && to < 0.42 * eff && !(trim && behind);
         if (allowR) acts.push({ t: 'r', to: to });
-        if (eff <= 60 || (s.level >= 2 && !(s.level === 3 && allowR && eff > 80)) || !allowR) acts.push({ t: 'a', to: eff });
+        // spec.jamX [over limps, over a raise]: an all-in only up to that many pots (the pot after a call) while a normal raise is possible
+        var jx = spec.jamX && s.level < 2 && allowR ? spec.jamX[s.level] : 0, far = jx > 0 && eff - s.cur > jx * (jx > 0 ? potIf(s, p, toCall) : 1);
+        if ((eff <= 60 && !far) || (s.level >= 2 && !(s.level === 3 && allowR && eff > 80)) || !allowR) acts.push({ t: 'a', to: eff });
       }
       var nd = { p: p, acts: acts, kids: [], sq: [], seq: s.seq[p], reg: null, sum: null, sig: null, hist: s.hist };
       nodes.push(nd);
@@ -2400,5 +2403,11 @@
     return J;
   }
   var NONE = { res: null, done: true, step: function () { return true; } }; // no solution (tree too big, an empty range)
-  P.PreSolver = { solve: solve, job: job, model: model, playability: playability, mwShare: mwShare };
+  /* research tool (sim/bench/post/flopval.js): (w = the other player's class weights, out of position?) -> every class's share of a heads-up pot with spr = stack / pot */
+  function lineShare(m, spr) {
+    if (!CR) init();
+    var d = Math.round(20 * Math.min(1, spr / m.sprd)) / 20;
+    return function (w, oop) { var M = shareMat(d, oop ? 1 - m.oop * d : 1 + m.ip * d, oop ? 1 + m.ip * d : 1 - m.oop * d, oop ? m.kappa : m.kip, oop ? m.kip : m.kappa, m.hf, m.hv), o = new Float64Array(169); for (var a = 0; a < 169; a++) { var x = 0, y = 0; for (var b = 0; b < 169; b++) { x += M[a * 169 + b] * w[b]; y += CR[a * 169 + b] * w[b]; } o[a] = y > 0 ? x / y : 0; } return o; };
+  }
+  P.PreSolver = { solve: solve, job: job, model: model, playability: playability, mwShare: mwShare, lineShare: lineShare };
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));

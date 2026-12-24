@@ -543,11 +543,14 @@
     var sh = x > 2.6 ? Math.pow(2.5 / x, CONFIG.pfRSOpt.openTight) : 1;
     return sh < 1 ? R.topOf(v, sh, false) : v;
   }
+  /* v3-day: a short stack shoves over an open far wider than threeBetPct says, most of all with a caller's chips in the middle. Fitted to
+     rsAt's own solutions at 4-22bb (research/v3/day.md); it assumed 5% from a 7bb squeeze and folded sevens getting 2.4 to 1 */
+  function jamWide(S, callers) { return !CONFIG.jamWide || S > 50 ? 1 : (S > 25 ? 1 + 0.5 * (50 - S) / 25 : 1.5) * Math.max(1, callers ? Math.pow(8 / S, 2.1) : 5 / S); }
   function rsGuess(st, h, seat, w, a, rz, lvl, callers, opener) { // multiplier on w for an action no chart node describes
     var isBB = seat === h.bbSeat, isSB = seat === h.sbSeat, prior = w.map(function (x) { return x; }), f, out, c, tm = 0, to = 0;
     for (c = 0; c < 169; c++) tm += prior[c] * C.CLASS_COMBOS[c]; tm /= 1326;
     if (lvl === 0) { f = rz ? R.openPct(rsPB(h, seat), h.startStacks[seat] / st.bb) : 1; out = R.topOf(prior, Math.min(1, f / Math.max(1e-6, tm)), false); }
-    else if (rz) { f = lvl === 1 ? R.threeBetPct(isBB, opener >= 0 ? rsPB(h, opener) : 2) * (a.allIn ? 1.1 : 0.9) : 0.03; f = Math.max(f, lvl === 1 ? 0 : 0.25 * tm); out = R.topOf(prior, Math.min(1, f / Math.max(1e-6, tm)), true); }
+    else if (rz) { f = lvl === 1 ? R.threeBetPct(isBB, opener >= 0 ? rsPB(h, opener) : 2) * (a.allIn ? 1.1 * jamWide(a.to / st.bb, callers) : 0.9) : 0.03; f = Math.max(f, lvl === 1 ? 0 : 0.25 * tm); out = R.topOf(prior, Math.min(1, f / Math.max(1e-6, tm)), true); }
     else { // a flat: wide by price and position, premiums mostly re-raise
       var need = (a.facing || 0) / Math.max(1, (a.pot || 0) + (a.facing || 0));
       f = lvl === 1 ? R.defendPct(isBB, isSB, opener >= 0 ? rsPB(h, opener) : 2, a.to / st.bb) * (callers ? 1.15 : 1) : clamp(0.75 - 1.1 * need, 0.15, 0.6) * tm;
@@ -1062,6 +1065,15 @@
                   spots at equal iterations, -0.006 +- 0.015 at equal time. */
   CONFIG.openStyle = { pressurer: [0.2, 0.3], predator: [0, 0.1], ghost: [-0.1, 0], showman: [0, 0.1, 0.2, 0.3] }; // bb added to a first-in open, by personality ('machine' never varies); null = off
   CONFIG.twin = true; // a hand outside the solved list plays its suit-twin's strategy (P.Solver.twinPos); false = always a second solve with it forced in
+  /* v3-day (research/v3/day.md: nine Claude sessions of the $1000 day game).
+     jamRaise   {street: x}: an all-in RAISE is offered only when it is at most x pots (the pot after the call). Elite shoved over small
+                flop bets 7-10% of the time where the reference solver does it 1%
+     jamWide    the guessed range of a shove over an open widens as the stack gets shorter (function jamWide)
+     pfxStepN   a preflop read moves an action's probability by at most n / (n + pfxStepN) (n = opportunities seen). It went from 0 to
+                99% all-in after 7-8 hands (K6o for 39bb), which three players noticed and one planned to farm. Answers to an
+                all-in (call or fold) are not limited: that evidence is direct
+     pfxDeepJamBB 22 (was 40): above it a read never makes Elite shove more often than the chart does */
+  CONFIG.jamWide = true; CONFIG.jamRaise = { 1: 1.5 }; CONFIG.pfxStepN = 20; CONFIG.pfxDeepJamBB = 22;
   CONFIG.twinMw = false; // the same lists in pots with 3+ players: no gain on 48 real spots (-0.02 +- 0.36% of the pot), and the bot's own hand is always in those solves anyway
   CONFIG.raisePot = 0.6; CONFIG.jamBet = { 1: 2.5 }; CONFIG.jamBetMw = 1.5; // (3+ players: the check-down leaf overrates jams, so tighter)
   CONFIG.sizeMenu = null;
@@ -1720,7 +1732,8 @@
     var Z = P.Solver.SIZES, RP = CONFIG.raisePot, st = spec.board.length - 2, by = spec.sizesBy || {}, o = {}, k, b;
     if (RP) { for (k = 1; k <= 3; k++) { b = by[k] || Z[k]; o[k] = { bet: b.bet, raise: b.raise, raiseP: [].concat(RP) }; } spec.sizesBy = o; }
   }
-  function jamLimit(spec, multi) { var j = CONFIG.jamBet && CONFIG.jamBet[spec.board.length - 2]; if (j !== undefined && j !== null) spec.jamBet = multi ? Math.min(+j, CONFIG.jamBetMw) : +j; }
+  function jamLimit(spec, multi) {
+    var jr = CONFIG.jamRaise && CONFIG.jamRaise[spec.board.length - 2]; if (jr > 0 && !multi) spec.jamMax = Math.min(+jr, spec.jamMax === undefined ? P.Solver.JAM_MAX : spec.jamMax); var j = CONFIG.jamBet && CONFIG.jamBet[spec.board.length - 2]; if (j !== undefined && j !== null) spec.jamBet = multi ? Math.min(+j, CONFIG.jamBetMw) : +j; }
   function ownMenu(spec, game, actor) { // v3-sizing: CONFIG.sizeMenu, the root of Elite's own first bet only
     if (actor === game.seat) jamLimit(spec);
     var st = spec.board.length - 2, M = CONFIG.sizeMenu && CONFIG.sizeMenu[st], m = M && actor === game.seat && spec.bets[0] === spec.bets[1] && M[spec.toAct === 1 ? 'x' : 'o'];
@@ -3061,6 +3074,10 @@
       var rest = 1 - pi.a, want = 1 - s0.a;
       ks.forEach(function (t) { if (t !== 'a') pi[t] = rest > 1e-12 ? pi[t] * want / rest : s0[t]; });
       pi.a = s0.a; e = expo(pi);
+    }
+    if (CONFIG.pfxStepN > 0 && (ks.indexOf('r') >= 0 || ks.indexOf('a') >= 0)) { // v3-day: no huge jump on a handful of hands
+      var most = 0, step = Q.n / (Q.n + CONFIG.pfxStepN); ks.forEach(function (t) { most = Math.max(most, Math.abs(pi[t] - s0[t])); });
+      if (most > step) { ks.forEach(function (t) { pi[t] = s0[t] + step / most * (pi[t] - s0[t]); }); e = expo(pi); }
     }
     var g = gain(pi);
     B.k += PFX.rho * Math.max(0, g) - e; B.spent += e; B.credited += PFX.rho * Math.max(0, g); B.n++;

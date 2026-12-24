@@ -1,5 +1,5 @@
 /* Reference solver for heads-up postflop spots (branch v3-postflop). Reads spots written by postspots.js on stdin.
-   cc -O3 -ffast-math -march=native -o refsolve refsolve.c ; refsolve it=250 lockit=80 rivers=10 [dump=leaf.bin] < spots.txt
+   cc -O3 -ffast-math -march=native -o refsolve refsolve.c ; refsolve it=250 lockit=80 rivers=10 [dump=leaf.bin] [evh=1] < spots.txt
    Each spot = the street-root game of one street exactly as js/ai/solver.js builds it (same bet menu, so strategies can
    be compared action by action). Where that tree ends its street with chips behind, this program continues with every
    turn card and every (or a stratified sample of) river card(s), full betting on each, solved with discounted CFR (alpha
@@ -15,7 +15,7 @@
 #define MH 420
 #define MAXA 8
 typedef struct Node { char t; signed char p; unsigned char na; short fw; int ctx, rc, id; float b[2], s[2], pc; struct Node **k; int *cards; float w; float *reg, *sum, *fix; float act[MAXA]; } Node;
-static int IT = 250, LIT = 80, NR = 10; static float TB[4] = {0.5f, 1.0f}, RB[4] = {0.5f, 1.0f}; static int NTB = 2, NRB = 2; static float JAM = 2.5f; static int MAXR = 2;
+static int IT = 250, LIT = 80, NR = 10, EVH = 0; static float TB[4] = {0.5f, 1.0f}, RB[4] = {0.5f, 1.0f}; static int NTB = 2, NRB = 2; static float JAM = 2.5f; static int MAXR = 2;
 static int n[2], c1[2][MH], c2[2][MH], cmb[2][MH], same[2][MH]; static float w0[2][MH];
 static int board[5], nb; static float S0[2], potRoot, BB;
 static int autoSt = 0; static float EPS = 1e-7f; /* reach below which a subtree is skipped */ static Node *root; static long nnodes, nact, memf; static int nid; static Node *byid[4096];
@@ -199,7 +199,7 @@ static void feats(int p, float *f1, float *f2) { float ct[MH] = {0}; int o = 1 -
   for (int h = 0; h < n[p]; h++) if (ct[h] > 0) { f1[h] /= ct[h]; f2[h] /= ct[h]; } }
 int main(int argc, char **argv) {
   const char *dump = 0, *emit = 0; int nemit = 3; unsigned rs = 12345;
-  for (int i = 1; i < argc; i++) { char *e = strchr(argv[i], '='); if (!e) continue; *e++ = 0; if (!strcmp(argv[i], "it")) IT = atoi(e); else if (!strcmp(argv[i], "lockit")) LIT = atoi(e); else if (!strcmp(argv[i], "rivers")) NR = atoi(e); else if (!strcmp(argv[i], "dump")) dump = e; else if (!strcmp(argv[i], "tb")) NTB = sscanf(e, "%f,%f,%f", TB, TB + 1, TB + 2); else if (!strcmp(argv[i], "rb")) NRB = sscanf(e, "%f,%f,%f", RB, RB + 1, RB + 2); else if (!strcmp(argv[i], "eps")) EPS = atof(e); else if (!strcmp(argv[i], "emit")) emit = e; else if (!strcmp(argv[i], "nemit")) nemit = atoi(e); else if (!strcmp(argv[i], "jam")) JAM = atof(e); }
+  for (int i = 1; i < argc; i++) { char *e = strchr(argv[i], '='); if (!e) continue; *e++ = 0; if (!strcmp(argv[i], "it")) IT = atoi(e); else if (!strcmp(argv[i], "lockit")) LIT = atoi(e); else if (!strcmp(argv[i], "rivers")) NR = atoi(e); else if (!strcmp(argv[i], "evh")) EVH = atoi(e); else if (!strcmp(argv[i], "dump")) dump = e; else if (!strcmp(argv[i], "tb")) NTB = sscanf(e, "%f,%f,%f", TB, TB + 1, TB + 2); else if (!strcmp(argv[i], "rb")) NRB = sscanf(e, "%f,%f,%f", RB, RB + 1, RB + 2); else if (!strcmp(argv[i], "eps")) EPS = atof(e); else if (!strcmp(argv[i], "emit")) emit = e; else if (!strcmp(argv[i], "nemit")) nemit = atoi(e); else if (!strcmp(argv[i], "jam")) JAM = atof(e); }
   for (int m = 0; m < 8192; m++) { SH[m] = -1; for (int hi = 12; hi >= 4; hi--) if ((m >> (hi - 4) & 31) == 31) { SH[m] = hi; break; } if (SH[m] < 0 && (m & 4111) == 4111) SH[m] = 3; }
   poolCap = (size_t)2600 << 20; pool = malloc(poolCap); rcs = malloc(3000 * sizeof(RC));
   FILE *D = dump ? fopen(dump, "ab") : 0; char id[256];
@@ -222,6 +222,9 @@ int main(int argc, char **argv) {
     run(IT, 0); double M = mass(), br0 = value(0, 1), br1 = value(1, 1), P0 = potRoot, ex = (br0 + br1 - P0) / 2 / P0;
     double guar[2] = {P0 - br1, P0 - br0}, evs = value(0, 2);
     printf("S {\"id\":\"%s\",\"pot\":%.2f,\"n\":[%d,%d],\"nodes\":%ld,\"mb\":%ld,\"expl\":%.3f,\"ev0\":%.4f,\"secs\":%.1f}\n", id, P0 / BB, n[0], n[1], nnodes, memf >> 20, 100 * ex, evs / P0, (double)(clock() - T0) / CLOCKS_PER_SEC); fflush(stdout);
+    if (EVH) for (int p = 0; p < 2; p++) { /* evh=1: every hand's share of the pot at the root (average strategies) and its check-down equity */
+      float v[MH], cm[MH], e[MH]; walk(root, p, w0[p], w0[1 - p], v, 2); compat(p, w0[1 - p], cm); Node y; memset(&y, 0, sizeof y); y.t = 'e'; y.pc = potRoot; y.s[0] = S0[0]; y.s[1] = S0[1]; terminal(&y, p, w0[1 - p], e);
+      printf("V %s %d", id, p); for (int h = 0; h < n[p]; h++) if (cm[h] > 0) printf(" %d:%.4f:%.4f:%.5g", cmb[p][h], v[h] / cm[h] / P0, e[h] / cm[h] / P0, w0[p][h] * cm[h]); printf("\n"); }
     for (int p = 0; p < 2; p++) RCH[0][p] = w0[p]; reach(root);
     if (D) { /* training data for leaf models: every street-end node with chips behind: reaches, average-strategy values, check-down equities */
       int hd[8] = {0x4c454146, nb, n[0], n[1], 0}; int cnt = 0; for (int q = 0; q < nid; q++) if (byid[q]->t == 'c' && RCH[q][0]) cnt++; hd[4] = cnt; fwrite(hd, 4, 8, D); fwrite(board, 4, 5, D); for (int p = 0; p < 2; p++) { fwrite(cmb[p], 4, n[p], D); fwrite(w0[p], 4, n[p], D); float f1[MH], f2[MH]; feats(p, f1, f2); fwrite(f1, 4, n[p], D); fwrite(f2, 4, n[p], D); }
