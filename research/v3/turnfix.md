@@ -2,9 +2,31 @@
 
 Branch `v3-turnfix`, continuing `research/overnight/hu.md`. Offline only: replays of `bbfix.jsonl` (12k logged hands against GTO Wizard, with its real cards), no network play.
 
-**In short.** The over-fold is still there with `v3Turn`: Elite folds 51.8% of its range to turn bets, against 52.3% without it and a break-even point of 40.2%. The new turn solve does not reach the number that decides the fold. Elite first solves the bettor's side (the "observation" solve), and that solve is over its tree limit at these spots, so it still uses the old k4 leaf. Letting it play the river out too removes about a quarter of the excess (-3.2 +- 0.6 pp). The rest comes from how Elite reads the bet, and the fixes for that are not proven safe against LBR. **No playing default changed on this branch.**
+**In short.** Elite, as the big blind, still folded too much to turn bets after the new turn solver: 51.8% of its range against a break-even point of 40.2%. The new solver was not reaching the number that decides the fold. Elite first solves the bettor's side (the "observation" solve), and that solve was too big for its limit, so it kept the old k4 leaf. **`v3TurnObs` (new, ON for hands deeper than 25bb) gives it a thinner tree that plays every river card.** The fold falls to 48.6% (-2.9 +- 0.8 pp), Elite gets slightly harder to exploit, and it takes no longer. About three quarters of the excess is still there. It comes mostly from how Elite reads the size of a bet; the fixes for that stay off.
 
-## 1. What v3Turn does to the over-fold
+## 0. What is on: `v3TurnObs`
+
+Turn sizes 0.75 pot plus the bet actually made, two raises on the turn, one river bet (0.75 pot or all-in) and no river raise; at most 2,500 nodes and 80 iterations. It is used only when the full tree is over the old limit. If a machine gets through fewer than 30 iterations, its limit falls by itself.
+
+Same code (v3-next 40c81fe), same 120 logged GTO Wizard spots, 200bb. Times are real solve times on this Mac while other jobs were running:
+
+| observation solve | range fold (break-even 0.402) | change | observation + decision, median / p95 |
+|---|---|---|---|
+| k4 leaf (before) | 0.515 | | 1.23 / 1.98 s |
+| 3 turn raises | 0.486 | -3.0 +- 0.8 pp | 1.44 / 2.53 s |
+| **2 turn raises (shipped)** | **0.486** | **-2.9 +- 0.8 pp** | **1.04 / 1.88 s** |
+| 2 raises, 0.5 and 1.0 pot (103 spots) | 0.491 | -2.0 +- 0.6 pp | 1.68 / 2.70 s |
+
+- By size: 0.33 pot -4.8 +- 1.7 pp, 0.75 pot -2.3 +- 0.9, overbets -0.9 +- 0.8.
+- **Fresh spots:** 60 spots not used to choose the setting: 0.496 -> 0.467, **-2.9 +- 0.9 pp**. During this batch the machine was about 3x slower for the same work (observation median 1.30 s instead of 0.43 s), and the pair took 3.0 s median, 4.6 s p95. So the 1.88 s p95 above holds for a moderately busy Mac, not a saturated one. In the app the turn's hard 2.5 s stop still applies, so a slow machine gets fewer iterations, not a longer wait.
+- **100bb:** @@T100@@
+- **Exploitability** (`turnexp.js`, now through Elite's real decision code, 24 spots): a player who knows Elite's strategy gains 11.15% of the pot with the best size, against 11.86% before (**-0.70 +- 0.48**). By size: 0.33 pot -0.37 +- 0.29, 0.75 pot -0.21 +- 0.23, 1.5 pot +0.03 +- 0.37, all-in -0.81 +- 0.66.
+- **Not shown to win money.** On these spots Elite's real hands change the decision too rarely: call-down value +0.10 +- 0.43 bb per spot. No match or LBR run was made.
+- At 20bb nothing changes. Some 20bb turn trees are over the limit too, so it may help there, but that was not measured.
+
+**Size smoothing** (`sizeSmooth`, off): share 30% of the size choice between hands when reading a bet of up to 1x pot. It does not fit GTO Wizard's real hands significantly better: +0.09 +- 0.10 log units per hand (39 spots). It cannot move the turn fold directly either, because the safe gadget does not use the belief update.
+
+## 1. Diagnosis: what v3Turn alone did (before `v3TurnObs`)
 
 `sim/bench/diag/gtowspots.js`, big blind facing a turn bet in single-raised pots, same spots and seeds, caps 1. "Call-down value" scores Elite's real decision against GTO Wizard's real hand, ignoring river betting.
 
@@ -57,6 +79,8 @@ What it is **not**, on the old engine: too few hands or iterations (every combo,
 |---|---|---|
 | `bbTurnPg`, `bbTurnTau`, `turnPgSB` | 0, 1, false (off) | unchanged from ov-hu |
 | `turnPgFull`, `turnPgMax` | Infinity (off) | size cap; 1.05 and 1.6 are the values tested |
+| **`v3TurnObs`** | **on** | section 0; null = off |
+| `sizeSmooth`, `sizeSmoothMax` | 0 (off), 1.05 | section 0 |
 | `turnAdapt` | null (off) | e.g. `{L0:-1, decay:0.98, clip:1.5, cap:4}`; these values are a guess |
 
 ## 4. Next leaks, from 24.7k logged hands (two older builds)
@@ -77,9 +101,9 @@ Value of calling down with the hands Elite folded, against GTO Wizard's real car
 
 ## 5. What is left
 
-1. **Give the observation solve the same turn model as the decision solve.** Best next step, with no opponent assumptions. Options: a coarser river tree for it (one raise, fewer turn sizes), the time saved by pondering, or a single solve rooted at the bettor's node that serves both. Measure the browser time, then run LBR.
-2. Then smooth the size choice in the reading of a bet (share it between sizes, plus a small tremble), instead of flattening everything.
-3. The adaptive gadget needs a long LBR session (its memory is per opponent, and bench sessions are 25 hands) and a match against a bluff-heavy bot before it can be switched on.
+1. **Measure `v3TurnObs` at 20bb**, the main format, and switch it on there if it helps.
+2. **LBR and a paired match** with it on. The solver-level checks are good, but no money result exists.
+3. The response model (`rm`, now on) takes the same slot in the gadget, so `bbTurnPg` and `turnAdapt` only act when it is off. If they are ever wanted, they need a long LBR session (its memory is per opponent, and bench sessions are 25 hands) and a match against a bluff-heavy bot before it can be switched on.
 
 **Not done:** no bb/100 match and no new GTO Wizard result; no LBR run with the v3 solver; sections 2 to 4 were measured before the v3 merge. The sizes tried for the flat reading were two variants (every size, capped); no fresh-seed confirmation, since neither is switched on.
 

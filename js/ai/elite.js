@@ -1043,7 +1043,8 @@
      rivRaises = bets + raises per street, nodes / iters / work (nodes x iterations, det mode) = limits, msMul = clock multiplier,
      min = iterations below which this machine's node limit falls, spr = deepest stack (x pot). Only hands deeper than deepBB: at 20bb it
      was not measured. null = off. */
-  CONFIG.v3TurnObs = null;
+  // ON (heads-up big blind, 120 logged GTO Wizard spots: turn fold 0.515 -> 0.486, break-even 0.402; a best response gains no more; same time)
+  CONFIG.v3TurnObs = { bet: [0.75], raises: 2, rivRaises: 1, nodes: 2500, iters: 80, work: 150000, msMul: 2, min: 30, spr: 60 };
   /* sizeSmooth: reading an opponent's first bet of a street of at most sizeSmoothMax x pot, P(size | hand) = (1 - m) x solve +
      m x P(any bet | hand) x the size's share. Belief update only: the safe gadget does not use it. 0 = off */
   CONFIG.sizeSmooth = 0; CONFIG.sizeSmoothMax = 1.05;
