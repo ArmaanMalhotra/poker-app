@@ -156,10 +156,12 @@
                    too much in every multiway all-in. mwEq is refitted to 1560 Monte Carlo spots (sim/bench/diag/bh_mweq.js) (held-out error 1.4 points)
        bhBfRatio   tournaments: the bubble-factor correction of a chart call-off scales the chart's probability by the change of the
                    exact one (before, it was a difference: where the two disagreed 55 kept half its calls and 88 none)
+       bhTinyRaise small all-in with players behind: a raise behind was counted as a lost call for every hand, so QQ folded 82% to a
+                   1.4bb jam with 8 players to act; hands with 55%+ against the top 12% now keep their share of the main pot
        bhUneven3   3-way postflop solve with a shortest stack below bhUneven3 x the second deepest (or a bet above it): the n-way
                    solver with real stacks and side pots; decide3 gives everyone the shortest stack, so a 12bb bet with a 5bb
                    player in the pot was priced as a 5bb call. 0 = off */
-  CONFIG.bhJamCallers = true; CONFIG.bhEarlySeat = true; CONFIG.bhCallers = true; CONFIG.bhMwEq = true; CONFIG.bhBfRatio = true; CONFIG.bhUneven3 = 0.6;
+  CONFIG.bhJamCallers = true; CONFIG.bhEarlySeat = true; CONFIG.bhCallers = true; CONFIG.bhMwEq = true; CONFIG.bhBfRatio = true; CONFIG.bhTinyRaise = true; CONFIG.bhUneven3 = 0.6;
   CONFIG.bhExcess = true; CONFIG.bhJamDepth = true; CONFIG.bhEffRaise = true; CONFIG.bhLimpFold = true; CONFIG.bhNoRaise = true;
 
   /* ------------------------------------------------------------------ preflop chart lookup */
@@ -1743,7 +1745,12 @@
       if (chips && !iAllIn) eq *= T.realize; // someone can still bet Elite off its share of the pot
       evNR += pr * (eq * (pot - callAmt) - (1 - eq) * callAmt * bf); // ICM: chips lost weigh bf, chips won 1
     }
-    var ev = pNoRaise * evNR - (1 - pNoRaise) * callAmt * bf, evBB = ev / bb;
+    var evR = -callAmt * bf;
+    if (CONFIG.bhTinyRaise && pNoRaise < 1) { // (v3-bughunt) a hand ahead of a raising range does not fold to the raise: at least its share of the main pot
+      var top = R.topOf(R.uniform169(), 0.12, true), addR = 0; B.forEach(function (b) { if (b.pR > 0) addR = Math.max(addR, b.add); });
+      if (R.eqVsClassWeights(cls, top) >= 0.55) { var eqR = mwEq(cls, live.concat([top])); evR = Math.max(evR, eqR * (pot0 + addR - callAmt) - (1 - eqR) * callAmt * bf); }
+    }
+    var ev = pNoRaise * evNR + (1 - pNoRaise) * evR, evBB = ev / bb;
     var tau = T.tau * clamp(callAmt / bb / 4, 0.1, 1), pCall = 1 / (1 + Math.exp(-evBB / tau));
     notes.push('small all-in (' + D.toFixed(1) + 'bb): call ' + (callAmt / bb).toFixed(2) + 'bb into ' + ((pot0 - callAmt) / bb).toFixed(1) + 'bb, eq ' + Math.round((eq0 === null ? 0 : eq0) * 100) + '%' +
       (B.length ? ', ' + B.length + ' behind (raise ' + Math.round((1 - pNoRaise) * 100) + '%)' : '') + (bf > 1.005 ? ', bf ' + bf.toFixed(2) : '') + ', EV ' + evBB.toFixed(2) + 'bb');

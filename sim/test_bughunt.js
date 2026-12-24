@@ -73,6 +73,35 @@ a = run(o, { bhCallers: false }); b = run(o);
 ok(rz(a) > 0.9 && p(b, 'call') > 0.6 && b.pFold < 0.05, 'bhCallers: 55 in the BB vs an open and two callers raises ' + pct(rz(a)) + ' -> ' + pct(rz(b)) + ', calls ' + pct(p(b, 'call')));
 o.hole = '7h2d'; b = run(o); ok(b.pFold > 0.6, 'bhCallers: 72o folds (' + pct(b.pFold) + ')');
 
+// bhTinyRaise: QQ behind a 1.4bb all-in with 7 players to act
+function nine(conf, hole) { // the first seat to act jams 1.4bb, the next one is ours
+  return BH.withConf(conf, function () {
+    var g = new P.Game({ mode: 'sim', seed: 11, humanSeat: -1, tiers: Array(9).fill('elite'), archs: Array(9).fill('machine'), sb: 25, bb: 50, startStack: 2500 });
+    g.startHand(); var j = g.toAct(); g.state.seats[j].stack = 70; g.state.hand.startStacks[j] = 70; g.apply({ type: 'raise', to: P.Engine.legal(g.state).maxTo });
+    g.state.hand.holes[g.toAct()] = BH.cards(hole); return g.decideBot().meta.probs;
+  });
+}
+a = nine({ bhTinyRaise: false }, 'QhQd'); b = nine({}, 'QhQd');
+ok(a.fold > 0.5 && b.fold < 0.1, 'bhTinyRaise: QQ folds to a 1.4bb jam with players behind ' + pct(a.fold) + ' -> ' + pct(b.fold));
+ok(nine({}, '7h2d').fold > 0.8, 'bhTinyRaise: 72o still folds');
+
+// bhBfRatio: near the bubble a call-off keeps the hand order (55 may not call where 88 folds)
+(function () {
+  function call(hole, conf) {
+    return BH.withConf(conf, function () {
+      var g = new P.Game({ mode: 'sim', format: 'tourney', seed: 11, humanSeat: -1, tiers: Array(3).fill('elite'), archs: Array(3).fill('machine') }), bb = 100;
+      g.state.handNo = 30; g.state.seats.forEach(function (s) { s.stack = 1000; }); g.startHand(); bb = g.state.bb;
+      var h = g.state.hand, btn = g.toAct(), S = {}; S[btn] = 37.8; S[h.sbSeat] = 4.4; S[h.bbSeat] = 7.7;
+      var h2; g = new P.Game({ mode: 'sim', format: 'tourney', seed: 11, humanSeat: -1, tiers: Array(3).fill('elite'), archs: Array(3).fill('machine') });
+      g.state.handNo = 30; g.state.seats.forEach(function (s, i) { s.stack = Math.round(S[i] * bb); }); g.startHand(); h2 = g.state.hand;
+      g.apply({ type: 'raise', to: P.Engine.legal(g.state).maxTo }); g.apply({ type: 'call' });
+      h2.holes[g.toAct()] = BH.cards(hole); return g.decideBot().meta.probs.call || 0;
+    });
+  }
+  var o5 = call('5h5d', { bhBfRatio: false }), o8 = call('8h8d', { bhBfRatio: false }), n5 = call('5h5d', {}), n8 = call('8h8d', {});
+  ok(n5 <= n8 + 0.02, 'bhBfRatio: 55 / 88 call ' + pct(o5) + ' / ' + pct(o8) + ' -> ' + pct(n5) + ' / ' + pct(n8));
+})();
+
 // bhUneven3: a 12bb bet with a 5bb player in the pot is a 12bb call
 o = { n: 6, stacks: { SB: 7.5, BB: 42.5, BTN: 42.5, CO: 42.5, HJ: 42.5, LJ: 42.5 }, hero: 'BTN', hole: 'ThTd', board: 'Ks8d4c', line: [['LJ', 'f'], ['HJ', 'f'], ['CO', 'f'], ['BTN', 2.5], ['SB', 'c'], ['BB', 'c'], ['SB', 'c'], ['BB', 12]] };
 a = run(o, { bhUneven3: 0 }); b = run(o);
