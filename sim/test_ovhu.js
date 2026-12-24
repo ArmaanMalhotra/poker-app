@@ -112,6 +112,13 @@ function rspot(depth, line, elite, conf) { // root spec sizes of Elite's decisio
   var TL = [R1(2.5), C1, K1, R1(1.65), C1, K1, R1(4)];
   var tp = rspot(200, TL, 'bb', { bbTurnPg: 1, bbTurnTau: 0.5 }), tp0 = rspot(200, TL, 'bb', { bbTurnPg: 0 });
   ok(tp.pgs.length && tp.pgs.some(function (x) { return x === 1; }) && tp0.pgs.every(function (x) { return x <= 0; }), '200bb BB facing a turn bet: turn gadget pg 1 with bbTurnPg (' + tp.pgs + ' vs ' + tp0.pgs + ')');
+  // 4b. v3-turnfix: the size cap (full weight up to 1.05 x pot, none from 1.6 x) and the showdown-adaptive weight
+  var CAP = { bbTurnPg: 1, bbTurnTau: 0.5, turnPgFull: 1.05, turnPgMax: 1.6 }, TJ = TL.slice(0, 6).concat([R1(20)]);
+  var c1 = rspot(200, TL, 'bb', CAP), c2 = rspot(200, TJ, 'bb', CAP), c3 = rspot(200, TJ, 'bb', { bbTurnPg: 0 });
+  ok(c1.pgs.some(function (x) { return x === 1; }), 'size cap: a 0.5-pot turn bet keeps the full weight (' + c1.pgs + ')');
+  ok(JSON.stringify(c2.pgs) === JSON.stringify(c3.pgs) && JSON.stringify(c2.d.action) === JSON.stringify(c3.d.action), 'size cap: a 2.4-pot overbet is identical to the switch off (' + c2.pgs + ')');
+  var AD = { bbTurnPg: 1, bbTurnTau: 0.5, turnAdapt: { L0: -1, decay: 0.98, clip: 1.5, cap: 4 } }, a1 = rspot(200, TL, 'bb', AD), w0 = 1 / (1 + Math.exp(1));
+  ok(a1.pgs.some(function (x) { return Math.abs(x - w0) < 1e-9; }), 'turnAdapt: before any showdown the weight is logistic(L0) (' + a1.pgs.map(function (x) { return (+x).toFixed(3); }) + ')');
   var FL = [R1(2.5), C1, K1, R1(1.65)], fp = rspot(200, FL, 'bb', { bbTurnPg: 1 }), fp0 = rspot(200, FL, 'bb', { bbTurnPg: 0 });
   ok(JSON.stringify(fp.pgs) === JSON.stringify(fp0.pgs) && JSON.stringify(fp.d.action) === JSON.stringify(fp0.d.action), '... facing a FLOP bet: identical');
   var t20 = rspot(20, [R1(2), C1, K1, R1(1.3), C1, K1, R1(3)], 'bb', { bbTurnPg: 1, bbTurnTau: 0.5 }), t200 = rspot(20, [R1(2), C1, K1, R1(1.3), C1, K1, R1(3)], 'bb', { bbTurnPg: 0 });
