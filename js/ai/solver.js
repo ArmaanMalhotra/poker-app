@@ -249,11 +249,14 @@
     this.t = t; this.p = p; this.b = b; this.s = s; this.pc = pc; this.board = board;
     this.acts = null; this.kids = null; this.st = 0; this.nb = 0; this.fx = 0; this.w = 0; this.cards = null;
     this.fo = 0; this.live = null; this.cur = false;
-    this.ro = null; this.reg = null; this.sum = null; this.lreg = null; this.lsum = null; this.fixed = null;
+    this.ro = null; this.reg = null; this.sum = null; this.lreg = null; this.lsum = null; this._fx = null;
     this.bx = null; this.bv = null; this.bs = null; // (M2: per-node scratch of Solver.cfr: reach per action, value, strategy)
     this.lf = 0; this.fT = null; this.ff = null; // (v3-postflop: 1 = street end valued by the fitted leaf 'fit'; its table at this SPR)
     this.bpT = null; // (M1: blueprint-leaf table of an 'L' node, solver leaf 'bp')
+    this.wp = 0; this.wx = null; // (v3-solver: the node's address and hand context in the wasm engine while its solver is loaded)
   }
+  var FIXV = { n: 0 }; // (v3-solver: counts writes of node.fixed, so a loaded wasm tree is re-read when a script fixes a node)
+  Object.defineProperty(TN.prototype, 'fixed', { get: function () { return this._fx; }, set: function (v) { this._fx = v; if (v) FIXV.n++; } });
   function rnd(x) { return Math.round(x / ROUND) * ROUND; }
   function streetOf(len) { return len === 3 ? 1 : len === 4 ? 2 : 3; }
   /* node: {t:'a'|'f'|'s'|'L'|'c', p, acts:[{kind,to}], kids, b:[..], s:[..], pc, board}
@@ -298,6 +301,7 @@
     }
     function mk(X, p, b, s, lastRaise, raises, checked, isRoot) {
       nodes++;
+      var maxR = X.street !== street0 && spec.mrBy && spec.mrBy[X.street] !== undefined ? spec.mrBy[X.street] : MAX_RAISES; // (v3-solver: coarser later streets)
       var node = new TN('a', p, b, s, X.pc, null), o = 1 - p, sz = sizesOf(X.street, isRoot);
       node.acts = []; node.kids = [];
       var cur = Math.max(b[0], b[1]), toCall = cur - b[p], pot = X.pc + b[0] + b[1];
@@ -305,7 +309,7 @@
       var myMax = b[p] + s[p];                                  // most I can have in front of me
       var oppMax = b[o] + s[o];
       var capTo = Math.min(myMax, Math.max(oppMax, cur));       // no point betting more than the opponent can match
-      var canRaise = s[p] > toCall && s[o] > 0 && raises < (isRoot ? 9 : MAX_RAISES) + 1 && !(isRoot && spec.noRaise);
+      var canRaise = s[p] > toCall && s[o] > 0 && raises < (isRoot ? 9 : maxR) + 1 && !(isRoot && spec.noRaise);
       function add(kind, to, child) { node.acts.push({ kind: kind, to: to }); node.kids.push(child); }
       if (toCall > 0) {
         var fn = new TN('f', -1, b, s, X.pc, null); fn.w = o;
@@ -320,7 +324,7 @@
       if (canRaise) {
         var tos = [], minTo = cur === 0 ? Math.max(bb, ROUND) : cur + Math.max(lastRaise, bb);
         var list = cur === 0 ? sz.bet : sz.raise, jamMax = spec.jamMax !== undefined ? spec.jamMax : JAM_MAX;
-        if (raises < MAX_RAISES || isRoot) list.forEach(function (f) {
+        if (raises < maxR || isRoot) list.forEach(function (f) {
           var to = cur === 0 ? rnd(f * pot) : rnd(f * cur);
           to = Math.max(to, minTo);
           if (to >= 0.67 * capTo) to = capTo;                   // big relative to the stack: just shove
@@ -403,7 +407,9 @@
     this.tree = buildTree(spec);
     this.potCommon = this.tree.potCommon;
     this.s0 = spec.stacks.slice();
-    this.ro = buildRunouts(spec.board, H, spec.flopRunouts || 49, spec.rng);
+    this.we = spec.eng === 'wasm' && wasmReady(); // (v3-solver: WebAssembly engine, see below)
+    this.wc = null; this.wl = null; this.wf = 0; this.alg = ALGS[spec.alg] || ALGS.dcfr;
+    this._ro = this.we ? null : buildRunouts(spec.board, H, spec.flopRunouts || 49, spec.rng);
     this.t = 0;
     this.spec = spec;
     // optional exploit lock: the modelled opponent folds more (shift > 0) or less (< 0) than equilibrium when
@@ -427,7 +433,7 @@
     // M1 blueprint leaves (leaf 'bp', research/m1-blueprint-design.md §5): null unless a table is registered (P.BPLeaf);
     // then every 'L' node is valued by bpLeafVals instead of the CONT heuristic (no policy tables needed)
     this.bpl = spec.leaf === 'bp' ? bpInit(spec, H) : null;
-    eachNode(this.tree.root, function (node) {
+    if (!this.we) eachNode(this.tree.root, function (node) {
       if ((node.t === 's' || node.t === 'L') && node.board && boardKey(node.board) !== rootKey) {
         var key = boardKey(node.board);
         node.ro = cache[key] || (cache[key] = buildRunouts(node.board, H, 0, null));
@@ -454,7 +460,7 @@
       top.acts = [{ kind: 'optout', to: 0 }, { kind: 'enter', to: 0 }]; top.kids = [new TN('o', -1, null, null, undefined, null), this.tree.root];
       this.tree.top = top;
     }
-    (function alloc(node) {
+    if (!this.we) (function alloc(node) {
       if (node.t === 'L') { node.lreg = [new Float32Array(H[0].n * KL), new Float32Array(H[1].n * KL)]; node.lsum = [new Float32Array(H[0].n * KL), new Float32Array(H[1].n * KL)]; return; }
       if (node.t === 'c') { node.kids.forEach(alloc); return; }
       if (node.t !== 'a' && node.t !== 'g') return;
@@ -463,6 +469,9 @@
       node.kids.forEach(alloc);
     })(this.tree.top);
   }
+
+  Object.defineProperty(Solver.prototype, 'ro', { get: function () { return this._ro || (this._ro = buildRunouts(this.spec.board, this.H, this.spec.flopRunouts || 49, this.spec.rng)); },
+    set: function (v) { this._ro = v; this.wDrop(); } });
 
   /* compatible opponent mass for each traverser hand (card removal) */
   Solver.prototype.compat = function (i, r) {
@@ -556,9 +565,10 @@
   }
   Solver.prototype.strategy = function (node, avg) {
     if (node.fixed) return node.fixed;
+    if (this.we) this.wPull(node);
     return regMatch(avg ? node.sum : node.reg, this.H[node.p].n, node.acts.length);
   };
-  Solver.prototype.leafStrat = function (node, q, avg) { return regMatch(avg ? node.lsum[q] : node.lreg[q], this.H[q].n, KL); };
+  Solver.prototype.leafStrat = function (node, q, avg) { if (this.we) this.wPull(node); return regMatch(avg ? node.lsum[q] : node.lreg[q], this.H[q].n, KL); };
 
   /* ov-pop H4-lite: spec.lock.pq = population fold-frequency offsets {street*10 + 1: [log-odds offset per facing-size
      bucket]} for the human seat, applied on top of the other locks at nodes where the locked player faces a single bet
@@ -649,12 +659,15 @@
     for (var h = 0; h < n; h++) { var e = G.pg * G.e[h] + (1 - G.pg) * st[h * 2 + 1]; out[h * 2 + 1] = e; out[h * 2] = 1 - e; }
     return out;
   };
-  /* discounted CFR update: positive regrets * t^1.5/(t^1.5+1), negative * 0.5, strategy sum * (t/(t+1))^2 */
+  /* discounted CFR update (spec.alg, default 'dcfr'): positive regrets * t^a/(t^a+1), negative * 0.5 (or floored at 0 with
+     fl), strategy sum * (t/(t+1))^g. research/v3/solver.md compares them. */
+  var ALGS = { dcfr: { a: 1.5, g: 2, fl: false }, dcfr4: { a: 1.5, g: 4, fl: false }, dcfrp: { a: 1.5, g: 4, fl: true } };
   Solver.prototype.update = function (reg, sum, st, vals, v, rI, n, A) {
-    var t = this.t, pd = Math.pow(t, 1.5) / (Math.pow(t, 1.5) + 1), sd = Math.pow(t / (t + 1), 2);
+    var t = this.t, X = this.alg || ALGS.dcfr, pd = Math.pow(t, X.a) / (Math.pow(t, X.a) + 1), sd = Math.pow(t / (t + 1), X.g);
     for (var h = 0; h < n; h++) for (var a = 0; a < A; a++) {
       var k = h * A + a, rg = reg[k];
-      reg[k] = (rg > 0 ? rg * pd : rg * 0.5) + vals[a][h] - v[h];
+      rg = (rg > 0 ? rg * pd : rg * 0.5) + vals[a][h] - v[h];
+      reg[k] = X.fl && rg < 0 ? 0 : rg;
       sum[k] = sum[k] * sd + rI[h] * st[k];
     }
   };
@@ -852,9 +865,11 @@
   /* anytime run: iterations accumulate across calls; stops at `iters`, after msBudget ms, or when spec.cancel() */
   Solver.prototype.run = function (iters, msBudget, cancel) {
     var t0 = Date.now(), H = this.H, top = this.tree.top, stop = cancel || this.spec.cancel;
+    if (this.we && iters > 0) this.wUp();
     for (var it = 0; it < iters; it++) {
       this.t++;
-      for (var i = 0; i < 2; i++) this.cfr(top, i, H[i].w, H[1 - i].w);
+      if (this.we) this.wIter();
+      else for (var i = 0; i < 2; i++) this.cfr(top, i, H[i].w, H[1 - i].w);
       if (msBudget && it >= 8 && Date.now() - t0 > msBudget) { it++; break; }
       if (stop && stop()) { it++; this.cancelled = true; break; }
     }
@@ -865,6 +880,7 @@
   /* best-response value for player i against the other's average strategy (for testing / exploitability).
      Nodes of player i with a fixed strategy (locks used by the measurement scripts) play that strategy. */
   Solver.prototype.br = function (node, i, rO) {
+    if (this.we) return this.wCall(node, i, rO, 1);
     var tt = node.t, A, a, h, n;
     if (tt === 'c') return this.chance(node, i, null, rO, 1);
     if (tt === 'L') {
@@ -891,6 +907,7 @@
   };
   /* per-hand counterfactual values of player i when both play their average strategies */
   Solver.prototype.ev = function (node, i, rO) {
+    if (this.we) return this.wCall(node, i, rO, 2);
     var tt = node.t, A, a, h, n, st;
     if (tt === 'c') return this.chance(node, i, null, rO, 2);
     if (tt === 'L') {
@@ -988,6 +1005,298 @@
       out.push(u);
     }
     return out;
+  };
+
+  /* ------------------------------------------------------------------ WebAssembly engine (v3-solver, research/v3/solver.md)
+     spec.eng = 'wasm' (CONFIG.v3Wasm in elite.js): the same CFR iterations, best-response and value passes run by
+     sim/wasm/cfr.c (SIMD, single precision; embedded in js/ai/solver_wasm.js) instead of the JS methods above, which stay as
+     the fallback when WebAssembly SIMD is missing. A solver's tree, hands, run-outs and regrets are laid out in one of
+     WZ.max small linear memories when it runs (wUp); if another solver needs the memory first, the regrets and strategy
+     sums are copied back to the node arrays (lossless) and re-loaded later. Node arrays are only filled on demand (wPull).
+     Two things differ from the JS engine by design:
+     - a check-down / all-in leaf before the river uses the pooled equity matrix of the two hand lists (one matrix-vector
+       product instead of one sweep per run-out), so its cost no longer depends on the number of run-outs;
+     - spec.exactRo: on the flop that matrix counts all 1,176 run-outs instead of the 49 sampled ones. */
+  var WZ = { st: 0, on: true, max: 3, mod: null, pool: [], tick: 0, why: '' };
+  var W_STK = 1 << 19, W_HEAP = W_STK + (6 << 20); // (C data + shadow stack below 512 KB; then the engine's own array stack)
+  function b64bytes(s) {
+    var T = {}, A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/', i, n = s.length, o = 0;
+    for (i = 0; i < 64; i++) T[A.charCodeAt(i)] = i;
+    while (n && s[n - 1] === '=') n--;
+    var u = new Uint8Array(n * 3 >> 2);
+    for (i = 0; i < n; i += 4) {
+      var v = T[s.charCodeAt(i)] << 18 | T[s.charCodeAt(i + 1)] << 12 | (i + 2 < n ? T[s.charCodeAt(i + 2)] << 6 : 0) | (i + 3 < n ? T[s.charCodeAt(i + 3)] : 0);
+      u[o++] = v >> 16; if (o < u.length) u[o++] = v >> 8 & 255; if (o < u.length) u[o++] = v & 255;
+    }
+    return u;
+  }
+  function wasmReady() {
+    if (!WZ.on) return false;
+    if (WZ.st) return WZ.st > 0;
+    WZ.st = -1;
+    try {
+      if (typeof WebAssembly === 'undefined') { WZ.why = 'no WebAssembly'; return false; }
+      if (!P.SolverWasm && typeof window === 'undefined' && typeof load === 'function') load('js/ai/solver_wasm.js'); // (jsc scripts)
+      var code = P.SolverWasm || (globalThis.Poker && globalThis.Poker.SolverWasm);
+      if (!code) { WZ.st = 0; return false; } // (not loaded yet: ask again next time)
+      WZ.mod = new WebAssembly.Module(b64bytes(code)); // (throws without SIMD support)
+      WZ.pool.push(new WCtx());
+      WZ.st = 1;
+    } catch (e) { WZ.why = String((e && e.message) || e); }
+    return WZ.st > 0;
+  }
+  function WCtx() {
+    this.mem = new WebAssembly.Memory({ initial: 160 });
+    this.x = new WebAssembly.Instance(WZ.mod, { env: { memory: this.mem } }).exports;
+    this.s = null; this.used = 0; this.top = W_HEAP; this.views();
+  }
+  WCtx.prototype.views = function () { var b = this.mem.buffer; this.F = new Float32Array(b); this.I = new Int32Array(b); this.H = new Int16Array(b); this.U = new Uint8Array(b); };
+  WCtx.prototype.al = function (bytes) { // bump allocation, 16-byte aligned; grows the memory (views are refreshed)
+    var p = this.top, e = p + ((bytes + 15) & ~15), have = this.mem.buffer.byteLength;
+    if (e > have) { this.mem.grow(Math.ceil((e - have) * 1.3 / 65536) + 16); this.views(); }
+    this.top = e; return p;
+  };
+  WCtx.prototype.i16 = function (a) { var p = this.al(a.length * 2 + 8); this.H.set(a, p >> 1); return p; };
+  WCtx.prototype.u8 = function (a) { var p = this.al(a.length + 8); this.U.set(a, p); return p; };
+  WCtx.prototype.i32 = function (a) { var p = this.al(a.length * 4 + 8); this.I.set(a, p >> 2); return p; };
+  WCtx.prototype.f32 = function (a, m) { var L = Math.max(a.length, m || 0), p = this.al(L * 4 + 16); this.F.fill(0, p >> 2, (p >> 2) + L); this.F.set(a, p >> 2); return p; };
+  function wCtx(s) { // the solver's memory: its own if still loaded, else a free one, else the least recently used
+    var c = s.wc, i;
+    if (c && c.s === s) { c.used = ++WZ.tick; return c; }
+    c = null;
+    for (i = 0; i < WZ.pool.length && !c; i++) if (!WZ.pool[i].s) c = WZ.pool[i];
+    if (!c && WZ.pool.length < WZ.max) { try { c = new WCtx(); WZ.pool.push(c); } catch (e) { c = null; } }
+    if (!c) { c = WZ.pool[0]; WZ.pool.forEach(function (q) { if (q.used < c.used) c = q; }); }
+    if (c.s) c.s.wDrop();
+    c.s = null; c.top = W_HEAP; c.used = ++WZ.tick;
+    return c;
+  }
+  /* the exploit lock of a node as a flat record (Solver.locked / locked0): [k1, base, lor, pq, lorp, abF, aw, rm] or null */
+  function lockRec(L, node) {
+    if (node.t !== 'a' || node.p !== L.p) return null;
+    var kind = node.acts[0].kind, k1 = 0, base = 0, lor = 0, r;
+    if (kind === 'check') { r = L.fq ? L.fq[node.st * 10] : null; r = r ? r[0] : null; return r !== null && r !== undefined && r !== 0 ? [2, 0, r, 0, 0, 0, 0, 1] : null; }
+    if (kind !== 'fold') return null;
+    var key = node.st * 10 + Math.min(2, Math.max(1, node.nb)), fx = node.fx, bk = fx < 0.4 ? 0 : fx < 0.7 ? 1 : fx < 1.0 ? 2 : fx < 1.6 ? 3 : 4;
+    r = L.fq && L.fq[key] ? L.fq[key][bk] : null;
+    if (r !== null && r !== undefined) { k1 = 2; lor = r; }
+    else {
+      base = L.shift;
+      if (L.sh) base = L.sh[key] ? Math.max(-0.6, Math.min(0.6, L.sh[key][bk] || 0)) : 0;
+      if (base) k1 = 1;
+    }
+    var pq = L.pq, lorp = 0, abF = 0, aw = 0, rm = 1;
+    if (pq) {
+      lorp = pq[key] ? pq[key][bk] || 0 : 0;
+      var ab = pq.abs && node.nb === 1 ? pq.abs[node.st * 10 + 1] : null;
+      abF = ab ? ab[bk] || 0 : 0; aw = pq.aw > 0 ? pq.aw : 0;
+      if (pq.r !== undefined && pq.r < 1 && node.nb === 1) rm = pq.r;
+    }
+    return k1 || lorp || (abF && aw) || rm < 1 ? [k1, base, lor, pq ? 1 : 0, lorp, abF, aw, rm] : null;
+  }
+  /* load this solver into a wasm memory (no-op when it is there) */
+  Solver.prototype.wUp = function () {
+    var c = wCtx(this), self = this;
+    if (c.s === this) {
+      if (this.wf !== FIXV.n) { this.wf = FIXV.n; eachNode(this.tree.top, function (n) { self.wFix(c, n); }); }
+      if (this.lock && this.lock !== this.wl) this.wLocks(c);
+      c.I[(c.G >> 2) + 6] = this.lock ? 1 : 0;
+      return c;
+    }
+    var H = this.H, spec = this.spec, q, sets = {}, cxs = {}, rootKey = boardKey(spec.board);
+    this.wc = c; c.s = this;
+    // the engine's globals (sim/wasm/cfr.c G): cx, gp, alt, ge, pg, pot, useLock, pd, nd, sd, fl, stk
+    c.G = c.al(12 * 4); var Gi = c.G >> 2; c.x.ginit(c.G);
+    var root = c.cx = cxs[rootKey] = this.wCx(c, spec.board, null), m = root.m;
+    c.w = [this.wVec(c, root, 0, H[0].w), this.wVec(c, root, 1, H[1].w)]; c.io = [c.al(m[0] * 4), c.al(m[1] * 4)]; c.out = [c.al(m[0] * 4), c.al(m[1] * 4)];
+    var g = [root.p, this.gp, 0, 0, 0, 0, 0, 0, 0, 0, 0, W_STK];
+    if (this.gp >= 0) { g[2] = this.wVec(c, root, this.gp, this.alt); if (this.gmix) g[3] = this.wVec(c, root, this.gp, this.gmix.e); }
+    c.I.set(g, Gi); c.F[Gi + 4] = this.gmix ? this.gmix.pg : 0; c.F[Gi + 5] = this.potCommon + spec.bets[0] + spec.bets[1];
+    // which run-out sets need sweeps (k4 leaves, single boards) and which an equity matrix
+    eachNode(this.tree.top, function (n) {
+      if (n.t !== 's' && n.t !== 'L') return;
+      var b = n.board || spec.board, key = boardKey(b), S = sets[key] || (sets[key] = { b: b, eq: false, k4: false, p: 0 });
+      if (n.t === 's' || self.bpl) S.eq = true; else S.k4 = true;
+    });
+    (function lay(n, X) {
+      var f = new Array(27), T, j, kp = 0, A = n.acts ? n.acts.length : 0, pn = X.m[n.p] || 0; for (j = 0; j < 27; j++) f[j] = 0;
+      n.wp = c.al(27 * 4); n.wx = X;
+      if (n.t === 'c') {
+        n.kids.forEach(function (k, z) {
+          var b = (n.board || spec.board).concat([n.cards[z]]), key = boardKey(b), Y = cxs[key] || (cxs[key] = self.wCx(c, b, X));
+          lay(k, Y); c.I[(k.wp >> 2) + 26] = Y.p;
+        });
+      } else if (n.kids) n.kids.forEach(function (k) { lay(k, X); });
+      if (n.kids) kp = c.i32(n.kids.map(function (k) { return k.wp; }));
+      var F = [], pc = n.pc !== undefined ? n.pc : self.potCommon;
+      f[0] = { a: 0, f: 1, s: 2, L: 3, c: 4, g: 5, o: 6 }[n.t]; f[1] = n.p; f[2] = A; f[3] = kp; f[14] = n.t === 'f' ? n.w : 0;
+      if (n.t === 'f' || n.t === 's' || n.t === 'L') { T = pc + n.b[0] + n.b[1]; F = [[9, T], [10, n.s[0] - self.s0[0]], [11, n.s[1] - self.s0[1]]]; }
+      if (n.t === 's' || n.t === 'L') { var R = sets[boardKey(n.board || spec.board)]; if (!R.p) R.p = self.wRunouts(c, R, X); f[6] = R.p; if (n.lf) f[6] = self.wFit(c, R, X, n, T); }
+      if (n.t === 'L') {
+        var E2 = Math.min(n.s[0], n.s[1]), jam = E2 <= CONT.jamSpr * T; F.push([12, jam ? E2 : Math.min(CONT.beta * T, E2)]); f[13] = jam ? 8 : 0;
+        for (q = 0; q < 2; q++) { f[15 + q] = c.al(KL * X.m[q] * 4); f[17 + q] = c.al(KL * X.m[q] * 4); }
+        if (self.bpl) {
+          var tab = n.bpT || (n.bpT = P.BPLeaf.table(self.bpl.stack, streetOf((n.board || spec.board).length), E2 / T)), bk = self.bpl.bk(n.board || spec.board);
+          f[22] = c.f32(tab.D); f[25] = tab.B;
+          for (q = 0; q < 2; q++) f[23 + q] = c.i16(X.ix[q].map(function (h) { return bk[q][h]; }));
+        }
+      }
+      if (n.t === 'c') { f[19] = n.cards.length; f[20] = c.i32(n.cards); F.push([21, n.w]); }
+      if (A) { f[4] = c.al(A * pn * 4); f[5] = c.al(A * pn * 4); }
+      c.I.set(f, n.wp >> 2); F.forEach(function (x) { c.F[(n.wp >> 2) + x[0]] = x[1]; });
+      self.wMove(c, n, true);
+      if (n.fixed) self.wFix(c, n);
+    })(this.tree.top, root);
+    this.wf = FIXV.n; this.wl = null;
+    if (this.lock) this.wLocks(c);
+    c.I[(c.G >> 2) + 6] = this.lock ? 1 : 0;
+    return c;
+  };
+  /* a hand context (C struct Cx): the hands of both players that are live on board b, as indices ix into the solver's lists
+     (in parent-context order; by strength when b is a complete board), with their cards and same-combo links */
+  Solver.prototype.wCx = function (c, b, up) {
+    var H = this.H, X = { b: b, n: [], m: [], ix: [], H: [], p: 0, up: up }, dead = new Uint8Array(52), i, rec, pix = [];
+    b.forEach(function (x) { dead[x] = 1; });
+    var bp = b.length === 5 ? c.u8(Uint8Array.from(b)) : 0;
+    for (i = 0; i < 2; i++) {
+      var Hq = H[i], src = up ? up.ix[i] : null, N = src ? src.length : Hq.n, keep = [], j, h;
+      for (j = 0; j < N; j++) { h = src ? src[j] : j; if (!dead[Hq.c1[h]] && !dead[Hq.c2[h]]) keep.push(j); }
+      if (bp) { // strength order: evaluate in wasm, sort (score, position) as one number
+        var n0 = keep.length, a1 = new Uint8Array(n0), a2 = new Uint8Array(n0), ky = new Float64Array(n0), sv = c.top;
+        for (j = 0; j < n0; j++) { h = src ? src[keep[j]] : keep[j]; a1[j] = Hq.c1[h]; a2[j] = Hq.c2[h]; }
+        var p1 = c.u8(a1), p2 = c.u8(a2), po = c.al(n0 * 4 + 16); c.x.evals(bp, p1, p2, n0, po);
+        for (j = 0; j < n0; j++) ky[j] = c.I[(po >> 2) + j] * 2048 + j;
+        ky.sort(); c.top = sv;
+        var k2 = new Array(n0), rk = new Int32Array(n0); for (j = 0; j < n0; j++) { k2[j] = keep[ky[j] % 2048]; rk[j] = Math.floor(ky[j] / 2048); }
+        keep = k2; (X.rank = X.rank || [])[i] = rk;
+      }
+      var ix = new Int16Array(keep.length); for (j = 0; j < keep.length; j++) ix[j] = src ? src[keep[j]] : keep[j];
+      pix.push(Int16Array.from(keep)); X.ix.push(ix); X.n.push(ix.length); X.m.push((ix.length + 3) & ~3);
+      var h2 = { n: ix.length, combo: new Int16Array(ix.length), c1: new Uint8Array(ix.length), c2: new Uint8Array(ix.length), w: new Float64Array(ix.length), pos: new Int16Array(NC) };
+      h2.pos.fill(-1);
+      for (j = 0; j < ix.length; j++) { h = ix[j]; h2.combo[j] = Hq.combo[h]; h2.c1[j] = Hq.c1[h]; h2.c2[j] = Hq.c2[h]; h2.w[j] = Hq.w[h]; h2.pos[Hq.combo[h]] = j; }
+      X.H.push(h2);
+    }
+    X.same = X.H.map(function (A, q) { var o = X.H[1 - q].pos, s2 = new Int16Array(A.n); for (var x = 0; x < A.n; x++) s2[x] = o[A.combo[x]]; return s2; });
+    rec = [X.n[0], X.n[1], X.m[0], X.m[1], c.i16(X.same[0]), c.i16(X.same[1]), c.u8(X.H[0].c1), c.u8(X.H[1].c1), c.u8(X.H[0].c2), c.u8(X.H[1].c2), 0, c.i16(pix[0]), c.i16(pix[1])];
+    X.p = c.i32(rec);
+    return X;
+  };
+  /* a per-hand array of player q, in context order, padded */
+  Solver.prototype.wVec = function (c, X, q, a) { var ix = X.ix[q], v = new Float32Array(ix.length); for (var j = 0; j < v.length; j++) v[j] = a[ix[j]]; return c.f32(v, X.m[q]); };
+  Solver.prototype.wFix = function (c, n) {
+    if (n.t !== 'a' || !n.fixed) { if (n.t === 'a' && n.wp) c.I[(n.wp >> 2) + 8] = 0; return; }
+    var ix = n.wx.ix[n.p], m = n.wx.m[n.p], A = n.acts.length, p = c.al(A * m * 4) >> 2;
+    c.F.fill(0, p, p + A * m);
+    for (var h = 0; h < ix.length; h++) for (var a = 0; a < A; a++) c.F[p + a * m + h] = n.fixed[ix[h] * A + a];
+    c.I[(n.wp >> 2) + 8] = p << 2;
+  };
+  Solver.prototype.wLocks = function (c) {
+    var L = this.lock, self = this; this.wl = L;
+    eachNode(this.tree.root, function (n) {
+      if (n.wx.wl !== L) { n.wx.wl = L; c.I[(n.wx.p >> 2) + 10] = self.wVec(c, n.wx, L.p, L.weak); }
+      var r = lockRec(L, n), p = 0;
+      if (r) { p = c.al(32); c.F.set(r, p >> 2); c.I[p >> 2] = r[0]; c.I[(p >> 2) + 3] = r[3]; }
+      c.I[(n.wp >> 2) + 7] = p;
+    });
+  };
+  /* leaf 'fit' in the wasm engine (v3-postflop): the betting correction is one number per hand pair, so it is added to a copy
+     of the run-out set's equity matrix (one copy per stack-to-pot ratio, in 3% steps); the engine itself is unchanged */
+  Solver.prototype.wFit = function (c, S, X, n, T) {
+    var b = S.b, F = FIT[streetOf(b.length)], q = Math.round(Math.log(Math.max(1e-3, Math.min(n.s[0], n.s[1]) / T)) / 0.03), by = S.fit || (S.fit = {});
+    if (by[q]) return by[q];
+    var ff = fitFeats(b, F.xk), D = fitTable(F, Math.exp(q * 0.03)), K = F.xk.length, N = 2 * K, A = X.H[0], B = X.H[1], m1 = X.m[1], h, o, k, a, u, s, z, G = new Float64Array(N);
+    var R = S.p >> 2, E = c.I[R + 3] >> 2, M = c.I[R + 4] >> 2, cnt = c.F[R + 5], E2 = c.al(m1 * A.n * 4), e2 = E2 >> 2, V = c.F;
+    for (h = 0; h < A.n; h++) {
+      k = A.combo[h]; a = ff.lo[k]; u = ff.w[k]; s = ff.sd[k];
+      for (z = 0; z < N; z++) G[z] = u * (D[a * N + z] + s * D[(a + K) * N + z]) + (1 - u) * (D[(a + 1) * N + z] + s * D[(a + 1 + K) * N + z]);
+      for (o = 0; o < m1; o++) V[e2 + h * m1 + o] = 0;
+      for (o = 0; o < B.n; o++) {
+        if (A.c1[h] === B.c1[o] || A.c1[h] === B.c2[o] || A.c2[h] === B.c1[o] || A.c2[h] === B.c2[o]) continue;
+        k = B.combo[o]; a = ff.lo[k]; u = ff.w[k]; s = ff.sd[k]; z = h * m1 + o;
+        V[e2 + z] = V[E + z] + (M ? V[M + z] : cnt) * (u * (G[a] + s * G[a + K]) + (1 - u) * (G[a + 1] + s * G[a + 1 + K]));
+      }
+    }
+    var p = c.i32([c.I[R], c.I[R + 1], c.I[R + 2], E2, c.I[R + 4], 0]); c.F[(p >> 2) + 5] = cnt;
+    return (by[q] = p);
+  };
+  /* one run-out set in wasm memory (hands = context X) -> address of its Ro record */
+  Solver.prototype.wRunouts = function (c, S, X) {
+    var H = X.H, spec = this.spec, b = S.b, one = b.length === 5, isRoot = !X.up, ro = null, E = 0, M = 0, cnt = 0, pl = [0, 0], n = 0, z, k, i, j, q;
+    if (one) { // both lists are in strength order: only the rank-group boundaries are needed
+      n = 1;
+      for (i = 0; i < 2; i++) {
+        var ar = X.rank[i], br = X.rank[1 - i], gs = [], lt = [], le = []; j = 0; q = 0;
+        while (q < ar.length) { var r = ar[q]; gs.push(q); while (q < ar.length && ar[q] === r) q++; while (j < br.length && br[j] < r) j++; lt.push(j); while (j < br.length && br[j] === r) j++; le.push(j); }
+        gs.push(ar.length);
+        pl[i] = c.i32([ar.length, br.length, lt.length, 0, 0, 0, 0, 0, 0, 0, c.i32(gs), c.i32(lt), c.i32(le), 0, 0]);
+      }
+    } else if (S.k4) {
+      ro = isRoot ? this.ro : buildRunouts(b, H, 49, null); // (the root context lists the hands in the solver's own order)
+      ensurePol(ro, H);
+      n = ro.list.length;
+      for (i = 0; i < 2; i++) {
+        var recs = [];
+        for (k = 0; k < n; k++) {
+          var R0 = ro.list[k], P0 = planOf(R0, i, 1 - i, H[i], H[1 - i], X.same[i]);
+          recs.push(P0.na, P0.nb, P0.ng, c.i16(P0.ah), c.i16(P0.bh), c.u8(P0.ac1), c.u8(P0.ac2), c.u8(P0.bc1), c.u8(P0.bc2), c.i16(P0.smB), c.i32(P0.gs), c.i32(P0.lt), c.i32(P0.le), c.f32(R0.polS[i]), c.f32(R0.polS[1 - i]));
+        }
+        pl[i] = c.i32(recs);
+      }
+    }
+    if (S.eq && !one) {
+      var bds = [], dead = new Uint8Array(52), deck = [], x, y; b.forEach(function (q) { dead[q] = 1; }); for (x = 0; x < 52; x++) if (!dead[x]) deck.push(x);
+      if (b.length === 4) { deck.forEach(function (r) { bds.push(b.concat([r])); }); cnt = deck.length - 4; }
+      else if (spec.exactRo) { for (x = 0; x < deck.length; x++) for (y = 0; y < x; y++) bds.push(b.concat([deck[y], deck[x]])); cnt = (deck.length - 4) * (deck.length - 5) / 2; }
+      else (ro || this.ro).list.forEach(function (r) { bds.push(r.cards); });
+      var flat = new Uint8Array(bds.length * 5); for (k = 0; k < bds.length; k++) for (z = 0; z < 5; z++) flat[k * 5 + z] = bds[k][z];
+      var sz = X.m[1] * X.n[0] * 4, bp = c.u8(flat); E = c.al(sz); if (!cnt) M = c.al(sz);
+      var save = c.top, tmp = c.al(32 * (X.n[0] + X.n[1]) + 4 * X.n[0] * (X.n[1] + 12) + 512);
+      c.x.setcx(X.p); c.x.eqmat(bp, bds.length, E, M, tmp); c.x.setcx(c.cx.p); c.top = save;
+    }
+    var p = c.i32([n, pl[0], pl[1], E, M, 0]); c.F[(p >> 2) + 5] = cnt;
+    return p;
+  };
+  /* node arrays <-> wasm ([h][a] <-> [a][h]) */
+  function wCopy(c, js, p, ix, m, A, up) {
+    var F = c.F, o = p >> 2, h, a, n = ix.length;
+    if (up) { F.fill(0, o, o + A * m); if (js) for (a = 0; a < A; a++) for (h = 0; h < n; h++) F[o + a * m + h] = js[ix[h] * A + a]; return; }
+    for (a = 0; a < A; a++) for (h = 0; h < n; h++) js[ix[h] * A + a] = F[o + a * m + h];
+  }
+  Solver.prototype.wMove = function (c, n, up) {
+    var H = this.H, q, w = n.wp >> 2, X = n.wx;
+    if (n.t === 'L') {
+      if (!up && !n.lreg) { n.lreg = [0, 1].map(function (x) { return new Float32Array(H[x].n * KL); }); n.lsum = [0, 1].map(function (x) { return new Float32Array(H[x].n * KL); }); }
+      for (q = 0; q < 2; q++) { wCopy(c, n.lreg && n.lreg[q], c.I[w + 15 + q], X.ix[q], X.m[q], KL, up); wCopy(c, n.lsum && n.lsum[q], c.I[w + 17 + q], X.ix[q], X.m[q], KL, up); }
+    } else if (n.t === 'a' || n.t === 'g') {
+      var A = n.acts.length, nn = H[n.p].n;
+      if (!up && !n.reg) { n.reg = new Float32Array(nn * A); n.sum = new Float32Array(nn * A); }
+      wCopy(c, n.reg, c.I[w + 4], X.ix[n.p], X.m[n.p], A, up); wCopy(c, n.sum, c.I[w + 5], X.ix[n.p], X.m[n.p], A, up);
+    }
+  };
+  Solver.prototype.wPull = function (n) {
+    var c = this.wc;
+    if (c && c.s === this) this.wMove(c, n, false);
+    else if (n.t === 'L' ? !n.lreg : !n.reg) { this.wUp(); this.wMove(this.wc, n, false); }
+  };
+  /* leave the wasm memory: every regret / strategy sum goes back to the node arrays */
+  Solver.prototype.wDrop = function () {
+    var c = this.wc, self = this;
+    if (!c || c.s !== this) return;
+    if (this.t > 0) eachNode(this.tree.top, function (n) { self.wMove(c, n, false); });
+    c.s = null; this.wc = null;
+  };
+  Solver.prototype.wIter = function () {
+    var c = this.wc, t = this.t, X = this.alg, G = c.G >> 2, ta = Math.pow(t, X.a), top = this.tree.top.wp;
+    c.F[G + 7] = ta / (ta + 1); c.F[G + 8] = 0.5; c.F[G + 9] = Math.pow(t / (t + 1), X.g); c.I[G + 10] = X.fl ? 1 : 0; c.x.setcx(c.cx.p);
+    c.x.run(top, 0, c.w[0], c.w[1], c.out[0], 0); c.x.run(top, 1, c.w[1], c.w[0], c.out[1], 0);
+  };
+  Solver.prototype.wCall = function (node, i, rO, mode) {
+    var c = this.wUp(), o = 1 - i, X = node.wx, io = c.io[o] >> 2, ou = c.out[i] >> 2, xo = X.ix[o], xi = X.ix[i], k, r = new Float64Array(this.H[i].n);
+    for (k = 0; k < X.m[o]; k++) c.F[io + k] = k < xo.length ? rO[xo[k]] : 0;
+    c.x.setcx(X.p); c.x.run(node.wp, i, 0, c.io[o], c.out[i], mode);
+    for (k = 0; k < xi.length; k++) r[xi[k]] = c.F[ou + k];
+    return r;
   };
 
   /* Browser only (js/ai/compute.js): P.Solver.provider(spec, three) may return a solve computed elsewhere (a Web Worker or
@@ -1648,6 +1957,6 @@
   }
 
   P.Solver = { solve: solve, Solver: Solver, regMatch: regMatch, SIZES: SIZES, CONT: CONT, JAM_MAX: JAM_MAX, buildTree: buildTree, buildRunouts: buildRunouts, eachNode: eachNode, search: search, FIT: FIT,
-    solve3: solve3, Solver3: Solver3, SIZES3: SIZES3, CONT3: CONT3, buildTree3: buildTree3,
+    wasmReady: wasmReady, WASM: WZ, solve3: solve3, Solver3: Solver3, SIZES3: SIZES3, CONT3: CONT3, buildTree3: buildTree3,
     SolverN: SolverN, buildTreeN: buildTreeN };
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));

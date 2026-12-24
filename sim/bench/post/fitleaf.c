@@ -43,13 +43,13 @@ static int phi(float m, float m2, int *id, float *w) { int i[2]; float u[2]; int
 static double sse[NS + 1][2], sst[NS + 1], sw[NS + 1];
 static void pass(const char *fn, int test) {
   FILE *f = fopen(fn, "rb"); if (!f) { fprintf(stderr, "no %s\n", fn); return; } int hd[8];
-  while (fread(hd, 4, 8, f) == 8) {
+  while (fread(hd, 4, 8, f) == 8 && hd[0] == 0x4c454146) {
     int n[2] = {hd[2], hd[3]}, bd[5]; fread(bd, 4, 5, f); static float w[2][500], f1[2][500], f2[2][500], r[2][500], v[2][500], e[2][500]; static int cb[2][500];
     for (int p = 0; p < 2; p++) { fread(cb[p], 4, n[p], f); fread(w[p], 4, n[p], f); fread(f1[p], 4, n[p], f); fread(f2[p], 4, n[p], f); }
     feats(bd, hd[1]); for (int p = 0; p < 2; p++) for (int h = 0; h < n[p]; h++) { f1[p][h] = g1[cb[p][h]]; f2[p][h] = g2[cb[p][h]]; }
     double W0[2] = {0}; for (int p = 0; p < 2; p++) for (int h = 0; h < n[p]; h++) W0[p] += w[p][h];
     for (int l = 0; l < hd[4]; l++) {
-      float h2[3]; fread(h2, 4, 3, f); for (int p = 0; p < 2; p++) { fread(r[p], 4, n[p], f); fread(v[p], 4, n[p], f); fread(e[p], 4, n[p], f); }
+      float h2[3]; if (fread(h2, 4, 3, f) != 3) { fclose(f); return; } int sh = 0; for (int p = 0; p < 2; p++) sh |= fread(r[p], 4, n[p], f) != n[p] || fread(v[p], 4, n[p], f) != n[p] || fread(e[p], 4, n[p], f) != n[p]; if (sh) { fclose(f); return; } /* a file still being written */
       float spr = h2[1] / h2[0], ls[NS]; for (int k = 0; k < NS; k++) ls[k] = logf(SK[k]); int si[2]; float su[2]; int ns = hats(logf(spr), ls, NS, si, su); double R[2] = {0}, F[2][NF] = {{0}};
       for (int p = 0; p < 2; p++) for (int h = 0; h < n[p]; h++) { R[p] += r[p][h]; int id[4]; float u[4]; int c = phi(f1[p][h], f2[p][h], id, u); for (int q = 0; q < c; q++) F[p][id[q]] += r[p][h] * u[q]; }
       if (R[0] < 1e-6 || R[1] < 1e-6) continue; for (int p = 0; p < 2; p++) for (int a = 0; a < NF; a++) F[p][a] /= R[p];
