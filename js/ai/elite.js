@@ -1029,12 +1029,15 @@
                   against a 10% pot bet it raised to 30% pot, which made tiny bets nearly free. Measured on direct solves (value guaranteed
                   against a richer tree): river +0.06 / +0.10% of the pot (out of / in position), turn facing 10% bets +0.5%.
        jamBet     {street: x}: first bet all-in only when the stack is at most x pots (null = the raise limit, 12 pots; 4 deep heads-up).
-                  Off: measured as neutral on the flop, so it is there to merge with a flop leaf fix.
+                  Elite's own decisions only (an opponent's jam stays in the solves that read it), heads-up, 3-way and n-way. On for the
+                  flop: value-neutral in direct solves (-0.08 +- 0.40, -0.34 +- 0.55% of the pot), a rich reference jams there 0.1% of the
+                  time, and nearly every Claude match report named 3-4x pot flop jams as the oddest thing Elite did.
        sizeMenu   {street: {o: [...], x: [...]}}: root bet sizes of Elite's own first bet when it is first to act / checked to; a street or
                   position left out keeps the tree's sizes. null (off): nothing tried on any street was clearly better. The closest was
                   { 3: { o: [0.2, 0.4, 0.75, 1.25, 2.0] } } (small river blocks and 2x overbets): +0.014 +- 0.013% of the pot on 70 fresh
                   spots at equal iterations, -0.006 +- 0.015 at equal time. */
-  CONFIG.raisePot = 0.6; CONFIG.jamBet = null; CONFIG.sizeMenu = null;
+  CONFIG.raisePot = 0.6; CONFIG.jamBet = { 1: 2.5 }; CONFIG.jamBetMw = 1.5; // (3+ players: the check-down leaf overrates jams, so tighter)
+  CONFIG.sizeMenu = null;
   CONFIG.v3TurnBet = [0.75]; CONFIG.v3TurnRaises = 2; CONFIG.v3TurnCards = 0; CONFIG.v3TurnIters = [100, 60];
   CONFIG.v3TurnNodes = [2000, 1000]; CONFIG.v3TurnMin = 45; CONFIG.v3TurnSPR = 25;
   /* ------------------------------------------------------------------ overnight ov-multi: n-way postflop solves
@@ -1050,7 +1053,7 @@
        resid    residual buckets per hand list; runouts: flop samples (min 49); rivers (by live players): river cards on the turn
        msMul    browser budget = CONFIG.msBudget x msMul x trialScale (as decide3)
        iterCap  det-mode caps per street (x iterMul by live players); minIters: fewer -> fallback */
-  CONFIG.mwnOn = false;
+  CONFIG.mwnOn = true; // (v3: neutral to slightly positive in 4,500 deals; on because the crude rule it replaces jams top pair for twice the pot 4-way)
   CONFIG.mwnAll3 = false; // (experiment) every 3-way pot through decideN instead of decide3 / Solver3
   CONFIG.mwnCapMul = 1;   // (bench experiment) multiplier on decideN's det-mode iteration caps
   /* overnight ov-multi, preflop limped pots: facing open-limpers (treated as dead money, see pfHistory) Elite never
@@ -1613,12 +1616,13 @@
     if (spec.v3n && spec.msBudget && sol && !sol.empty && sol.t < Math.min(CONFIG.v3TurnMin, spec.iters)) v3Cap[obs ? 1 : 0] = Math.min(v3Cap[obs ? 1 : 0], spec.v3n * Math.max(1, sol.t) / CONFIG.v3TurnMin);
     return sol;
   }
-  function sizeMenus(spec) { // v3-sizing: CONFIG.raisePot / jamBet
+  function sizeMenus(spec) { // v3-sizing: CONFIG.raisePot
     var Z = P.Solver.SIZES, RP = CONFIG.raisePot, st = spec.board.length - 2, by = spec.sizesBy || {}, o = {}, k, b;
     if (RP) { for (k = 1; k <= 3; k++) { b = by[k] || Z[k]; o[k] = { bet: b.bet, raise: b.raise, raiseP: [].concat(RP) }; } spec.sizesBy = o; }
-    if (CONFIG.jamBet && CONFIG.jamBet[st] !== undefined) spec.jamBet = +CONFIG.jamBet[st];
   }
+  function jamLimit(spec, multi) { var j = CONFIG.jamBet && CONFIG.jamBet[spec.board.length - 2]; if (j !== undefined && j !== null) spec.jamBet = multi ? Math.min(+j, CONFIG.jamBetMw) : +j; }
   function ownMenu(spec, game, actor) { // v3-sizing: CONFIG.sizeMenu, the root of Elite's own first bet only
+    if (actor === game.seat) jamLimit(spec);
     var st = spec.board.length - 2, M = CONFIG.sizeMenu && CONFIG.sizeMenu[st], m = M && actor === game.seat && spec.bets[0] === spec.bets[1] && M[spec.toAct === 1 ? 'x' : 'o'];
     if (m) spec.rootSizes = { bet: m, raise: P.Solver.SIZES[st].raise };
   }
@@ -3097,6 +3101,7 @@
       maxHands: SEARCH.threeHands, resid: SEARCH.threeResid, leaf: SEARCH.threeLeaf === 'k4' && (h.street !== 1 || eff >= SEARCH.k4FlopMinBB * st.bb) ? 'k4' : 'eq', flopRunouts: SEARCH.threeRunouts, rivers: SEARCH.threeRivers, bb: st.bb,
       iters: bd.iters, msBudget: bd.ms, rng: new P.RNG((game.botSeed ^ (h.id * 2654435761) ^ (h.actions.length * 193)) >>> 0) };
     if (P.EliteDiag) { P.EliteDiag.kind = 'decide3'; P.EliteDiag.combo = combo; }
+    jamLimit(spec, true);
     spec.util = icmUtil(st, order, order.map(function (s) { return st.seats[s].stack + h.p[s].bet; }), pot0) || undefined; // (v3-icm)
     var sol = P.Solver.solve3(spec), cur = sol.tree.cur;
     if (!cur || cur.p !== me) { tag('post:fallback:3way-offpath'); return null; }
@@ -3173,6 +3178,7 @@
       maxHands: M.hands[n] || 30, resid: M.resid, flopRunouts: M.runouts, rivers: M.rivers[n] || 8, maxRaises: M.maxRaises[n] || 1, jamRaise: !!M.jamRaise[n], maxRunouts: M.maxRunouts[n] || 12, bb: st.bb,
       iters: bd.iters, msBudget: bd.ms, rng: new P.RNG((game.botSeed ^ (h.id * 2654435761) ^ (h.actions.length * 193)) >>> 0) };
     if (P.EliteDiag) { P.EliteDiag.kind = 'decideN'; P.EliteDiag.combo = combo; }
+    jamLimit(spec, true);
     var sol = P.Solver.solve3(spec), cur = sol.tree.cur;
     if (!cur || cur.p !== me) { tag('post:fallback:nway-offpath'); return null; }
     var probs = sol.curProbs(combo);
