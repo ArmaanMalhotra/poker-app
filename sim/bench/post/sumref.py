@@ -10,9 +10,9 @@ by = kw.get('by')
 N, G = [], {}
 for f in fs:
     for l in open(f):
-        if l[:2] == 'N {':
+        if l[:3] == 'N {':
             N.append(json.loads(l[2:]))
-        elif l[:2] == 'G {':
+        elif l[:3] == 'G {':
             r = json.loads(l[2:])
             G[(r['id'], r['cand'], r['p'])] = r['gLoss']
 

@@ -34,7 +34,7 @@ var SC = {
 var PRE = { 1: ['', ''], 2: ['x,x', 'x,b0,c'], 3: ['x,b0,c|x,b0,c', 'x,b0,c|x,x', 'x,x|x,b0,c'] }; // lines that lead to the target street
 var LINES = A.lines ? A.lines.split(';') : ['x,b0,r0', 'x,b1', 'b0'];
 function setCfg(list) { var undo = []; list.forEach(function (kv) { var ks = kv[0].split('.'), o = CF; for (var i = 0; i < ks.length - 1; i++) o = o[ks[i]]; var k = ks[ks.length - 1]; undo.push([o, k, o[k]]); o[k] = kv[1]; }); return function () { undo.reverse().forEach(function (u) { u[0][u[1]] = u[2]; }); }; }
-var VARS = (A.vars || 'base').split('|').map(function (v) { var i = v.indexOf(':'), nm = i < 0 ? v : v.slice(0, i), l = i < 0 ? [] : v.slice(i + 1).split(',').map(function (kv) { var q = kv.split('~'), x = q[1]; try { x = JSON.parse(x); } catch (e) { } return [q[0], x]; }); return { name: nm, cfg: l }; });
+var VARS = (A.vars || 'base').split('|').map(function (v) { var i = v.indexOf(':'), nm = i < 0 ? v : v.slice(0, i), l = i < 0 ? [] : v.slice(i + 1).split(',').map(function (kv) { var q = kv.split('~'), x = String(q[1]).replace(/;/g, ','); try { x = JSON.parse(x); } catch (e) { } return [q[0], x]; }); return { name: nm, cfg: l }; });
 function newHand(sc, boardStr, depth) {
   var tiers = []; for (var i = 0; i < NP; i++) tiers.push('elite');
   var g = new P.Game({ mode: 'sim', seed: 12345, humanSeat: -1, tiers: tiers, trialScale: 1, sb: 25, bb: 50, ante: 0, startStack: depth * 50 });

@@ -531,8 +531,24 @@
                 heads-up tables (bpGate) keeps priority. false = as before.
      fitTurn    the same for turn solves (instead of k4), with its own table
      fitMaxBB   the table was trained on 14-38bb hands
+     fitDepth   (wasm engine only) 1 = those flop solves also play the turn: betting on fitTurnCards sampled turn cards (sizes
+                fitTurnBet x pot and all-in, fitTurnRaises raises) with the turn's fitted leaf at the end of the turn; 2 = the
+                river too (fitRiverCards per turn); 0 = the fitted leaf at the end of the flop. fitIters = iteration caps
+                (decision, observation), fitHands = hands per side (0 = CONFIG.maxHands)
      bpBigTable bench only: the 20bb heads-up blueprint leaves also in heads-up pots of bigger tables */
   SEARCH.fitFlop = true; SEARCH.fitTurn = true; SEARCH.fitMaxBB = 45; SEARCH.bpBigTable = false;
+  SEARCH.fitDepth = 1; SEARCH.fitTurnCards = 12; SEARCH.fitRiverCards = 8; SEARCH.fitTurnBet = [0.75]; SEARCH.fitTurnRaises = 2; SEARCH.fitIters = [60, 40]; SEARCH.fitHands = 200;
+  function fitDeep(spec, obs) { // (called by v3Spec: the engine is wasm)
+    var d = +SEARCH.fitDepth, by = {}, k, L = { bet: [].concat(SEARCH.fitTurnBet), raise: P.Solver.SIZES[2].raise };
+    if (!d || spec.leaf !== 'fit' || spec.board.length !== 3) return;
+    for (k in spec.sizesBy || {}) by[k] = spec.sizesBy[k];
+    by[2] = L; by[3] = L; spec.sizesBy = by; spec.mrBy = { 2: +SEARCH.fitTurnRaises, 3: +SEARCH.fitTurnRaises };
+    if (spec.msBudget) spec.msBudget *= SEARCH.msMul; // (the same wall time as a k4 solve)
+    spec.depth = d; spec.chanceN = { 2: +SEARCH.fitTurnCards, 3: +SEARCH.fitRiverCards };
+    if (d > 1 || !P.Solver.FIT[2]) spec.leaf = 'eq';
+    if (SEARCH.fitHands > 0) { spec.maxHands = +SEARCH.fitHands; spec.resid = Math.round(spec.maxHands / 10); }
+    spec.iters = Math.max(1, Math.round(SEARCH.fitIters[obs ? 1 : 0] * (spec.iters / SEARCH.iterCap[obs ? 'obs' : 'decide'][1])));
+  }
   function fitOn(game, street) {
     if (!(street === 1 ? SEARCH.fitFlop : street === 2 ? SEARCH.fitTurn : false) || !(P.Solver.FIT && P.Solver.FIT[street])) return false;
     var st = game && game.state, h = st && st.hand, two = h && h.startStacks && hu(h);
@@ -1055,6 +1071,7 @@
   function v3Spec(spec, obs) { // (v3-solver: engine and depth of a heads-up solve; after the leaf and tree options are set)
     if (!v3Engine()) return;
     spec.eng = 'wasm'; spec.alg = CONFIG.v3Alg || 'dcfr'; spec.exactRo = !!CONFIG.v3ExactRo;
+    fitDeep(spec, obs); // (v3-postflop)
     if (CONFIG.v3Turn && spec.board.length === 4) {
       spec.depth = 1; spec.leaf = 'eq';
       var by = {}, k; for (k in spec.sizesBy || {}) by[k] = spec.sizesBy[k];
