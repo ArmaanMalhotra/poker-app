@@ -73,7 +73,24 @@ position and 1.79 -> 0.53 in position; facing a bet 0.94 -> 0.17.
 **River.** Six times the iterations changes nothing. What loss remains is not a convergence problem.
 
 ## Evidence at the table
-@DUP@
+Paired deals, 6-max 20bb, `v3Post` on minus off, bb/100 with 95% CI. **None is significant, and 500 deals cannot show an effect
+of the size expected.** The switch is on because of the direct measurements above, not because of these.
+
+| Opponent | Deals | On minus off |
+|---|---|---|
+| Elite before v3 (`elite-ref`) | 100 | -2.9 +- 12.9 (run with `fitTurn` still on) |
+| Advanced | 200 | -2.2 +- 9.4 |
+| Human style `h:low` | 100 | +1.1 +- 11.9 |
+| Beginner | 100 | +5.9 +- 13.8 |
+
+Not finished: the best-response check (LBR, heads-up 30bb) and new Elite against itself. How Elite defends flops has changed,
+so LBR should be run before release: `dup.js opp=lbr:fcpa n=2 depth=30`, `tgtconf=v3Post:true` against `v3Post:false`.
+
+Cost: Elite's average time per decision rose from about 40-50 ms to 75-95 ms on the loaded test machine at half the usual iteration caps
+(slowest decision about 2 s, against about 1.2-1.7 s).
+
+Tests: `sim/partest.sh` passes, tier hash `99d31d41`, except `coach` (`river-air-call-pot`: cost 2.36bb, the test wants at least 3).
+That failure is identical with `v3Post` off and is already present in v3-solver's commit dc2b2f4; it came in with that merge.
 
 ## Against published numbers
 Published 20bb BTN vs BB charts (Poker Academy) c-bet about 90%, nearly always small. The reference c-bets about 62% from
@@ -86,4 +103,5 @@ charts do (36% at the root, against about 2% published at 40bb), so root frequen
 2. Monotone flops (raiser still jams 12%, reference 0%) and 20bb 3-bet pots (above).
 3. Elite still checks back a bit too often (45% against 38%), most on paired and low connected flops.
 4. Compare the ranges that reach the flop with published ones. That is the largest unexplained gap with theory.
-5. Think time was measured only on a loaded machine (about 14 ms per iteration, 60 iterations at most). Not measured in a browser.
+5. Measure think time in a real browser. It has only been measured in jsc on a loaded machine.
+6. A larger paired match and the LBR check above.
