@@ -931,6 +931,7 @@
         b.push(floorU(w, CONFIG.uniformFloor));
       }
       S.hand.b = b;
+      if (rmOn()) S.hand.b0 = b.map(function (x) { return x ? Float32Array.from(x) : null; }); // (v3-exploit: flop ranges for the end-of-hand update)
     }
     return S.hand;
   }
@@ -1205,6 +1206,45 @@
     if (AT && k > 0) { out.abs = {}; for (str = h.street; str <= 3; str++) if (AT[str]) out.abs[str * 10 + 1] = AT[str]; out.aw = Math.round(k * 1e4) / 1e4; any = true; }
     if (POP.rm !== undefined && POP.rm < 1 && (POP.sets === 'all' || POP.sets === 'flop' ? true : h.street > 1)) { out.r = Math.round((1 - k * (1 - POP.rm)) * 1e4) / 1e4; any = true; }
     return any ? out : null;
+  }
+  /* ---- v3-exploit (research/v3/exploit.md): response model + data-biased response (P.RespModel in opponentModel.js). A model of how
+     each opponent plays by absolute hand strength, learned from public actions and showdowns, replaces the HUD layer postflop:
+       use     the decision solve: the opponent plays the model with probability p, a free best response otherwise (replaces foldShift)
+       lik     beliefs: likelihood of an opponent's action = (1 - c) equilibrium + c model (replaces the HUD-tracker blend)
+       gad     safe gadget: weight of the model as the bettor's entering decision (x the same confidence)
+       pmax    cap of p. noq (bench only): ignore the model-vs-equilibrium posterior q
+     Bench: tgtconf=rmBench:on=1/pmax=0.5 */
+  var RMC = CONFIG.rm = { on: false, use: true, lik: true, gad: 1, pmax: 0.5, likMax: 0.7, noq: false, n0: 15, nohud: true };
+  function rmCfg() {
+    var s = CONFIG.rmBench; if (!s) return RMC;
+    if (rmCfg.s === s) return rmCfg.o;
+    var o = {}, k; for (k in RMC) o[k] = RMC[k];
+    String(s).split('/').forEach(function (kv) { var p = kv.split('='), v = p[1]; o[p[0]] = v === 'true' ? true : v === 'false' ? false : +v; });
+    rmCfg.s = s; rmCfg.o = o; return o;
+  }
+  function rmOn() { return !!P.RespModel && !CONFIG.noExploit && !!rmCfg().on; }
+  /* public betting context of `seat` on the current street: 0 has the initiative, 1 can stab after a check, 2 leads */
+  function rmCtx(h, seat, chk) { var i = -1, nx = -1; h.actions.forEach(function (a) { if (a.type === 'deal') { if (nx >= 0) i = nx; nx = -1; } else if (a.seat >= 0 && (a.type === 'bet' || a.type === 'raise')) nx = a.seat; }); return i === seat ? 0 : chk ? 1 : 2; }
+  function rmLock(game, opp, oppIP) {
+    var pr = prof(game.world(), opp), h = game.state.hand;
+    var rm = P.RespModel.get(pr), L = P.RespModel.lockFor(rm, h.street, rmCtx(h, opp, oppIP), rmCfg(), pr.rmAdj || null);
+    if (h.street === 2) L.nx = P.RespModel.lockFor(rm, 3, oppIP ? 1 : 2, rmCfg(), pr.rmAdj || null); // turn solves that play the river out (v3Turn)
+    return L;
+  }
+  /* before an opponent's heads-up postflop action: the model's per-combo likelihood of it and the live model-vs-equilibrium score */
+  function rmPre(game, sol, action, L, h, actor) {
+    var RM = P.RespModel, pr = prof(game.world(), actor), rm = RM.get(pr), nb = 0, chk = false, k, x;
+    for (k = h.actions.length - 1; k >= 0 && h.actions[k].type !== 'deal'; k--) { if (h.actions[k].type === 'bet' || h.actions[k].type === 'raise') nb++; if (h.actions[k].type === 'check') chk = true; }
+    if (L.toCall > 0 !== nb > 0) return null;
+    var cat = action.type === 'fold' ? 0 : action.type === 'raise' || action.type === 'bet' ? 2 : 1;
+    var sp = { st: h.street, nb: nb, cx: rmCtx(h, actor, chk), fx: L.toCall > 0 ? L.toCall / Math.max(1, L.pot - L.toCall) : 0, canRaise: L.canRaise };
+    var cv = RM.catCurve(rm, sp, cat, pr.rmAdj || null), str = P.Equity.comboStrengths(h.board).str, w = handBeliefs(game).b[actor], l = new Float32Array(NC), pm = 0, tw = 0, pe = 0, te = 0;
+    if (!w) return null;
+    for (k = 0; k < NC; k++) { l[k] = cv[RM.bin(str[k])]; if (w[k] > 0) { pm += w[k] * l[k]; tw += w[k]; } }
+    var rr = sol.rootRangeStrategy(), Hh = rr.H;
+    for (x = 0; x < Hh.n; x++) { te += Hh.w[x]; for (k = 0; k < rr.A; k++) { var kd = rr.acts[k].kind; if ((kd === 'fold' ? 0 : kd === 'check' || kd === 'call' ? 1 : 2) === cat) pe += Hh.w[x] * rr.st[x * rr.A + k]; } }
+    var LK = RM.lockFor(rm, h.street, sp.cx, rmCfg(), pr.rmAdj || null), c = nb === 0 ? LK.pB : nb === 1 ? LK.p1 : LK.p2, C2 = rmCfg();
+    return { l: l, c: Math.min(C2.likMax, c * C2.likMax / Math.max(0.01, C2.pmax)), pc: c, pm: tw > 0 ? pm / tw : 0.5, pe: te > 0 ? pe / te : 0.5, facing: nb > 0, rm: rm, agg: cat === 2, sw: pe > 0 && pm > 0 };
   }
   function p3on() { return P3.on && !CONFIG.noExploit && !!P.OppModel; }
   function p2on() { return P2.on && !CONFIG.noExploit && !!P.OppModel; }
@@ -1694,6 +1734,8 @@
     if (lockFor && (!p2on() || P2.legacy)) spec.lock = { player: 1 - me, shift: foldShift(game.world(), lockFor, opp) }; // (p2.legacy: keep the global fold shift)
     var x3 = x2 && x2.p3;
     if (lockFor && x3 && x3.fq && spec.lock) spec.lock.fq = x3.fq;
+    var rml = lockFor && rmOn() && rmCfg().use ? rmLock(game, opp, me === 0) : null; // (v3-exploit) response-model lock instead of the global fold shift
+    if (rml) spec.lock = { player: 1 - me, shift: 0, mdl: rml };
     var pq = lockFor ? popPlan(game, opp) : null; // (ov-pop H4-lite: population fold offsets vs the human seat)
     if (pq) { spec.lock = spec.lock || { player: 1 - me, shift: 0 }; spec.lock.pq = pq; if (P.EliteDiag) P.EliteDiag.pop = (P.EliteDiag.pop || 0) + 1; } // Phase 3 per-spot fold-frequency targets (other nodes: the global shift)
     trimExcess(spec);
@@ -1723,6 +1765,7 @@
       spec.gadget = { p: 1 - me, alt: alt };
       if (xp && xp.pg > 0 && xp.e) { spec.gadget.pg = xp.pg; spec.gadget.e = xp.e; } // Phase 2 confidence-weighted gadget
       else if (x3 && x3.pg > 0 && x3.e) { spec.gadget.pg = x3.pg; spec.gadget.e = x3.e; } // (Phase 3: the same gadget)
+      else if (sf.rmE && lockFor && rmOn()) { spec.gadget.pg = sf.rmP; spec.gadget.e = sf.rmE; } // (v3-exploit)
       else if (CONFIG.bbTurnPg > 0 && sf.ltT && h.street === 2 && (bbDeepOpp(game, opp) || (CONFIG.turnPgSB && sbDeepOpp(game, opp)))) { spec.gadget.pg = +CONFIG.bbTurnPg; spec.gadget.e = sf.ltT; } // (ov-hu)
       else if (CONFIG.bbGadPg > 0 && sf.lt && bbDeepOpp(game, opp)) { spec.gadget.pg = +CONFIG.bbGadPg; spec.gadget.e = sf.lt; } // (bb-belief)
     }
@@ -1775,6 +1818,7 @@
         var a = matchAction(sol, action, En.legal(st));
         if (a >= 0) pend.lik = actionLikelihood(sol, a, h.board);
         if (a >= 0 && actor !== game.seat && action.type === 'raise' && SEARCH.safe !== 'off') pend.safe = safeInfo(sol, a, action, L, h, actor);
+        if (a >= 0 && actor !== game.seat && rmOn() && !sol.empty) pend.rm = rmPre(game, sol, action, L, h, actor); // (v3-exploit)
         if (a >= 0 && actor !== game.seat && p2model() && !sol.empty) pend.p2 = p2Pre(game, sol, a, L, h, actor);
         if (a >= 0 && CONFIG.bbGift > 0 && !sol.empty && bbDeepOpp(game, actor)) pend.gift = giftOf(sol, a); // (turn-fix)
       }
@@ -1897,6 +1941,7 @@
     if (h.p[s].folded) { hb.b[s] = null; return; }
     var w = hb.b[s], trA = game.tracker && game.tracker.w[s], k;
     var alpha = s === game.seat || (p2on() && !P2.hud) ? 0 : exploitAlpha(game.world(), s, 0.4); // Phase 2: the node model replaces the HUD blend (unless p2.hud)
+    if (pend.rm && rmCfg().nohud) alpha = 0; // (v3-exploit: the response model replaces the HUD blend)
     // tracker likelihood = how the HUD-stat model thinks this player's hands take this action
     var trLik = null;
     if (pend.trBefore && trA) {
@@ -1914,6 +1959,7 @@
       // never takes the action is down-weighted, not removed (research/elite-diagnosis.md "Over-folding": vs a real
       // GTO opponent the solve gave its actual hand < 2% of the action in a third of the spots)
       var eps = s === game.seat ? 0 : CONFIG.likTremble || 0, ag = pend.lik.agg || 0;
+      var rmq = pend.rm && rmCfg().lik ? pend.rm : null;
       var tau = 1, lv = null; // bb-belief (CONFIG.bbLikTemper): tempered likelihood of the in-position bettor's bet/raise
       if (pend.agg && (CONFIG.bbLikTemper !== 1 || CONFIG.bbLikTremble > 0 || CONFIG.bbGadPg > 0) && bbDeepOpp(game, s)) { tau = +CONFIG.bbLikTemper; eps = CONFIG.bbLikTremble > 0 ? +CONFIG.bbLikTremble : eps; lv = new Float32Array(NC); }
       else if (!pend.agg && CONFIG.bbLikPassive !== 1 && bbDeepOpp(game, s)) { tau = +CONFIG.bbLikPassive; lv = new Float32Array(NC); }
@@ -1923,12 +1969,18 @@
         if (lgT) lgT[k] = tauT === 1 ? le : Math.pow(Math.max(le, 0), tauT);
         if (lv) { le = tau === 1 ? le : Math.pow(Math.max(le, 0), tau); lv[k] = le; }
         lt = trLik ? trLik[k] : le;
+        if (rmq) le = (1 - rmq.c) * le + rmq.c * rmq.l[k]; // (v3-exploit)
         w[k] *= (1 - alpha) * le + alpha * lt;
       }
       if (lv && hb.safe && hb.safe === pend.safe) hb.safe.lt = normMax(lv); // the gadget's entering model (bbGadPg)
       if (lgT && hb.safe && hb.safe === pend.safe) hb.safe.ltT = normMax(lgT); // (ov-hu) the turn gadget's entering model (bbTurnPg)
     } else if (trLik) for (k = 0; k < NC; k++) w[k] *= trLik[k];
     normMax(w); floorU(w, CONFIG.uniformFloor * 0.5);
+    if (pend.rm) { // (v3-exploit) the gadget's entering model for a bet, and the score of the model's prediction
+      var gd = +rmCfg().gad || 0;
+      if (gd > 0 && pend.rm.agg && hb.safe && hb.safe === pend.safe) { hb.safe.rmE = normMax(Float32Array.from(pend.rm.l)); hb.safe.rmP = clamp(gd * pend.rm.pc, 0, 0.95); }
+      P.RespModel.score(pend.rm.rm, pend.rm.facing, pend.rm.pm, pend.rm.pe);
+    }
   }
 
   /* ------------------------------------------------------------------ decision */
@@ -3425,6 +3477,13 @@
       P.OppModel.endHand(om3, h, s3, sh3, prof(W, s3).lastBig === st.handNo, oe3);
       if (sh3 >= 0 && S.hand && S.hand.id === h.id && S.hand.gifts) S.hand.gifts.forEach(function (g) { if (g.seat === s3) { var d = g.gap[sh3] - g.est; om3.bud.k += d; om3.bud.g += d; } });
       om3.bud.k = Math.round(om3.bud.k * 100) / 100; om3.bud.g = Math.round(om3.bud.g * 100) / 100; om3.bud.s = Math.round(om3.bud.s * 100) / 100;
+    }
+    if (rmOn() && S.hand && S.hand.id === h.id && S.hand.b0) for (var s4 = 0; s4 < h.p.length; s4++) { // (v3-exploit) learn from every heads-up postflop pot
+      if (s4 === game.seat || !h.p[s4].inHand || !S.hand.b0[s4]) continue;
+      var dd = new Uint8Array(52), own4 = h.holes[game.seat], shk = !res.uncontested && res.shown.indexOf(s4) >= 0 && h.holes[s4];
+      h.board.forEach(function (c) { dd[c] = 1; }); if (own4) own4.forEach(function (c) { dd[c] = 1; });
+      if (!res.uncontested) res.shown.forEach(function (q4) { if (q4 !== s4 && h.holes[q4]) h.holes[q4].forEach(function (c) { dd[c] = 1; }); });
+      P.RespModel.endHand(P.RespModel.get(prof(W, s4)), h, s4, S.hand.b0[s4], shk ? C.comboIndex(shk[0], shk[1]) : -1, dd);
     }
     // image: this bot showed down a river bluff (its own image only)
     if (!res.uncontested && h.board.length === 5) {

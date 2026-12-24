@@ -22,7 +22,7 @@ typedef struct { i32 na, nb, ng; i16 *ah, *bh; u8 *ac1, *ac2, *bc1, *bc2; i16 *s
 /* set of run-outs: n plans per player; or the pooled equity matrix E (hands of 0 x hands of 1: wins + half ties of 0) with
    mass = cnt x compatible mass (full enumeration, M = 0) or the matrix M of live run-outs (sampled) */
 typedef struct { i32 n; Plan *pl[2]; f32 *E, *M; f32 cnt; } Ro;
-typedef struct { i32 k1; f32 base, lor; i32 pq; f32 lorp, abF, aw, rm; } Lock;
+typedef struct { i32 k1; f32 base, lor; i32 pq; f32 lorp, abF, aw, rm; f32 *mt; f32 mp; } Lock; /* k1 = 3 (v3-exploit): st = mp x the model policy mt[a * m + h] + (1 - mp) x st */
 typedef struct Node {
   i32 t, p, A; struct Node **kids; f32 *reg, *sum; Ro *ro; Lock *lk; f32 *fix;
   f32 T, base[2], Bt; i32 cls; i32 w;
@@ -189,6 +189,7 @@ static void fqLocked(f32 *st, const f32 *rO, i32 n, i32 m, i32 A, f64 lor) {
   shiftBy(st, n, m, A, sh);
 }
 static void locked(const Lock *L, f32 *st, const f32 *rO, i32 n, i32 m, i32 A) {
+  if (L->k1 == 3) { const f32 p = L->mp, q = 1 - p, *R t = L->mt; for (i32 k = 0; k < A * m; k++) st[k] = p * t[k] + q * st[k]; return; }
   if (L->k1 == 1) shiftBy(st, n, m, A, L->base); else if (L->k1 == 2) fqLocked(st, rO, n, m, A, L->lor);
   if (!L->pq) return;
   if (L->lorp != 0) fqLocked(st, rO, n, m, A, L->lorp);

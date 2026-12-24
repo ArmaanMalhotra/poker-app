@@ -252,6 +252,7 @@
     this.ro = null; this.reg = null; this.sum = null; this.lreg = null; this.lsum = null; this._fx = null;
     this.bx = null; this.bv = null; this.bs = null; // (M2: per-node scratch of Solver.cfr: reach per action, value, strategy)
     this.lf = 0; this.fT = null; this.ff = null; // (v3-postflop: 1 = street end valued by the fitted leaf 'fit'; its table at this SPR)
+    this.bm = null; this.bd = null; // (v3-exploit: scratch of mdlLocked, the board at an action node)
     this.bpT = null; // (M1: blueprint-leaf table of an 'L' node, solver leaf 'bp')
     this.wp = 0; this.wx = null; // (v3-solver: the node's address and hand context in the wasm engine while its solver is loaded)
   }
@@ -302,7 +303,7 @@
     function mk(X, p, b, s, lastRaise, raises, checked, isRoot) {
       nodes++;
       var maxR = X.street !== street0 && spec.mrBy && spec.mrBy[X.street] !== undefined ? spec.mrBy[X.street] : MAX_RAISES; // (v3-solver: coarser later streets)
-      var node = new TN('a', p, b, s, X.pc, null), o = 1 - p, sz = sizesOf(X.street, isRoot);
+      var node = new TN('a', p, b, s, X.pc, null), o = 1 - p, sz = sizesOf(X.street, isRoot); node.bd = X.board;
       node.acts = []; node.kids = [];
       var cur = Math.max(b[0], b[1]), toCall = cur - b[p], pot = X.pc + b[0] + b[1];
       node.st = X.street; node.nb = raises; node.fx = toCall > 0 ? toCall / Math.max(1, pot - toCall) : 0; // (Phase 2 per-node locks)
@@ -429,11 +430,12 @@
     // facing-size bucket, null = none]}: at such a node the opponent's reach-weighted fold frequency f is moved to
     // logistic(logit(f) + offset) (one weak-weighted shift found by bisection); other nodes keep the global shift.
     // Key street*10 (+0) = [offset]: the same for its check frequency at nodes where it is not facing a bet
-    if (spec.lock && (spec.lock.shift || spec.lock.sh || spec.lock.fq || spec.lock.pq)) {
+    if (spec.lock && (spec.lock.shift || spec.lock.sh || spec.lock.fq || spec.lock.pq || spec.lock.mdl)) {
       var lp = spec.lock.player, Hl = H[lp], made = P.Equity.comboStrengths(spec.board).made, weak = new Float64Array(Hl.n);
       for (var hl = 0; hl < Hl.n; hl++) weak[hl] = Math.max(0, Math.min(1, 1.25 - 1.25 * made[Hl.combo[hl]]));
       this.lock = { p: lp, shift: Math.max(-0.6, Math.min(0.6, spec.lock.shift || 0)), weak: weak, sh: spec.lock.sh || null, fq: spec.lock.fq || null,
-        pq: spec.lock.pq || null }; // (ov-pop H4-lite: population fold offsets, see lockedPop)
+        pq: spec.lock.pq || null, // (ov-pop H4-lite: population fold offsets, see lockedPop)
+        mdl: spec.lock.mdl || null, mst: null }; // (v3-exploit: response model, see mdlLocked)
     }
     // run-out sets of boards dealt inside the tree (depth > 0); root-board leaves use this.ro (node.ro = null)
     var rootKey = boardKey(spec.board), cache = {};
@@ -592,7 +594,52 @@
      (nb = 1): the reach-weighted fold frequency f -> logistic(logit(f) + offset), via fqLocked. pq.r (optional, < 1):
      every hand's raise share there x r, the removed share calls (the pool under-raises). pq.abs / pq.aw: an absolute
      population fold rate per bucket; the fold frequency moves aw of the way (in log-odds) toward it, upward only */
+  /* v3-exploit: data-biased response (Johanson & Bowling 2009). spec.lock.mdl (P.RespModel.lockFor) is a complete policy of the
+     locked player by hand strength; at each of its nodes on this street it plays that FIXED policy with probability p (p1 /
+     p2 facing a first bet / a raise, pB not facing one) and its own regret-matched (best-responding) one with 1 - p. Unlike
+     the offset locks the model part does not move while Elite adapts to it, and p bounds what a wrong model can cost. */
+  var strMemo = new Map();
+  function strOf(board) { // strengths of the last ~100 boards (a turn tree that plays the river out needs 48 rivers per solve)
+    var k = boardKey(board), s = strMemo.get(k); if (s) return s;
+    if (strMemo.size > 100) strMemo.clear();
+    s = P.Equity.comboStrengths(board).str; strMemo.set(k, s); return s;
+  }
+  Solver.prototype.mdlStrat = function (node) {
+    var L = this.lock, M = node.st > this.tree.street ? L.mdl.nx : L.mdl, o; if (!L.mst) L.mst = new Map();
+    o = L.mst.get(node); if (o) return o;
+    if (!M) { L.mst.set(node, o = { st: null, p: 0 }); return o; } // (a street the model was not given for)
+    var str = strOf(node.bd);
+    var H = this.H[node.p], n = H.n, A = node.acts.length, NB = M.NB, st = new Float64Array(n * A), a, h, b, agg = [], fc = node.acts[0].kind === 'fold', bets = fc ? 2 : 1;
+    for (a = bets; a < A; a++) agg.push(a);
+    var T = this.potCommon + node.b[0] + node.b[1], cur = Math.max(node.b[0], node.b[1]), tc = cur - node.b[node.p], share = [], mx = -1, md = 1e18;
+    if (agg.length) { // its bets go mostly to the tree size nearest its usual size, raises to the smallest raise
+      for (a = 0; a < agg.length; a++) { var d = fc ? a : Math.abs(Math.log(Math.max(1e-3, (node.acts[agg[a]].to - node.b[node.p]) / Math.max(1, T))) - Math.log(M.sz)); if (d < md) { md = d; mx = a; } }
+      for (a = 0; a < agg.length; a++) share.push(agg.length === 1 ? 1 : a === mx ? 0.8 : 0.2 / (agg.length - 1));
+    }
+    var C = null, R = null, p = M.pB;
+    if (fc) {
+      var F = node.nb > 1 ? M.F2 : M.F1, fx = tc / Math.max(1, T - tc), X = M.FX, j = 0; R = node.nb > 1 ? M.R2 : M.R1; p = node.nb > 1 ? M.p2 : M.p1;
+      while (j < X.length - 2 && X[j + 1] < fx) j++;
+      var w = Math.max(0, Math.min(1, (fx - X[j]) / (X[j + 1] - X[j]))); C = F[j].map(function (x, i) { return (1 - w) * x + w * F[j + 1][i]; });
+    }
+    for (h = 0; h < n; h++) {
+      b = Math.min(NB - 1, Math.max(0, Math.floor(str[H.combo[h]] * NB)));
+      var r = agg.length ? (fc ? R[b] : M.B[b]) : 0;
+      if (fc) { st[h * A] = (1 - r) * (1 - C[b]); st[h * A + 1] = (1 - r) * C[b]; } else st[h * A] = 1 - r;
+      for (a = 0; a < agg.length; a++) st[h * A + agg[a]] = r * share[a];
+      for (a = 0; a < A; a++) st[h * A + a] = (1 - M.tr) * st[h * A + a] + M.tr / A;
+    }
+    o = { st: st, p: Math.max(0, Math.min(0.98, p)) }; L.mst.set(node, o);
+    return o;
+  };
+  Solver.prototype.mdlLocked = function (node, st) {
+    var m = this.mdlStrat(node), q = m.p, s = m.st; if (!(q > 0)) return st; var n = s.length;
+    if (!node.bm) node.bm = new Float64Array(n);
+    for (var k = 0, o = node.bm; k < n; k++) o[k] = q * s[k] + (1 - q) * st[k];
+    return node.bm;
+  };
   Solver.prototype.locked = function (node, st, rO) {
+    if (this.lock && this.lock.mdl) return node.p === this.lock.p && !node.fixed && node.t === 'a' ? this.mdlLocked(node, st) : st;
     var L = this.lock, out = this.locked0(node, st, rO);
     if (!L || !L.pq || !rO || node.p !== L.p || node.fixed || node.acts[0].kind !== 'fold') return out;
     var row = L.pq[node.st * 10 + Math.min(2, Math.max(1, node.nb))], fx = node.fx, bk = fx < 0.4 ? 0 : fx < 0.7 ? 1 : fx < 1.0 ? 2 : fx < 1.6 ? 3 : 4;
@@ -1224,6 +1271,10 @@
     eachNode(this.tree.root, function (n) {
       if (n.wx.wl !== L) { n.wx.wl = L; c.I[(n.wx.p >> 2) + 10] = self.wVec(c, n.wx, L.p, L.weak); }
       var r = lockRec(L, n), p = 0;
+      if (L.mdl) { // (v3-exploit) response model: the policy table of the node, mixed in with its probability
+        r = null;
+        if (n.t === 'a' && n.p === L.p) { var ms = self.mdlStrat(n), A = n.acts.length, mm = n.wx.m[L.p]; if (ms.p > 0) { var tb = c.al(A * mm * 4); p = c.al(40); c.I.fill(0, p >> 2, (p >> 2) + 10); c.I[p >> 2] = 3; c.I[(p >> 2) + 8] = tb; c.F[(p >> 2) + 9] = ms.p; wCopy(c, ms.st, tb, n.wx.ix[L.p], mm, A, true); } }
+      }
       if (r) { p = c.al(32); c.F.set(r, p >> 2); c.I[p >> 2] = r[0]; c.I[(p >> 2) + 3] = r[3]; }
       c.I[(n.wp >> 2) + 7] = p;
     });
