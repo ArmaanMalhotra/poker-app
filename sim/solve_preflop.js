@@ -39,7 +39,7 @@ var RAISE_CAP = 0.42;
 // v3-preflop: ip= (in-position bonus at full SPR, default 0.07), kip= (realisation slope of the last player to act, default
 // kappa), hf= (weight of the class playability term HF - 1, default 1), hv=<json file of 169 values replacing HF - 1>. See
 // research/v3/preflop.md
-// fit=1 = the model shipped with P.PreSolver (js/ai/solver.js FIT) incl. its multiway share correction: what the v3 charts use
+// fit=1 = the model shipped with P.PreSolver (js/ai/solver.js FIT) incl. its multiway share correction, but WITHOUT its cold-caller and multiway realisation terms (cold, mwO, mwD): charts solved like this call far too much behind a raise. Port those terms before using it for shipped charts
 var FITM = null; if (+args.fit) { load('js/ai/ranges.js'); load('js/ai/solver.js'); FITM = P.PreSolver.model(); ['ip', 'kappa', 'kip', 'sprd'].forEach(function (k) { args[k] = FITM[k]; }); OOP = FITM.oop; }
 var IPB = args.ip !== undefined ? +args.ip : 0.07, HFW = +(args.hf || 1);
 var KAPPA = +(args.kappa || 1.15), SPRD = +(args.sprd || 3.5); // how strongly realisation tracks equity // non-all-in raises allowed while raise-to < 42% of stack

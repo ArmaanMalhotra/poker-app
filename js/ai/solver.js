@@ -1645,10 +1645,14 @@
   }
   /* The Bradley-Terry share of a K-way pot is far too steep: against an open, a cold call and Monte Carlo with real cards
      (sim/bench/diag/pfmw_eq.js) it gave 72o 12% for a true 20%, K9o 17% for 25%, AA 87% for 74%. The correction is linear in log-odds. */
-  function mwShare(x, K) { x = x < 0.002 ? 0.002 : x > 0.998 ? 0.998 : x; var f = -Math.log(K - 1), l = f + 0.64 * (Math.log(x / (1 - x)) - f) + 0.12; return 1 / (1 + Math.exp(-l)); }
+  function mwShare(x, K, sl, sh) { x = x < 0.002 ? 0.002 : x > 0.998 ? 0.998 : x; var f = -Math.log(K - 1), l = f + (sl || 0.64) * (Math.log(x / (1 - x)) - f) + (sh === undefined ? 0.12 : sh); return 1 / (1 + Math.exp(-l)); }
   /* class playability term (spec.hv) from a few features of the hand; FIT = fitted on half of GTO Wizard's real heads-up 200bb
      decisions, checked on the other half (sim/bench/diag/pfhu_hv.js), with the realisation parameters found together with it */
-  var FIT = { q: { pr: 0.044, s: 0.4352, g1: 0.316, g2: 0.2465, g3: 0.0859, g4: -0.0766, g6: -0.1563, low: 0.2352, bw: -0.06 }, oop: 0.0716, ip: 0.25, kappa: 1.4853, kip: 1.0207, sprd: 3.8219 };
+  var FIT = { q: { pr: 0.044, s: 0.4352, g1: 0.316, g2: 0.2465, g3: 0.0859, g4: -0.0766, g6: -0.1563, low: 0.2352, bw: -0.06 }, oop: 0.0716, ip: 0.25, kappa: 1.4853, kip: 1.0207, sprd: 3.8219,
+    // 6-max terms, fitted to what strong players do at 100bb facing a raise and 0 or 1 callers (sim/bench/diag/pfmw_fit.js): cold /
+    // coldB = pot share a cold caller / a small blind that calls gives up; mwO = the same for everyone out of position in a
+    // multiway pot; mwD = log-odds a hand loses in a multiway pot with chips behind (on top of its corrected all-in equity)
+    cold: 0.35, coldB: 0.13, mwO: 0.86, mwD: -0.33 };
   function playability(q) {
     var v = new Float64Array(169);
     for (var c = 0; c < 169; c++) {
@@ -1657,16 +1661,16 @@
     }
     v.tag = JSON.stringify(q); return v;
   }
-  function model(o) { o = o || {}; var m = { oop: FIT.oop, ip: FIT.ip, kappa: FIT.kappa, kip: FIT.kip, sprd: FIT.sprd, hf: 1, hv: model.hv || (model.hv = playability(FIT.q)) }; for (var k in o) m[k] = o[k]; return m; }
+  function model(o) { o = o || {}; var m = { oop: FIT.oop, ip: FIT.ip, kappa: FIT.kappa, kip: FIT.kip, sprd: FIT.sprd, cold: FIT.cold, coldB: FIT.coldB, mwO: FIT.mwO, mwD: FIT.mwD, hf: 1, hv: model.hv || (model.hv = playability(FIT.q)) }; for (var k in o) m[k] = o[k]; return m; }
   function solve(spec) {
     if (!CR) init();
-    var pl = spec.p, n = pl.length, i, j, c, OOP = spec.oop === undefined ? 0.1 : spec.oop, MAXN = spec.maxNodes || 160, KA = spec.kappa || 1.15, KI = spec.kip === undefined ? KA : spec.kip, HS = spec.hf === undefined ? 1 : spec.hf, HV = spec.hv || HF, IPB = spec.ip === undefined ? 0.07 : spec.ip, SPRD = spec.sprd || 3.5, SZ = spec.sizes || {};
+    var CL = spec.cold || 0, CB = spec.coldB === undefined ? 0.6 * CL : spec.coldB, MD = spec.mwD || 0, MO = spec.mwO === undefined ? 0.92 : spec.mwO, MH = spec.mwH === undefined ? 1 : spec.mwH, MK = spec.mwK === undefined ? 1 : spec.mwK, pl = spec.p, n = pl.length, i, j, c, OOP = spec.oop === undefined ? 0.1 : spec.oop, MAXN = spec.maxNodes || 160, KA = spec.kappa || 1.15, KI = spec.kip === undefined ? KA : spec.kip, HS = spec.hf === undefined ? 1 : spec.hf, HV = spec.hv || HF, IPB = spec.ip === undefined ? 0.07 : spec.ip, SPRD = spec.sprd || 3.5, SZ = spec.sizes || {};
     var nodes, terms, nseq, seqP;
     /* ---- tree (public state: committed chips, folded, all-in, acted since the last raise) */
     function build(trim) {
       nodes = []; terms = []; nseq = n; seqP = []; for (var q0 = 0; q0 < n; q0++) seqP.push(q0); // sequence ids 0..n-1 = the entering ranges
-      var s0 = { c: [], fold: [], allin: [], acted: [], vol: [], seq: [], hist: '', cur: spec.cur, inc: spec.lastInc || 1, level: spec.level, p: (spec.me + n - 1) % n };
-      pl.forEach(function (x, k) { s0.c.push(x.c); s0.fold.push(false); s0.allin.push(x.S - x.c < 1e-6); s0.acted.push(!!x.acted); s0.vol.push(!!x.vol); s0.seq.push(k); });
+      var s0 = { c: [], fold: [], allin: [], acted: [], vol: [], cold: [], seq: [], hist: '', cur: spec.cur, inc: spec.lastInc || 1, level: spec.level, p: (spec.me + n - 1) % n };
+      pl.forEach(function (x, k) { s0.c.push(x.c); s0.fold.push(false); s0.allin.push(x.S - x.c < 1e-6); s0.acted.push(!!x.acted); s0.vol.push(!!x.vol); s0.cold.push(!!x.cold); s0.seq.push(k); });
       return rec(s0, trim);
     }
     function next(s) {
@@ -1705,11 +1709,11 @@
       nodes.push(nd);
       if (nodes.length > 4000) return nd;
       acts.forEach(function (a) {
-        var m = { c: s.c.slice(), fold: s.fold.slice(), allin: s.allin.slice(), acted: s.acted.slice(), vol: s.vol.slice(), seq: s.seq.slice(), cur: s.cur, inc: s.inc, level: s.level, p: p, hist: s.hist + a.t };
+        var m = { c: s.c.slice(), fold: s.fold.slice(), allin: s.allin.slice(), acted: s.acted.slice(), vol: s.vol.slice(), cold: s.cold.slice(), seq: s.seq.slice(), cur: s.cur, inc: s.inc, level: s.level, p: p, hist: s.hist + a.t };
         var id = nseq++; seqP.push(p); nd.sq.push(id); m.seq[p] = id; m.acted[p] = true;
         if (a.t === 'f') m.fold[p] = true;
-        else if (a.t === 'c') { m.c[p] = a.to === undefined ? s.c[p] : Math.max(s.c[p], a.to); m.vol[p] = true; }
-        else { m.inc = Math.max(s.inc, a.to - s.cur); m.c[p] = a.to; m.cur = a.to; m.level++; m.vol[p] = true; for (var z = 0; z < n; z++) if (z !== p) m.acted[z] = false; }
+        else if (a.t === 'c') { m.cold[p] = s.cold[p] || (s.level > 0 && !s.vol[p] && !pl[p].bb); m.c[p] = a.to === undefined ? s.c[p] : Math.max(s.c[p], a.to); m.vol[p] = true; }
+        else { m.inc = Math.max(s.inc, a.to - s.cur); m.cold[p] = false; m.c[p] = a.to; m.cur = a.to; m.level++; m.vol[p] = true; for (var z = 0; z < n; z++) if (z !== p) m.acted[z] = false; }
         if (m.c[p] >= pl[p].S - 1e-6) m.allin[p] = true;
         nd.kids.push(rec(m, trim));
       });
@@ -1737,7 +1741,7 @@
       if (rem.length >= 2) { // a flop with chips behind: the realisation model on the players who can still bet
         T.d = Math.round(20 * Math.min(1, rem[1] / tot / SPRD)) / 20;
         var last = -1; live.forEach(function (x) { if (pl[x].S - c[x] > 1e-6 && (last < 0 || pl[x].pos > pl[last].pos)) last = x; });
-        T.last = last; T.pos = []; live.forEach(function (x) { T.pos[x] = pl[x].S - c[x] <= 1e-6 ? 1 : x === last ? 1 + IPB * T.d : (1 - OOP * T.d) * (live.length > 2 ? 0.92 : 1); });
+        T.last = last; T.pos = []; live.forEach(function (x) { T.pos[x] = pl[x].S - c[x] <= 1e-6 ? 1 : x === last ? 1 + IPB * T.d : (1 - OOP * T.d) * (live.length > 2 ? MO : 1); }); if (CL) live.forEach(function (x) { if (s.cold[x] && T.pos[x] !== 1) T.pos[x] *= 1 - (pl[x].blind ? CB : CL) * T.d; });
       }
       terms.push(T); return T;
     }
@@ -1813,10 +1817,10 @@
           x = ix[k]; var mine = 0, tot = 0, ls = [];
           for (r = 0; r < K - 1; r++) { var i2 = T.seq[ot[r]], b0 = mass(i2)[x], e = b0 > 1e-12 ? emass(i2)[x] / b0 : 0.5, l = lg(e); mine += l; ls.push(Math.exp((cross[r] - l) / (K - 1) * 0.9)); }
           mine = Math.exp(mine / (K - 1) * 0.9); tot = mine; for (r = 0; r < K - 1; r++) tot += ls[r];
-          var sm = mwShare(mine / tot, K), sc = (1 - sm) / Math.max(1e-9, 1 - mine / tot);
+          var sm = mwShare(mine / tot, K, spec.mwS, (spec.mwT === undefined ? 0.12 : spec.mwT) + MD * T.d), sc = (1 - sm) / Math.max(1e-9, 1 - mine / tot);
           if (T.d > 0) { // realisation, against the average holding of the others
-            var y0 = sm * T.pos[me] * Math.max(0.3, 1 + T.d * ((me === T.last ? KI : KA) * (sm - 1 / K) + HS * HV[x])), yt = y0;
-            for (r = 0; r < K - 1; r++) { z = sc * ls[r] / tot; yt += z * T.pos[ot[r]] * Math.max(0.3, 1 + T.d * (ot[r] === T.last ? KI : KA) * (z - 1 / K)); }
+            var y0 = sm * T.pos[me] * Math.max(0.3, 1 + T.d * (MK * (me === T.last ? KI : KA) * (sm - 1 / K) + HS * MH * HV[x])), yt = y0;
+            for (r = 0; r < K - 1; r++) { z = sc * ls[r] / tot; yt += z * T.pos[ot[r]] * Math.max(0.3, 1 + T.d * MK * (ot[r] === T.last ? KI : KA) * (z - 1 / K)); }
             sm = y0 / yt;
           }
           o[x] += pt.amt * sm;

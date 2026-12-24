@@ -493,17 +493,18 @@
     var h = st.hand, bb = st.bb, N = h.p.length, i, s;
     var idx = k !== undefined ? k : upto >= 0 && toks && upto < toks.length ? toks[upto].ai : h.actions.length;
     if (seat === undefined) seat = idx < h.actions.length ? h.actions[idx].seat : h.toAct;
-    var ck = (CONFIG.pfV3 ? 'v' : '') + N + '|' + (st.ante || 0) / bb + '|' + (h.btn - h.bbSeat + N) % N + '|', rel = function (x) { return (x - h.bbSeat + N) % N; };
+    var ck = (CONFIG.pfV3 ? 'v' : '') + JSON.stringify(CONFIG.pfRSOpt.model) + N + '|' + (st.ante || 0) / bb + '|' + (h.btn - h.bbSeat + N) % N + '|', rel = function (x) { return (x - h.bbSeat + N) % N; };
     for (i = 0; i < N; i++) { s = (h.bbSeat + i) % N; ck += (h.p[s].inHand ? Math.round(10 * h.startStacks[s] / bb) : 'x') + ','; }
     for (i = 0; i < idx; i++) if (rsVol(h.actions[i])) ck += h.actions[i].type[0] + rel(h.actions[i].seat) + (h.actions[i].type === 'raise' || h.actions[i].type === 'bet' ? Math.round(20 * h.actions[i].to / bb) : '');
     if (rsCache[ck] !== undefined) return rsCache[ck];
     // public state just before action idx
-    var bet = [], tot = [], fold = [], acted = [], vol = [], cur = bb, inc = bb, lvl = 0;
+    var bet = [], tot = [], fold = [], acted = [], vol = [], cold = [], cur = bb, inc = bb, lvl = 0;
     for (s = 0; s < N; s++) { bet.push(0); tot.push(0); fold.push(!h.p[s].inHand); acted.push(false); vol.push(false); }
     for (i = 0; i < idx; i++) {
       var a = h.actions[i]; if (a.seat < 0 || a.street !== 0) continue;
       s = a.seat; tot[s] += a.add || 0; if (a.type !== 'ante') bet[s] += a.add || 0;
       if (!rsVol(a)) continue;
+      cold[s] = a.type === 'call' && (cold[s] || lvl > 0 && !vol[s] && s !== h.bbSeat);
       acted[s] = true;
       if (a.type === 'fold') fold[s] = true;
       else if (a.type === 'raise' || a.type === 'bet') { inc = Math.max(inc, a.to - cur); cur = Math.max(cur, a.to); lvl++; vol[s] = true; for (var z = 0; z < N; z++) if (z !== s) acted[z] = false; }
@@ -516,7 +517,7 @@
       if (fold[s]) { sp.dead += tot[s] / bb; continue; }
       sp.dead += (tot[s] - bet[s]) / bb;
       if (s === seat) sp.me = sp.p.length;
-      sp.p.push({ c: bet[s] / bb, S: (h.startStacks[s] - (tot[s] - bet[s])) / bb, acted: acted[s], vol: vol[s], bb: s === h.bbSeat, blind: s === h.bbSeat || s === h.sbSeat, pos: i, w: rsRange(st, s, idx, ante, s === seat && vol[s], true) });
+      sp.p.push({ c: bet[s] / bb, S: (h.startStacks[s] - (tot[s] - bet[s])) / bb, acted: acted[s], vol: vol[s], cold: !!cold[s], bb: s === h.bbSeat, blind: s === h.bbSeat || s === h.sbSeat, pos: i, w: rsRange(st, s, idx, ante, s === seat && vol[s], true) });
     }
     var res = null;
     if (sp.me >= 0 && sp.p.length >= 2) {
@@ -1550,6 +1551,8 @@
     if (facingAllIn || lastAggAllIn(h)) {
       var tny = tinyOn() ? tinyAllInCall(bot, game, toks, cls, effBB, notes) : null;
       if (tny) { tag('pre:allin-tiny'); return tny; }
+      // (v3-preflop) after a cold call with someone still to act the chart's node is sampling noise (HJ called a jam over its open and a call with T9s 86%)
+      if (rsOn() && !st.tour && rsBehind(h, seat) && toks.some(function (t) { return t.t === 'c' && !t.limp && t.seat !== seat; })) { var rsC = rsDecide(bot, game, rng, notes, L, cls, ante, 'all-in after a call, players behind'); if (rsC) return rsC; }
       var cco = CONFIG.pfJamChart !== false ? chartCallOff(bot, game, toks, cls, effBB, ante, notes) : null;
       if (cco) { tag('pre:allin-chart'); return cco; }
       // (v3-preflop) an all-in the chart does not have, with someone still to act behind: the solve prices what they can do too
