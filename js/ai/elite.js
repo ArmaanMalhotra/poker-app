@@ -1217,6 +1217,66 @@
     if (POP.rm !== undefined && POP.rm < 1 && (POP.sets === 'all' || POP.sets === 'flop' ? true : h.street > 1)) { out.r = Math.round((1 - k * (1 - POP.rm)) * 1e4) / 1e4; any = true; }
     return any ? out : null;
   }
+  /* ==== v3-psyche: psychology reads (research/v3/psyche.md; P.PsyRead in js/ai/psyche.js) ====
+     Two habits that really predicted what players did next on about 620k human hands, capped:
+       river   the share of bluffs in its river bets and raises, by size: moves Elite's belief to that share and, with weight
+               pmax x confidence, the opponent's entering range in the safe re-solve. true: learned from balance; 'pop': starts from what
+               people in general do (big bets and raises are under-bluffed) and learns this player's own deviation
+       tilt    how much looser (tighter) it enters pots in the 10 hands after losing (winning) half a stack: shifts its
+               fold / raise log-odds in the preflop opponent model (pfx)
+       timing  fast / slow river bets as a tell: no human data to support it, off
+     who: 'human' = only the seat the table marks as human (isHuman), 'all' = everyone (bench). */
+  var PSY = CONFIG.psy = { river: 'pop', tilt: false, timing: false, who: 'human', pmax: 1.2, min: 0.1 }; // pmax x confidence 0.7 = 0.84 for a new player
+  // tilt is off: it finds the habit but lost 0.13 +- 0.13 bb/100 against it and 0.21 +- 0.07 when the read was wrong
+  function psyCfg() { // bench: tgtconf=psyBench:river=pop/tilt=1/who=all
+    var o = CONFIG.psyBench;
+    if (!o || typeof o !== 'string') return CONFIG.psy || PSY;
+    if (psyCfg.k === o) return psyCfg.v;
+    var v = {}, k; for (k in PSY) v[k] = PSY[k];
+    o.split('/').forEach(function (kv) { var q = kv.split('='); v[q[0]] = isNaN(+q[1]) ? q[1] : +q[1]; });
+    psyCfg.k = o; psyCfg.v = v; return v;
+  }
+  function psyWarm(c) { // bench only (psyBench wl= / wb=): what is a read worth once it is known? wl: always in the after-loss state, wb: bluff log-odds
+    if (psyWarm.k === c) return psyWarm.y;
+    var y = P.PsyRead.fresh(); y.hu = 1; y.sl = 1;
+    if (c.wl) { y.E.m[1] = c.wl; y.E.V[4] = 0.02; }
+    if (c.wb) { y.B.m[0] = c.wb; y.B.V[0] = 0.04; y.R.m[0] = c.wb; y.R.V[0] = 0.04; }
+    psyWarm.k = c; psyWarm.y = y; return y;
+  }
+  function psyOf(world, seat, key) { // the reads of this opponent if signal `key` applies to it, or null
+    var c = psyCfg();
+    if (!c[key] || CONFIG.noExploit || !P.PsyRead) return null;
+    if (c.wl || c.wb) return psyWarm(c); // bench only
+    var y = prof(world, seat).psy;
+    return y && (c.who === 'all' || y.hu) ? y : null;
+  }
+  /* river bet / raise at action idx of `opp`, w = Elite's belief after it: {f: factor per combo that moves the share of bluffs in w to the
+     expected one, c: weight in the safe re-solve}, or null. seen (0..1) = how much CONFIG.rm already knows about this player: rm learns
+     from the same showdowns, so with rm on only the population part is used, and it fades as rm learns (no evidence counted twice) */
+  function psyRiver(game, opp, idx, w, seen) {
+    var h = game.state.hand, c = psyCfg(), pop = c.river === 'pop', k;
+    if (!c.river || h.street !== 3 || h.board.length !== 5 || CONFIG.noExploit || !P.PsyRead) return null;
+    var y = psyOf(game.world(), opp, 'river') || (pop && (c.who === 'all' || game.state.seats[opp].isHuman) ? P.PsyRead.fresh() : null);
+    var A = y ? P.PsyRead.riverShare(y, h.actions[idx], h.el ? h.el[idx] : undefined, c.timing ? null : ['base', 'raise', 'size'], pop, !rmOn()) : null;
+    if (!A) return null;
+    var v = P.Equity.comboStrengths(h.board).made, t = 0, b = 0, cap = P.PsyRead.CFG.capB;
+    for (k = 0; k < NC; k++) if (w[k] > 0) { t += w[k]; if (v[k] < P.PsyRead.CFG.bluffMade) b += w[k]; }
+    if (!(b > 0) || !(t > b)) return null;
+    var d = clamp(A.t - Math.log(b / (t - b)), -cap, Math.max(0, A.own)) * (1 - seen); // more bluffs than Elite expects: only on this player's own evidence
+    if (Math.abs(d) < c.min) return null;
+    var f = new Float32Array(NC);
+    for (k = 0; k < NC; k++) f[k] = Math.exp(d * (1 - clamp((v[k] - 0.45) / 0.2, 0, 1)));
+    if (P.EliteDiag) (P.EliteDiag.psyR = P.EliteDiag.psyR || []).push({ d: d, b: b / t, c: A.c });
+    return { f: f, c: c.pmax * A.c * (1 - seen) };
+  }
+  /* preflop: add the after-loss / after-win shift to a gated role shift D = {d: [f, c, r, a], n} (or null) */
+  function psyPre(W, seat, D) {
+    var y = psyOf(W, seat, 'tilt'), A = y ? P.PsyRead.entry(y, null) : null;
+    if (!A || Math.abs(A.d) < psyCfg().min) return D;
+    var d = D ? D.d.slice() : [0, 0, 0, 0]; d[0] -= A.d; d[2] += 0.5 * A.d; d[3] += 0.5 * A.d;
+    if (P.EliteDiag) P.EliteDiag.psyE = A.d;
+    return { d: d, n: Math.max(D ? D.n : 0, 20 * A.c) };
+  }
   /* ---- v3-exploit (research/v3/exploit.md): response model + data-biased response (P.RespModel in opponentModel.js). A model of how
      each opponent plays by absolute hand strength, learned from public actions and showdowns, replaces the HUD layer postflop:
        use     the decision solve: the opponent plays the model with probability p, a free best response otherwise (replaces foldShift)
@@ -1776,6 +1836,7 @@
       spec.gadget = { p: 1 - me, alt: alt };
       if (xp && xp.pg > 0 && xp.e) { spec.gadget.pg = xp.pg; spec.gadget.e = xp.e; } // Phase 2 confidence-weighted gadget
       else if (x3 && x3.pg > 0 && x3.e) { spec.gadget.pg = x3.pg; spec.gadget.e = x3.e; } // (Phase 3: the same gadget)
+      else if (sf.psy) { spec.gadget.pg = Math.max(sf.psy.c, sf.rmP || 0); spec.gadget.e = sf.psy.e; } // (v3-psyche: how often its river bets are bluffs)
       else if (sf.rmE && lockFor && rmOn()) { spec.gadget.pg = sf.rmP; spec.gadget.e = sf.rmE; } // (v3-exploit)
       else if (CONFIG.bbTurnPg > 0 && sf.ltT && h.street === 2 && (bbDeepOpp(game, opp) || (CONFIG.turnPgSB && sbDeepOpp(game, opp)))) { spec.gadget.pg = +CONFIG.bbTurnPg; spec.gadget.e = sf.ltT; } // (ov-hu)
       else if (CONFIG.bbGadPg > 0 && sf.lt && bbDeepOpp(game, opp)) { spec.gadget.pg = +CONFIG.bbGadPg; spec.gadget.e = sf.lt; } // (bb-belief)
@@ -1986,6 +2047,13 @@
       if (lv && hb.safe && hb.safe === pend.safe) hb.safe.lt = normMax(lv); // the gadget's entering model (bbGadPg)
       if (lgT && hb.safe && hb.safe === pend.safe) hb.safe.ltT = normMax(lgT); // (ov-hu) the turn gadget's entering model (bbTurnPg)
     } else if (trLik) for (k = 0; k < NC; k++) w[k] *= trLik[k];
+    if (pend.agg && s !== game.seat) { // (v3-psyche) how honest this player's river bets have been: the belief, and the safe re-solve's entering model
+      var pt = psyRiver(game, s, h.actions.length - 1, w, pend.rm ? clamp(pend.rm.c / rmCfg().likMax, 0, 1) : 0);
+      if (pt) {
+        for (k = 0; k < NC; k++) w[k] *= pt.f[k];
+        if (hb.safe && hb.safe === pend.safe) { var ep = new Float32Array(NC), p0 = hb.safe.prior; for (k = 0; k < NC; k++) ep[k] = p0[k] > 0 ? w[k] / p0[k] : 0; hb.safe.psy = { c: pt.c, e: normMax(ep) }; } // rm's reading is in w
+      }
+    }
     normMax(w); floorU(w, CONFIG.uniformFloor * 0.5);
     if (pend.rm) { // (v3-exploit) the gadget's entering model for a bet, and the score of the model's prediction
       var gd = +rmCfg().gad || 0;
@@ -2668,7 +2736,8 @@
   /* a role's stat with back-off: while a role has fewer than 8 opportunities of its own, the same player's other roles of
      the same family (facing a raise / first in) lend their fold evidence at half weight */
   var PFX_FAM = { vo: 'R', bo: 'R', v3: 'R', v4: 'R', vj: 'R', li: 'R', fi: 'F', sf: 'F', bl: 'B' };
-  function pfxRoleDelta(W, seat, role, bucket) {
+  function pfxRoleDelta(W, seat, role, bucket) { return psyPre(W, seat, pfxRoleDelta0(W, seat, role, bucket)); } // (v3-psyche)
+  function pfxRoleDelta0(W, seat, role, bucket) {
     var own = pfxStat(W, seat, role + '@' + bucket), fam = PFX_FAM[role], n = own ? own[0] : 0, e = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], k;
     if (own && own[0] >= 8) return pfxDelta(own); // enough of its own evidence: roles can disagree (folds as BB, not as opener)
     if (own) for (k = 0; k < 13; k++) e[k] = own[k];
@@ -2858,7 +2927,7 @@
     var effB = effStackStart(st, J.s) / st.bb, rp = pfxReplay(st, toks, j, effB);
     if (!rp) return null;
     var p = tNext(rp.s); if (p < 0) return null;
-    var D = pfxDelta(pfxStat(game.world(), J.s, tRole(rp.s, p, effB) + '@' + jamBucket(effB)));
+    var D = psyPre(game.world(), J.s, pfxDelta(pfxStat(game.world(), J.s, tRole(rp.s, p, effB) + '@' + jamBucket(effB))));
     if (!D || !D.d[3]) return null;
     return sigm(logit(J.f0) + D.d[3]);
   }
@@ -2870,7 +2939,7 @@
     var effB = effStackStart(st, s) / st.bb, rp = pfxReplay(st, toks, j, effB);
     if (!rp) return 0;
     var p = tNext(rp.s); if (p < 0) return 0;
-    var D = pfxDelta(pfxStat(game.world(), s, tRole(rp.s, p, effB) + '@' + jamBucket(effB)));
+    var D = psyPre(game.world(), s, pfxDelta(pfxStat(game.world(), s, tRole(rp.s, p, effB) + '@' + jamBucket(effB))));
     return D && D.d[3] ? D.d[3] : 0;
   }
   function pfxBudget(game, bot) {
@@ -3506,6 +3575,10 @@
       if (sh3 >= 0 && S.hand && S.hand.id === h.id && S.hand.gifts) S.hand.gifts.forEach(function (g) { if (g.seat === s3) { var d = g.gap[sh3] - g.est; om3.bud.k += d; om3.bud.g += d; } });
       om3.bud.k = Math.round(om3.bud.k * 100) / 100; om3.bud.g = Math.round(om3.bud.g * 100) / 100; om3.bud.s = Math.round(om3.bud.s * 100) / 100;
     }
+    if (P.PsyRead) for (var s4 = 0; s4 < h.p.length; s4++) if (s4 !== game.seat && h.p[s4].inHand) { // (v3-psyche) recorded always, used only by CONFIG.psy
+      var py = P.PsyRead.get(prof(W, s4)); py.hu = st.seats[s4].isHuman ? 1 : 0;
+      P.PsyRead.endHand(py, h, s4, !res.uncontested && res.shown.indexOf(s4) >= 0 && h.holes[s4] ? C.comboIndex(h.holes[s4][0], h.holes[s4][1]) : -1, P.Equity.comboStrengths);
+    }
     if (rmOn() && S.hand && S.hand.id === h.id && S.hand.b0) for (var s4 = 0; s4 < h.p.length; s4++) { // (v3-exploit) learn from every heads-up postflop pot
       if (s4 === game.seat || !h.p[s4].inHand || !S.hand.b0[s4]) continue;
       var dd = new Uint8Array(52), own4 = h.holes[game.seat], shk = !res.uncontested && res.shown.indexOf(s4) >= 0 && h.holes[s4];
@@ -3535,5 +3608,5 @@
     }
   }
 
-  P.Elite = { mwEq: mwEq, CONFIG: CONFIG, decide: decide, coachSpot: coachSpot, icmJob: icmJob, rsJob: rsJob, rsStats: rsStats, rsClear: function () { rsCache = {}; rsKeys = []; }, thinkPlan: thinkPlan, preAct: preAct, postAct: postAct, afterHand: afterHand, chart: chart, pfHistory: pfHistory, extraSeats: extraSeats, pfRangeOf: pfRangeOf, pfStrategyAt: pfStrategyAt, rsAt: rsAt, rsWhy: rsWhy, rsRange: rsRange, deepTree: deepTree, harmonic: harmonic, prof: prof , pfx: { delta: pfxDelta, Q: pfxQ, stat: pfxStat, record: pfxRecord, tilt: pfxTilt }};
+  P.Elite = { mwEq: mwEq, CONFIG: CONFIG, decide: decide, coachSpot: coachSpot, icmJob: icmJob, rsJob: rsJob, rsStats: rsStats, rsClear: function () { rsCache = {}; rsKeys = []; }, thinkPlan: thinkPlan, preAct: preAct, postAct: postAct, afterHand: afterHand, chart: chart, pfHistory: pfHistory, extraSeats: extraSeats, pfRangeOf: pfRangeOf, pfStrategyAt: pfStrategyAt, rsAt: rsAt, rsWhy: rsWhy, rsRange: rsRange, deepTree: deepTree, harmonic: harmonic, prof: prof, store: store, pfx: { delta: pfxDelta, Q: pfxQ, stat: pfxStat, record: pfxRecord, tilt: pfxTilt }};
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));

@@ -213,6 +213,7 @@ var BENCH = (function () {
       if (RS && RS.misc) g.aiRng = RS.misc;
       if (hooks && hooks.beforeApply) hooks.beforeApply(seat, action, g);
       for (var q in g.bots) if (g.bots[q].bench && g.bots[q].bench.observe) g.bots[q].bench.observe(g, seat, action); // e.g. LBR range updates
+      if (bot.bench && action.ms !== undefined) g._lastDecision = { seat: seat, dec: { think: action.ms } }; // (v3-psyche) a bench bot's public elapsed time -> hand.el
       g.apply(action);
     }
     if (!h.done) throw new Error('hand did not finish');

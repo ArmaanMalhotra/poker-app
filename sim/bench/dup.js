@@ -44,6 +44,7 @@
    fcal=1   (ov-pop) the target's predicted vs actual opponent fold frequency after its heads-up postflop bets (res.foldCal)
    opp=h:<pool>  human-model bots (sim/bench/humanbots.js: pros | hhq | low | sticky); hum=1 flags every opponent seat as a
             human seat (state.seats[s].isHuman, which the app sets for the player's seat), so Elite's human-only layers apply
+   opp=psy:<kind>[:strength]  opponents with one psychological habit (sim/bench/psybots.js; research/v3/psyche.md)
    uneven   lo-hi: random stacks (log-uniform, bb) per seat and deal instead of `depth` for everyone, e.g. uneven=5-150 (lib.js prepHand)
    tiltthr  thresholds for the tilt-detection precision/recall (default 0.15,0.25,0.4); tiltkey = profile field to read.
             Tilt metrics are produced automatically when the opponent is s:tilter.
@@ -52,6 +53,7 @@
 load('sim/bench/lib.js');
 load('sim/bench/scripted.js');
 load('sim/bench/humanbots.js');
+load('sim/bench/psybots.js');
 load('sim/bench/lbr.js');
 (function () {
   var P = BENCH.loadAll(), A = BENCH.args;
@@ -130,6 +132,7 @@ load('sim/bench/lbr.js');
   function withConf(pol, conf) { if (conf) pol.conf = conf; return pol; }
   function oppPolicy(b, k) {
     if (OPP.indexOf('h:') === 0) { var hp = OPP.slice(2); return { factory: function (P, seat, g) { return HUMANBOTS.make(hp, P, seat, g, BENCH.mix(SEED, b * 41 + k), SOPT); }, name: 'h:' + hp, label: 'h:' + hp }; } // (ov-pop human-model bots)
+    if (OPP.indexOf('psy:') === 0) { var py = OPP.slice(4); return { factory: function (P, seat, g) { return PSYBOTS.make(py, P, seat, g, BENCH.mix(SEED, b * 43 + k), SOPT); }, name: 'psy:' + py, label: 'psy:' + py }; } // (v3-psyche)
     if (OPP.indexOf('s:') === 0) { var kind = OPP.slice(2); return { factory: function (P, seat, g) { return SCRIPTED.make(kind, P, seat, g, BENCH.mix(SEED, b * 31 + k), SOPT); }, name: 's:' + kind, label: 's:' + kind }; }
     if (OPP.indexOf('lbr:') === 0) { var set = OPP.slice(4); return { factory: function (P, seat, g) { return LBR.make(set, P, seat, g, BENCH.mix(SEED, b * 37 + k)); }, name: 'lbr:' + set, label: 'lbr:' + set }; }
     return withConf(tierPolicy(OPP, b, k), OPPCONF);
@@ -182,7 +185,7 @@ load('sim/bench/lbr.js');
       else if (m) { solved++; var itTarget = Math.round(P.Elite.CONFIG.iters * Math.max(0.15, Math.min(1, SCALE))); if (+m[1] < itTarget) budgetHit++; }
     }
   };
-  var curGame = null, tgtSeat = -1;
+  var curGame = null, tgtSeat = -1, psyD = {}; // psyd=1: (v3-psyche) learned psychology reads at the end of each session
   var done = 0;
   /* ---- Phase 2: long-memory checks */
   var mc = { seatOk: 0, seatBad: 0, dealsCompared: 0, dealMismatch: 0, countOk: 0, countBad: 0, countSkipped: 0, sessions: [], freshOk: 0, freshBad: 0, errors: [] };
@@ -300,6 +303,7 @@ load('sim/bench/lbr.js');
         bR += net; bA += net + cAiv;
       }
       if (MEMCHECK) memCheckEnd(g, r, seats);
+      if (A.psyd === '1' && g.eliteStores && g.eliteStores[r] && g.eliteStores[r].prof) for (var ps in g.eliteStores[r].prof) { var py2 = g.eliteStores[r].prof[ps].psy; if (py2 && +ps !== r) ['B', 'E'].forEach(function (fk3) { P.PsyRead.CFG[fk3].x.forEach(function (nm, j, X) { var c = psyD[fk3 + '.' + nm] || (psyD[fk3 + '.' + nm] = []); c.push([py2[fk3].m[j], Math.sqrt(py2[fk3].V[j * X.length + j])]); }); }); }
       for (var q in g.bots) if (g.bots[q].bench && g.bots[q].bench.diag) { var dg = g.bots[q].bench.diag(); for (var dk in dg) oppDiag[dk] = (oppDiag[dk] || 0) + dg[dk]; }
     }
     blockRaw.push(bR / (H * N)); blockAiv.push(bA / (H * N));
@@ -320,6 +324,7 @@ load('sim/bench/lbr.js');
   if (FCAL) { res.foldCal = {}; for (var fk2 in fcal) { var fc = fcal[fk2]; res.foldCal[fk2] = { n: fc.n, pred: +(fc.pred / fc.n).toFixed(4), fold: +(fc.fold / fc.n).toFixed(4) }; } }
   if (A.sopt) res.sopt = SOPT;
   if (TGTCONF) res.tgtconf = TGTCONF;
+  if (A.psyd === '1') { res.psyReads = {}; for (var pk in psyD) { var pv = psyD[pk], pm = 0, pn = 0, pp = 0; pv.forEach(function (x) { pm += x[0]; pn += x[1]; pp += Math.abs(x[0]) >= x[1] ? (x[0] > 0 ? 1 : -1) : 0; }); res.psyReads[pk] = { mean: +(pm / pv.length).toFixed(3), sd: +(pn / pv.length).toFixed(3), net_on: +(pp / pv.length).toFixed(2), n: pv.length }; } }
   if (OPPCONF) res.oppconf = OPPCONF;
   if (A.econf) res.econf = A.econf;
   if (CURVE) {
