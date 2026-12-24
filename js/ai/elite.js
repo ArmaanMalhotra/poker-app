@@ -161,7 +161,7 @@
   })();
   var pfnPending = {};
   /* v3-preflop charts (js/ai/pf/v3/pf<K><a|n><depth>[o<100 x open>].js): solved depths by table size, 'on' / 'oa' = heads-up open sizes */
-  var PF3 = {};
+  var PF3 = {'2':{'a':[6,8,10,12,15,20,25,30,40,50,75,100,200],'n':[6,8,10,12,15,20,25,30,40,50,75,100,150,200],'oa':[2,2.25,3],'on':[2,2.25,3]}};
   function v3For(K, ante) { var e = CONFIG.pfV3 && PF3[K]; return e && e[ante ? 'a' : 'n'] ? 'v' : ''; } // '' = the old chart family
   function famTag(fam) { return fam ? 'o' + Math.round(fam * 100) : ''; } // fix 3: heads-up open-size family ('' = the 2.5bb base)
   function pfnEntry(K, ante, depth, fam) { // the loaded table for (size, ante, depth[, open family]), or null (and a load is started)
