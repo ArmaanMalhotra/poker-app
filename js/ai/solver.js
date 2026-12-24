@@ -323,14 +323,15 @@
       }
       if (canRaise) {
         var tos = [], minTo = cur === 0 ? Math.max(bb, ROUND) : cur + Math.max(lastRaise, bb);
-        var list = cur === 0 ? sz.bet : sz.raise, jamMax = spec.jamMax !== undefined ? spec.jamMax : JAM_MAX;
+        var byPot = cur > 0 && !!sz.raiseP, list = cur === 0 ? sz.bet : byPot ? sz.raiseP : sz.raise, jamMax = spec.jamMax !== undefined ? spec.jamMax : JAM_MAX;
         if (raises < maxR || isRoot) list.forEach(function (f) {
-          var to = cur === 0 ? rnd(f * pot) : rnd(f * cur);
+          var to = cur === 0 ? rnd(f * pot) : byPot ? rnd(cur + f * (pot + toCall)) : rnd(f * cur); // (v3-sizing raiseP: raise by f x the pot after the call)
           to = Math.max(to, minTo);
           if (to >= 0.67 * capTo) to = capTo;                   // big relative to the stack: just shove
           tos.push(to);
         });
-        if (capTo - cur <= jamMax * (pot + toCall)) tos.push(capTo); // all-in only at a sensible stack-to-pot ratio
+        if (cur === 0 && spec.jamBet !== undefined ? capTo <= spec.jamBet * pot : capTo - cur <= jamMax * (pot + toCall)) tos.push(capTo); // all-in only at a sensible stack-to-pot ratio (v3-sizing jamBet: a separate limit for first bets)
+        if (spec.extraAt && !isRoot && X.street === street0 && raises === (spec.raises || 0) + 1 && cur === spec.extraAt.to && checked === !!spec.checked) spec.extraAt.tos.forEach(function (t) { if (t > cur && t <= capTo) tos.push(t); }); // (bench only, sim/bench/diag/offsize.js)
         if (spec.extraTo && isRoot) spec.extraTo.forEach(function (t) { if (t > cur && t <= capTo) tos.push(t); });
         var seen = {};
         tos.forEach(function (to) {
