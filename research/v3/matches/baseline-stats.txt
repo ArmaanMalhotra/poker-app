@@ -1,0 +1,13 @@
+paths [('pre:chart', 689), ('post:solver', 135), ('post:solver:safe', 63), ('pre:allin-chart', 56), ('post:solver:forced', 23), ('post:solver3', 21), ('post:solver:forced:safe', 8), ('pre:allin-call', 3), ('pre:fallback:off-tree', 2)]
+postflop decisions 250 | actions the strategy gave < 2%: 0
+flop {'checked to / first in': 102, 'bet': 29, 'bet > 2x pot': 11}
+turn {'checked to / first in': 42, 'bet': 21, 'bet > 2x pot': 0}
+river {'checked to / first in': 24, 'bet': 9, 'bet > 2x pot': 1}
+facing flop medium 9 folds of 18
+facing flop over 10 folds of 10
+facing flop small (<=40%) 8 folds of 18
+facing river medium 1 folds of 2
+facing river over 1 folds of 2
+facing river small (<=40%) 0 folds of 5
+facing turn medium 16 folds of 26
+facing turn small (<=40%) 1 folds of 1

@@ -198,149 +198,98 @@
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));
 
 /* ==================================================================== Reading an opponent's psychology (Elite only)
-   research/v3/psyche.md. The code above *plays* emotions for the lower tiers; this part *reads* them in an opponent,
-   from public information only (actions, sizes, showdowns, stacks and the public elapsed time of each action).
-   Three small online logistic regressions per opponent, each an extended Kalman filter over
-       logit P(outcome) = logit(reference rate) + base + sum_j x_j d_j
-   with prior d_j ~ N(m0_j, s0_j^2), d_j = how much that player's play moves when condition j holds. Means start at 0
-   (or at the small effect measured on real players), so nothing happens until this opponent has shown the pattern;
-   process noise q per hand lets old evidence fade.
-     F  folds facing a postflop bet    loss (<= lossN own hands after losing a big pot), stuck (session down), shown (the
-                                       bettor showed down a bluff <= shownN hands ago), hot (the bettor has bet more than
-                                       usual lately), fast / slow (its own check earlier this street was a snap / a tank)
-     G  bets when it could check       loss, stuck, hot
-     C  a shown-down bet was a bluff   size (+1 big, -1 small), fast, slow, loss
-   'base' (the player's general tendency) is estimated only so that it cannot leak into the d_j; it is NOT part of the
-   advice: general tendencies belong to the ordinary exploit layer.
-   adjust(psy, spot) -> { fold, bet, bluff: log-odds shifts, conf: {fold, bet, bluff} in 0..1, why: [...] } */
+   research/v3/psyche.md. The code above *plays* emotions for the lower tiers; this part *reads* them in an opponent, from
+   public information only (actions, sizes, showdowns, stacks, public elapsed time). Two small online logistic regressions
+   per opponent, each an extended Kalman filter over
+       logit P(outcome) = logit(reference rate) + sum_j x_j d_j,   d_j ~ N(0, s0_j^2)
+   Every d_j starts at 0, so nothing happens until THIS opponent has shown the pattern; q (variance added per hand) and
+   decay let old evidence fade; adjust() only returns a read whose |mean| >= gate x sd, capped.
+     B  a river bet / raise shown down was a bluff (made-hand percentile < bluffMade). Reference: the share that makes a
+        bluff-catcher indifferent, b / (1 + 2b). base = bluffs less / more than that, raise = the same for raises only,
+        size = its big bets are more / less honest than its small ones, fast / slow = bet timing against its own pace
+     E  enters the pot at its first preflop decision. base (never part of the advice), loss = shift in the hands after it
+        lost a big pot (1 for the first 3 hands, 0.6 up to 10), win = the same after a big win
+   On 640k hands of real players exactly these reads predicted the player's next action better than its plain average;
+   postflop tilt, revenge, shown-bluff and stuck / ahead effects did not, so they are not here. */
 (function (P) {
   'use strict';
   var clamp = P.clamp;
   var CFG = {
-    lossN: 10, bigLoss: 0.5, shownN: 20, stuck: 1.5, hotWin: 10, decay: 0.998, q: 0.0004, gate: 1,
-    F: { x: ['base', 'loss', 'stuck', 'shown', 'hot', 'fast', 'slow'], m0: [0, 0, 0, 0, 0, 0, 0], s0: [0.8, 0.45, 0.35, 0.5, 0.35, 0.6, 0.5] },
-    G: { x: ['base', 'loss', 'stuck', 'hot'], m0: [0, 0, 0, 0], s0: [0.8, 0.45, 0.35, 0.35] },
-    C: { x: ['base', 'size', 'fast', 'slow', 'loss'], m0: [0, 0, 0, 0, 0], s0: [0.8, 0.7, 0.7, 0.7, 0.45] },
-    cap: 1.2, big: 0.72, bluffMade: 0.45, tMin: 12, tFast: -0.9, tSlow: 0.9, tInstant: 400
+    q: 2e-5, decay: 0.9995, gate: 1, capB: 1.2, capE: 0.6, bigLoss: 0.5, bluffMade: 0.45, tMin: 12, tFast: -0.9, tSlow: 0.9,
+    B: { x: ['base', 'raise', 'size', 'fast', 'slow'], s0: [0.5, 0.5, 0.4, 0.6, 0.6] },
+    E: { x: ['base', 'loss', 'win'], s0: [0.8, 0.35, 0.25] }
   };
-  // reference rates: fold by street and size bucket, bet when checked to / first in by street (online pools, coarse on purpose)
-  var FOLD = { 1: [0.38, 0.47, 0.54, 0.62, 0.66], 2: [0.36, 0.47, 0.55, 0.62, 0.66], 3: [0.42, 0.52, 0.58, 0.66, 0.70] }, BET = { 1: 0.42, 2: 0.38, 3: 0.35 }, BLUFF = { 1: 0.42, 2: 0.36, 3: 0.3 };
-  function bucket(x) { return x < 0.4 ? 0 : x < 0.7 ? 1 : x < 1.0 ? 2 : x < 1.6 ? 3 : 4; }
   function logit(p) { return Math.log(p / (1 - p)); }
-  function r5(x) { return Math.round(x * 1e5) / 1e5; }
-  function filt(S) { var n = S.x.length, V = [], i, j; for (i = 0; i < n; i++) for (j = 0; j < n; j++) V.push(i === j ? S.s0[i] * S.s0[i] : 0); return { m: S.m0.slice(), V: V, n: 0 }; }
-  function fresh() { return { v: 1, h: 0, sl: 999, tl: 0, F: filt(CFG.F), G: filt(CFG.G), C: filt(CFG.C), ag: {}, tm: {} }; }
-  function get(pr) { if (!pr.psy || pr.psy.v !== 1) pr.psy = fresh(); return pr.psy; }
-  /* one observation y (0 / 1) with features x and reference rate e */
-  function upd(f, x, y, e) {
+  function r6(x) { return Math.round(x * 1e6) / 1e6; }
+  function filt(S) { var n = S.x.length, V = [], m = [], i, j; for (i = 0; i < n; i++) { m.push(0); for (j = 0; j < n; j++) V.push(i === j ? S.s0[i] * S.s0[i] : 0); } return { m: m, V: V, n: 0 }; }
+  function fresh() { return { v: 2, h: 0, sl: 999, sw: 999, B: filt(CFG.B), E: filt(CFG.E), tm: {} }; }
+  function get(pr) { if (!pr.psy || pr.psy.v !== 2) pr.psy = fresh(); return pr.psy; }
+  function upd(f, x, y, e) { // one observation y (0 / 1), features x, reference rate e
     var n = x.length, z = logit(e), i, j, g = [], s = 0;
     for (i = 0; i < n; i++) z += x[i] * f.m[i];
-    var p = clamp(1 / (1 + Math.exp(-z)), 0.03, 0.97), I = p * (1 - p);
+    var p = clamp(1 / (1 + Math.exp(-z)), 0.02, 0.98), I = p * (1 - p);
     for (i = 0; i < n; i++) { var t = 0; for (j = 0; j < n; j++) t += f.V[i * n + j] * x[j]; g.push(t); s += x[i] * t; }
     var k = 1 / (s + 1 / I), r = (y - p) / I;
-    for (i = 0; i < n; i++) f.m[i] = r5(f.m[i] + k * g[i] * r);
-    for (i = 0; i < n; i++) for (j = 0; j < n; j++) f.V[i * n + j] = r5(f.V[i * n + j] - k * g[i] * g[j]);
+    for (i = 0; i < n; i++) f.m[i] = r6(f.m[i] + k * g[i] * r);
+    for (i = 0; i < n; i++) for (j = 0; j < n; j++) f.V[i * n + j] = r6(f.V[i * n + j] - k * g[i] * g[j]);
     f.n++;
   }
-  function fade(f, S) { // forget: means drift back to the prior, variances back up (never above the prior)
-    var n = S.x.length;
-    for (var i = 0; i < n; i++) {
-      f.m[i] = r5(S.m0[i] + (f.m[i] - S.m0[i]) * CFG.decay);
-      var v = f.V[i * n + i], v0 = S.s0[i] * S.s0[i]; f.V[i * n + i] = r5(Math.min(Math.max(v, v0), v + CFG.q));
-    }
-  }
-  /* own-baseline timing: log elapsed time per class (check, bet / raise), -1 snap, 1 tank, 0 normal, null unknown */
-  function pace(psy, cls, ms) {
-    if (!(ms >= 0)) return null;
-    var B = psy.tm[cls], l = Math.log(ms + 1);
-    if (!B || B[0] < CFG.tMin) return null;
-    var z = (l - B[1]) / Math.sqrt(Math.max(0.02, B[2]));
+  function fade(f, S) { var n = S.x.length; for (var i = 0; i < n; i++) { f.m[i] = r6(f.m[i] * CFG.decay); var v = f.V[i * n + i], v0 = S.s0[i] * S.s0[i]; f.V[i * n + i] = r6(Math.min(Math.max(v, v0), v + CFG.q)); } }
+  /* a river bet's think time against this player's own postflop bets: -1 fast, 1 slow, 0 normal / unknown */
+  function pace(psy, ms) {
+    var B = psy.tm.b;
+    if (!(ms >= 0) || !B || B[0] < CFG.tMin) return 0;
+    var z = (Math.log(ms + 1) - B[1]) / Math.sqrt(Math.max(0.02, B[2]));
     return z < CFG.tFast ? -1 : z > CFG.tSlow ? 1 : 0;
   }
-  function learnPace(psy, cls, ms) {
+  function learnPace(psy, ms) {
     if (!(ms >= 0)) return;
-    var B = psy.tm[cls] || (psy.tm[cls] = [0, 0, 0.3]), l = Math.log(ms + 1), w = Math.max(0.03, 1 / (B[0] + 1)), d = l - B[1];
-    if (!B[0]) { B[0] = 1; B[1] = r5(l); return; }
-    B[1] = r5(B[1] + w * d); B[2] = r5((1 - w) * (B[2] + w * d * d)); B[0]++;
+    var B = psy.tm.b || (psy.tm.b = [0, 0, 0.3]), l = Math.log(ms + 1), w = Math.max(0.03, 1 / (B[0] + 1)), d = l - B[1];
+    if (!B[0]) { B[0] = 1; B[1] = r6(l); return; }
+    B[1] = r6(B[1] + w * d); B[2] = r6((1 - w) * (B[2] + w * d * d)); B[0]++;
   }
   function isAct(a) { return a.seat >= 0 && a.type !== 'sb' && a.type !== 'bb' && a.type !== 'ante' && a.type !== 'return' && a.type !== 'deal'; }
-  function sizeOf(a) { var cur = a.to - (a.add || 0) + (a.facing || 0); return (a.to - cur) / Math.max(1, (a.pot || 0) + (a.facing || 0)); }
-  /* the bettor's recent aggression against its own long run, -1..1. T = table-level store {seat: [short, long, n]} */
-  function heat(T, s) { var A = T && T.ag && T.ag[s]; return A && A[2] >= 30 ? clamp((A[0] - A[1]) / 0.15, -1, 1) : 0; }
-  function shownRecently(T, s, handNo) { var b = T && T.bl && T.bl[s]; return b !== undefined && handNo - b <= CFG.shownN && handNo > b ? 1 : 0; }
-  function state(psy) { return { loss: psy.sl <= CFG.lossN ? 1 : 0, stuck: psy.tl >= CFG.stuck ? 1 : 0 }; }
-  function fx(S, o) { return S.x.map(function (k) { return k === 'base' ? 1 : o[k] || 0; }); }
-  /* its last check on this street before action index idx: snap / tank? */
-  function lastCheckPace(psy, h, seat, idx) {
-    for (var k = idx - 1; k >= 0; k--) { var a = h.actions[k]; if (a.type === 'deal') return null; if (a.seat === seat && a.type === 'check') return h.el ? pace(psy, 'k' + a.street, h.el[k]) : null; }
-    return null;
-  }
-  /* end of hand. T: table-level reads shared by all opponents (this observer's own store), updated once per hand by table() after
-     every opponent's endHand. strs(board) = comboStrengths; shown = combo index or -1 */
-  function endHand(psy, h, seat, handNo, T, shown, strs) {
-    var S = state(psy), k, a, last = -1, nb = 0, st = 0, board = [], n = 0;
-    fade(psy.F, CFG.F); fade(psy.G, CFG.G); fade(psy.C, CFG.C);
-    var live = 0; for (k = 0; k < h.p.length; k++) if (h.p[k].inHand) live++;
+  function sizeOf(a) { var cur = a.to - (a.add || 0) + (a.facing || 0); return clamp((a.to - cur) / Math.max(1, (a.pot || 0) + (a.facing || 0)), 0.05, 5); }
+  function after(n) { return n <= 3 ? 1 : n <= 10 ? 0.6 : 0; }
+  function betX(psy, a, ms) { var p = pace(psy, ms); return [1, a.facing > 0 ? 1 : 0, clamp(Math.log(sizeOf(a) / 0.6) / 0.6, -1.5, 1.5), p < 0 ? 1 : 0, p > 0 ? 1 : 0]; }
+  function indiff(a) { var b = sizeOf(a); return clamp(b / (1 + 2 * b), 0.08, 0.45); }
+  /* end of hand, one opponent. shown = its combo index if it showed its cards, else -1; strs(board) = Equity.comboStrengths */
+  function endHand(psy, h, seat, shown, strs) {
+    var k, a, nr = 0, seen = false, last = null, lastMs, hu = 0;
+    fade(psy.B, CFG.B); fade(psy.E, CFG.E);
+    for (k = 0; k < h.p.length; k++) if (h.p[k].inHand) hu++;
     for (k = 0; k < h.actions.length; k++) {
       a = h.actions[k];
-      if (a.type === 'deal') { st = a.street; nb = 0; last = -1; board = a.board || board; continue; }
       if (!isAct(a)) continue;
-      if (a.type === 'fold') live--;
       var ag = a.type === 'bet' || a.type === 'raise';
       if (a.seat === seat) {
-        n++;
-        var ms = h.el ? h.el[k] : undefined, cls = (ag ? 'b' : a.type === 'check' ? 'k' : a.type === 'call' ? 'c' : 'f') + a.street;
-        if (st > 0) {
-          if (nb === 1 && last >= 0 && last !== seat) {
-            var pc = lastCheckPace(psy, h, seat, k), pot0 = Math.max(1, (a.pot || 0) - (a.facing || 0)), e = FOLD[st][bucket((a.facing || 0) / pot0)];
-            if (live + (a.type === 'fold' ? 1 : 0) > 2) e = clamp(e + 0.15, 0, 0.9);
-            upd(psy.F, fx(CFG.F, { loss: S.loss, stuck: S.stuck, shown: shownRecently(T, last, handNo), hot: heat(T, last), fast: pc === -1 ? 1 : 0, slow: pc === 1 ? 1 : 0 }), a.type === 'fold' ? 1 : 0, e);
-          } else if (nb === 0) upd(psy.G, fx(CFG.G, { loss: S.loss, stuck: S.stuck, hot: 0 }), ag ? 1 : 0, BET[st]);
-          if (ag && shown >= 0 && strs && board.length >= 3) {
-            var q = strs(board), sv = st === 3 ? q.made[shown] : q.str[shown], pb = pace(psy, cls, ms), z = sizeOf(a);
-            upd(psy.C, fx(CFG.C, { size: z >= CFG.big ? 1 : -1, fast: pb === -1 ? 1 : 0, slow: pb === 1 ? 1 : 0, loss: S.loss }), sv < CFG.bluffMade ? 1 : 0, BLUFF[st]);
-          }
+        if (a.street === 0 && !seen) {
+          seen = true;
+          if (a.type !== 'check') upd(psy.E, [1, after(psy.sl), after(psy.sw)], a.type === 'fold' ? 0 : 1, hu === 2 ? (nr ? 0.6 : 0.85) : nr === 0 ? 0.28 : nr === 1 ? 0.22 : 0.1);
         }
-        learnPace(psy, cls, ms);
-      }
-      if (ag) { last = a.seat; nb++; }
+        if (a.street > 0 && ag) { if (a.street === 3) { last = a; lastMs = h.el ? h.el[k] : undefined; } else learnPace(psy, h.el ? h.el[k] : undefined); }
+      } else if (ag && a.street === 3) last = null; // someone raised after its bet: not the last river aggressor
+      if (ag && a.street === 0) nr++;
     }
-    psy.h++;
+    if (last && shown >= 0 && h.board.length === 5) upd(psy.B, betX(psy, last, lastMs), strs(h.board).made[shown] < CFG.bluffMade ? 1 : 0, indiff(last));
+    if (last) learnPace(psy, lastMs);
+    psy.h++; if (psy.sl < 999) psy.sl++; if (psy.sw < 999) psy.sw++;
     var net = h.result && h.result.net ? h.result.net[seat] || 0 : 0, st0 = Math.max(1, h.startStacks[seat]);
-    if (psy.sl < 999) psy.sl++;
-    if (net <= -CFG.bigLoss * st0) psy.sl = 1;
-    psy.tl = r5(clamp(psy.tl * 0.99 - net / st0, 0, 5)); // session pressure: losses in stacks, wins pay it back
+    if (net <= -CFG.bigLoss * st0) psy.sl = 1; else if (net >= CFG.bigLoss * st0) psy.sw = 1;
   }
-  /* table-level reads: every seat's recent and long-run aggression, and who showed down a river bluff */
-  function table(T, h, handNo, shownList, comboOf, strs) {
-    T.ag = T.ag || {}; T.bl = T.bl || {};
-    var cn = {}, k, a, river = {};
-    for (k = 0; k < h.actions.length; k++) { a = h.actions[k]; if (!isAct(a)) continue; var c = cn[a.seat] || (cn[a.seat] = [0, 0]); c[1]++; if (a.type === 'bet' || a.type === 'raise') { c[0]++; if (a.street === 3) river[a.seat] = 1; } }
-    for (var s in cn) { var x = cn[s][0] / cn[s][1], A = T.ag[s] || (T.ag[s] = [x, x, 0]); A[2]++; A[0] = r5(A[0] + (x - A[0]) * 2 / (CFG.hotWin + 1)); A[1] = r5(A[1] + (x - A[1]) / Math.min(A[2] + 4, 200)); }
-    if (h.board && h.board.length === 5) (shownList || []).forEach(function (s2) { if (river[s2] && strs(h.board).made[comboOf(s2)] < CFG.bluffMade) T.bl[s2] = handNo; });
-  }
-  /* advice for one linear predictor: sum of the active d_j whose |mean| >= gate x sd; conf = share of prior variance removed */
-  function read(f, S, o, why, tag, on) {
-    var x = fx(S, o), n = x.length, s = 0, c = 0, w = 0;
-    for (var i = 1; i < n; i++) {
+  function read(f, S, x, from, on, cap, why) { // sum of the active reads and the share of prior variance removed
+    var n = x.length, s = 0, c = 0, w = 0;
+    for (var i = from; i < n; i++) {
       if (!x[i] || (on && on.indexOf(S.x[i]) < 0)) continue;
       var sd = Math.sqrt(Math.max(1e-6, f.V[i * n + i])), m = f.m[i];
       if (Math.abs(m) < CFG.gate * sd) continue;
-      var d = x[i] * m, cf = clamp(1 - sd * sd / (S.s0[i] * S.s0[i]), 0, 1);
-      s += d; c += Math.abs(d) * cf; w += Math.abs(d); why.push(tag + ':' + S.x[i] + ' ' + (d > 0 ? '+' : '') + d.toFixed(2));
+      s += x[i] * m; w += Math.abs(x[i] * m); c += Math.abs(x[i] * m) * clamp(1 - sd * sd / (S.s0[i] * S.s0[i]), 0, 1); why.push(S.x[i] + ' ' + (x[i] * m > 0 ? '+' : '') + (x[i] * m).toFixed(2));
     }
-    return { d: clamp(s, -CFG.cap, CFG.cap), c: w > 0 ? c / w : 0 };
+    return { d: clamp(s, -cap, cap), c: w > 0 ? c / w : 0, why: why };
   }
-  /* spot: { h, seat (the opponent), me (the bettor it would face), handNo, T, idx (its bet / raise to interpret, or -1), on (signal names, null = all) } */
-  function adjust(psy, spot) {
-    var S = state(psy), h = spot.h, why = [], pc = lastCheckPace(psy, h, spot.seat, h.actions.length);
-    var o = { loss: S.loss, stuck: S.stuck, shown: shownRecently(spot.T, spot.me, spot.handNo), hot: heat(spot.T, spot.me), fast: pc === -1 ? 1 : 0, slow: pc === 1 ? 1 : 0 };
-    var F = read(psy.F, CFG.F, o, why, 'fold', spot.on), G = read(psy.G, CFG.G, { loss: S.loss, stuck: S.stuck }, why, 'bet', spot.on), C = { d: 0, c: 0 };
-    if (spot.idx >= 0) {
-      var a = h.actions[spot.idx], pb = h.el ? pace(psy, 'b' + a.street, h.el[spot.idx]) : null;
-      C = read(psy.C, CFG.C, { size: sizeOf(a) >= CFG.big ? 1 : -1, fast: pb === -1 ? 1 : 0, slow: pb === 1 ? 1 : 0, loss: S.loss }, why, 'bluff', spot.on);
-    }
-    return { fold: F.d, bet: G.d, bluff: C.d, conf: { fold: F.c, bet: G.c, bluff: C.c }, why: why };
-  }
-  P.PsyRead = { CFG: CFG, fresh: fresh, get: get, endHand: endHand, table: table, adjust: adjust, state: state, heat: heat, pace: pace, upd: upd };
+  /* log-odds that this river bet / raise is a bluff, relative to a balanced one; {d, c (confidence 0..1), why} */
+  function riverBluff(psy, a, ms, on) { return read(psy.B, CFG.B, betX(psy, a, ms), 0, on, CFG.capB, []); }
+  /* log-odds shift of its entering a pot in the current hand (its general looseness is NOT included) */
+  function entry(psy, on) { return read(psy.E, CFG.E, [1, after(psy.sl), after(psy.sw)], 1, on, CFG.capE, []); }
+  P.PsyRead = { CFG: CFG, fresh: fresh, get: get, endHand: endHand, riverBluff: riverBluff, entry: entry, upd: upd };
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));

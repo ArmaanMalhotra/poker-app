@@ -45,6 +45,7 @@
    opp=h:<pool>  human-model bots (sim/bench/humanbots.js: pros | hhq | low | sticky); hum=1 flags every opponent seat as a
             human seat (state.seats[s].isHuman, which the app sets for the player's seat), so Elite's human-only layers apply
    opp=psy:<kind>[:strength]  opponents with one psychological habit (sim/bench/psybots.js; research/v3/psyche.md)
+   uneven   lo-hi: random stacks (log-uniform, bb) per seat and deal instead of `depth` for everyone, e.g. uneven=5-150 (lib.js prepHand)
    tiltthr  thresholds for the tilt-detection precision/recall (default 0.15,0.25,0.4); tiltkey = profile field to read.
             Tilt metrics are produced automatically when the opponent is s:tilter.
    Reports bb/100 for the target with 95% CIs: naive (seat-hands as iid), duplicate, duplicate + all-in EV,
@@ -302,7 +303,7 @@ load('sim/bench/lbr.js');
         bR += net; bA += net + cAiv;
       }
       if (MEMCHECK) memCheckEnd(g, r, seats);
-      if (A.psyd === '1' && g.eliteStores && g.eliteStores[r] && g.eliteStores[r].prof) for (var ps in g.eliteStores[r].prof) { var py2 = g.eliteStores[r].prof[ps].psy; if (py2 && +ps !== r) ['F', 'G', 'C'].forEach(function (fk3) { P.PsyRead.CFG[fk3].x.forEach(function (nm, j, X) { var c = psyD[fk3 + '.' + nm] || (psyD[fk3 + '.' + nm] = []); c.push([py2[fk3].m[j], Math.sqrt(py2[fk3].V[j * X.length + j])]); }); }); }
+      if (A.psyd === '1' && g.eliteStores && g.eliteStores[r] && g.eliteStores[r].prof) for (var ps in g.eliteStores[r].prof) { var py2 = g.eliteStores[r].prof[ps].psy; if (py2 && +ps !== r) ['B', 'E'].forEach(function (fk3) { P.PsyRead.CFG[fk3].x.forEach(function (nm, j, X) { var c = psyD[fk3 + '.' + nm] || (psyD[fk3 + '.' + nm] = []); c.push([py2[fk3].m[j], Math.sqrt(py2[fk3].V[j * X.length + j])]); }); }); }
       for (var q in g.bots) if (g.bots[q].bench && g.bots[q].bench.diag) { var dg = g.bots[q].bench.diag(); for (var dk in dg) oppDiag[dk] = (oppDiag[dk] || 0) + dg[dk]; }
     }
     blockRaw.push(bR / (H * N)); blockAiv.push(bA / (H * N));

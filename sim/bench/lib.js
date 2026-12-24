@@ -31,7 +31,7 @@ var BENCH = (function () {
   'use strict';
   var FILES = ['js/core/rng.js', 'js/core/cards.js', 'js/core/evaluator.js', 'js/core/equity.js', 'js/core/engine.js', 'js/tourney.js', 'js/ai/preflop_data.js',
     'js/ai/ranges.js', 'js/ai/opponentModel.js', 'js/ai/psyche.js', 'js/ai/tourneyPsyche.js', 'js/ai/archetypes.js', 'js/ai/leaks.js', 'js/ai/timing.js',
-    'js/ai/chat.js', 'js/ai/brain.js', 'js/ai/solver.js', 'js/ai/elite_preflop.js', 'js/ai/elite.js', 'js/game.js'];
+    'js/ai/chat.js', 'js/ai/brain.js', 'js/ai/solver.js', 'js/ai/elite_preflop.js', 'js/ai/icmpf.js', 'js/ai/elite.js', 'js/game.js'];
   var P = null;
   var args = {};
   if (globalThis.arguments) Array.prototype.slice.call(globalThis.arguments).forEach(function (a) { var kv = String(a).split('='); args[kv[0]] = kv.length > 1 ? kv.slice(1).join('=') : '1'; });
@@ -41,7 +41,7 @@ var BENCH = (function () {
   function loadAll() {
     if (P) return P;
     var root = args.jsroot ? String(args.jsroot).replace(/\/$/, '') : null;
-    FILES.forEach(function (f) { load(root ? root + f.slice(2) : f); });
+    FILES.forEach(function (f) { if (root && /icmpf/.test(f)) { try { load(root + f.slice(2)); } catch (e) { /* older trees have no tournament solver */ } return; } load(root ? root + f.slice(2) : f); });
     P = globalThis.Poker;
     return P;
   }
@@ -169,6 +169,8 @@ var BENCH = (function () {
   function prepHand(g, btn, depth, dealSeed) {
     var st = g.state, N = st.seats.length;
     for (var s = 0; s < N; s++) { st.seats[s].stack = depth * st.bb; st.seats[s].busted = false; st.seats[s].place = 0; }
+    // uneven=<lo>-<hi> (v3-bughunt): each seat of each deal starts with its own log-uniform stack in [lo, hi] bb (the same in every rotation)
+    if (args.uneven) { var ur = args.uneven.split('-').map(Number); for (s = 0; s < N; s++) st.seats[s].stack = Math.max(1, Math.round(st.bb * ur[0] * Math.pow(ur[1] / ur[0], mix(mix(dealSeed >>> 0, 0x57ac), s) / 4294967296))); }
     if (N === 2) { st.bbPos = btn; } // engine: bb = next(bbPos), sb = btn = next(bb)
     else { st.sbPos = btn; st.bbPos = (btn + 1) % N; } // engine: btn = prevSB, sb = prevBB, bb = next(prevBB)
     st.rng = dealSeed >>> 0 || 1;

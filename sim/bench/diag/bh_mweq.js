@@ -1,0 +1,8 @@
+/* v3 bug hunt: Monte Carlo data for the multiway preflop equity fit (elite.js mwEq): jsc sim/bench/diag/bh_mweq.js -- <seed>; one line per spot: class n EQ1 EQ3 log-ratio mc old pair suited hi lo */
+load('sim/bench/diag/bh_lib.js'); var P=BH.P,R=P.Ranges,C=P.Cards,rng=new P.RNG(+(arguments[0]||5)),f=P.Eval.evaluate;
+var CB=[]; for(var a=0;a<52;a++)for(var b=0;b<a;b++)CB.push([a,b,C.classOf(a,b)]);
+function cum(w){var o=new Float64Array(CB.length),t=0;for(var i=0;i<CB.length;i++){t+=w[CB[i][2]];o[i]=t;}return o;}
+function draw(c){var x=rng.next()*c[c.length-1],lo=0,hi=c.length-1;while(lo<hi){var m=(lo+hi)>>1;if(c[m]>x)hi=m;else lo=m+1;}return CB[lo];}
+function mc(h,ws,n){var cs=ws.map(cum),t=0,i=0,used=new Uint8Array(52),g=0;while(i<n&&g++<n*50){used.fill(0);used[h[0]]=used[h[1]]=1;var hs=[h],ok=true;for(var k=0;k<cs.length;k++){var d=draw(cs[k]);if(used[d[0]]||used[d[1]]){ok=false;break;}used[d[0]]=used[d[1]]=1;hs.push(d);}if(!ok)continue;var bd=[];while(bd.length<5){var c=rng.int(52);if(!used[c]){used[c]=1;bd.push(c);}}var v0=f(h.concat(bd)),win=1,tie=1;for(k=1;k<hs.length;k++){var v=f([hs[k][0],hs[k][1]].concat(bd));if(v>v0){win=0;break;}if(v===v0)tie++;}t+=win/tie;i++;}return t/i;}
+for(var q=0;q<260;q++){ var a=rng.int(52),b;do{b=rng.int(52);}while(b===a);var cls=C.classOf(a,b),n=2+rng.int(5),ws=[],pr=1,fr=[];for(var k=0;k<n;k++){var x=0.03*Math.pow(30,rng.next()),hu=rng.next()<0.5;fr.push(x);ws.push(R.topOf(R.uniform169(),x,hu));pr*=R.eqVsClassWeights(cls,ws[k])/R.EQ1[cls];}
+print([cls,n,R.EQ1[cls].toFixed(4),R.EQ3[cls].toFixed(4),Math.log(pr).toFixed(4),mc([a,b],ws,2500).toFixed(4),R.multiwayEq(cls,ws).toFixed(4),C.CLASS_PAIR[cls]?1:0,C.CLASS_SUITED[cls]?1:0,C.CLASS_HI[cls],C.CLASS_LO[cls]].join(' ')); }
