@@ -295,17 +295,14 @@
     }
     return { d: clamp(s, -cap, cap), c: w > 0 ? c / w : 0, why: why };
   }
-  /* log-odds that this river bet / raise is a bluff, relative to a balanced one; {d, c (confidence 0..1), why}.
-     pop: start from people's average instead of from balance */
-  function riverBluff(psy, a, ms, on, pop) {
-    if (pop) {
-      var o = read(psy.R, CFG.B, betX(psy, a, ms), 0, on, 9, []), d0 = logit(people(a)) - logit(indiff(a)), t = Math.abs(d0) + Math.abs(o.d);
-      o.why.unshift('people ' + (d0 > 0 ? '+' : '') + d0.toFixed(2));
-      return { d: clamp(d0 + o.d, -CFG.capB, CFG.capB), c: t > 0 ? (Math.abs(d0) * CFG.popC + Math.abs(o.d) * o.c) / t : 0, why: o.why };
-    }
-    return read(psy.B, CFG.B, betX(psy, a, ms), 0, on, CFG.capB, []);
+  /* how often this river bet / raise should be a bluff: {t: logit of the share, own: this player's learned part, c: confidence}, or null.
+     pop: start from what people do instead of from balance; own = false: leave this player's showdowns to another model (CONFIG.rm) */
+  function riverShare(psy, a, ms, on, pop, own) {
+    var o = own ? read(pop ? psy.R : psy.B, CFG.B, betX(psy, a, ms), 0, on, CFG.capB, []) : { d: 0, c: 0, why: [] };
+    if (!pop && !o.d) return null;
+    return { t: logit(pop ? people(a) : indiff(a)) + o.d, own: o.d, c: pop ? CFG.popC + (1 - CFG.popC) * o.c : o.c, why: o.why };
   }
   /* log-odds shift of its entering a pot in the current hand (its general looseness is NOT included) */
   function entry(psy, on) { return read(psy.E, CFG.E, [1, after(psy.sl), after(psy.sw)], 1, on, CFG.capE, []); }
-  P.PsyRead = { CFG: CFG, fresh: fresh, get: get, endHand: endHand, riverBluff: riverBluff, entry: entry, upd: upd };
+  P.PsyRead = { CFG: CFG, fresh: fresh, get: get, endHand: endHand, riverShare: riverShare, entry: entry, upd: upd };
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));
