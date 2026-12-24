@@ -27,3 +27,5 @@ sim/blueprint/runs/
 # Archived experiment data from old worktrees (local only)
 sim/archive/
 sim/play/out/
+# v3-exploit: raw bench output
+sim/bench/out/v3x/

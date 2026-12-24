@@ -37,7 +37,7 @@ function game(tiers, archs, seed, depth) {
   var rows = { elite: [], other: [] }, archs = ['showman', 'beginner', 'predator', 'intermediate', 'pressurer', 'beginner'];
   var tiers = ['elite', 'beginner', 'elite', 'intermediate', 'elite', 'beginner'];
   var g = game(tiers, [archs[0], null, archs[2], null, archs[4], null], 11);
-  for (var k = 0; k < 70; k++) {
+  for (var k = 0; k < 210; k++) { // (v3-bughunt: 70 hands were too few, the p-value of the unchanged tiers moved with the hands dealt)
     for (var s = 0; s < 6; s++) { g.state.seats[s].stack = 1000; g.state.seats[s].busted = false; }
     g.startHand();
     var h = g.state.hand, guard = 0;

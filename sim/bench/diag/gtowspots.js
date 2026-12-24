@@ -14,8 +14,8 @@ load('sim/bench/ext/bridge.js');
   if (A.cfg) A.cfg.split(',').forEach(function (kv) { var p = kv.split(':'), v = p.slice(1).join(':'); try { v = JSON.parse(v); } catch (e) { } P.Elite.CONFIG.search[p[0]] = v; });
   if (A.econf) A.econf.split(',').forEach(function (kv) { var p = kv.split(':'), v = p.slice(1).join(':').replace(/;/g, ','); try { v = JSON.parse(v); } catch (e) { } P.Elite.CONFIG[p[0]] = v; }); // (a list value is written with ';': v3TurnNodes:[2000;1000])
   if (A.pfxconf) A.pfxconf.split(',').forEach(function (kv) { var p = kv.split(':'), v = p.slice(1).join(':'); try { v = JSON.parse(v); } catch (e) { } P.Elite.CONFIG.pfx[p[0]] = v; });
-  var lastObs = null; // the last observation solve on the spot's street: its depth, iterations and tree size (the gadget's alt values come from it)
-  P.EliteDiag = { onSolve: function (s, spec, t) { if (t.kind === 'obs') lastObs = { len: spec.board.length, depth: spec.depth || 0, it: s.t, n: spec.v3n || 0, leaf: spec.leaf }; } };
+  var lastObs = null, decMs = 0; // the last observation solve on the spot's street: its depth, iterations and tree size (the gadget's alt values come from it)
+  P.EliteDiag = { onSolve: function (s, spec, t) { if (/^decide/.test(t.kind)) decMs += t.buildMs + t.runMs; if (t.kind === 'obs') lastObs = { ms: t.buildMs + t.runMs, thin: spec.v3thin || 0, len: spec.board.length, depth: spec.depth || 0, it: s.t, n: spec.v3n || 0, leaf: spec.leaf }; } };
   var lines = read(A['in']).split('\n'), EVERY = +(A.every || 10), MAX = +(A.max || 200), POS = A.pos || 'BB', ST = +(A.st || 0), OFF = +(A.off || 0);
   var snap = A.snap ? JSON.parse(read(A.snap)) : null;
   var r0 = B.handle({ cmd: 'init', restore: snap && (snap.snap || snap) });
@@ -47,6 +47,7 @@ load('sim/bench/ext/bridge.js');
       var kk = spots[q], prefix = str.slice(0, cuts[kk - 1].end), stt = toks[kk].st;
       if (str[cuts[kk - 1].end] === '/') { /* cannot happen: a bet never ends a street */ }
       var req = { cmd: 'act', hand: r.i, seed: seedOf(r.i), client_pos: cp, hole: r.hole, board: r.board.slice(0, bl[stt]), action: prefix, replay: true };
+      decMs = 0; lastObs = null;
       var res = B.handle(req);
       var cur = B.cur(); if (cur) cur.sent = {};
       if (!res.ok) { print('ERR ' + JSON.stringify({ hand: r.i, at: prefix, e: res.error })); break; }
@@ -56,7 +57,7 @@ load('sim/bench/ext/bridge.js');
         var sol = ls.sol, rr = sol.rootRangeStrategy(), Hh = rr.H, fr = {}, tw = 0;
         for (var i2 = 0; i2 < Hh.n; i2++) tw += Hh.w[i2];
         rr.acts.forEach(function (a, j) { var s = 0; for (var i3 = 0; i3 < Hh.n; i3++) s += Hh.w[i3] * rr.st[i3 * rr.A + j]; fr[a.kind + (a.to ? ' ' + a.to : '')] = +(s / tw).toFixed(3); });
-        rec.freq = fr; rec.safe = !!sol.safe; rec.it = sol.t; rec.leaf = sol.spec && sol.spec.leaf; rec.obs = lastObs; rec.depth = sol.spec && sol.spec.depth || 0; rec.eng = sol.spec && sol.spec.eng || 'js'; rec.spr = sol.spec ? +(Math.min(sol.spec.stacks[0], sol.spec.stacks[1]) / sol.spec.pot).toFixed(1) : 0;
+        rec.freq = fr; rec.safe = !!sol.safe; rec.it = sol.t; rec.leaf = sol.spec && sol.spec.leaf; rec.obs = lastObs; rec.decMs = decMs; rec.depth = sol.spec && sol.spec.depth || 0; rec.eng = sol.spec && sol.spec.eng || 'js'; rec.spr = sol.spec ? +(Math.min(sol.spec.stacks[0], sol.spec.stacks[1]) / sol.spec.pot).toFixed(1) : 0;
         if (A.dump === '1') {
           var sp = sol.spec, o = {}; for (var q2 in sp) if (q2 !== 'rng' && q2 !== 'ranges' && q2 !== 'gadget' && q2 !== 'lock' && q2 !== 'cancel') o[q2] = sp[q2];
           o.ranges = sp.ranges.map(function (w) { var a = []; for (var c = 0; c < w.length; c++) if (w[c] > 1e-6) a.push([c, +w[c].toPrecision(4)]); return a; });
