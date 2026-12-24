@@ -106,7 +106,7 @@ if (REST) [true, false].forEach(function (pfN) {
       var seat = h.toAct, pre = h.street === 0, toks = pre ? P.Elite.pfHistory(st) : null, d = g.decideBot();
       if (pre) {
         var note = (d.meta.notes || []).join(' '), firstIn = toks && toks.spare > 0 && !toks.entered && seat !== h.sbSeat && seat !== h.bbSeat;
-        if (firstIn) { ok(/reads/.test(note), 'elite in a spare early seat, first in, uses the fallback'); fb++; }
+        if (firstIn) { var es = P.Elite.CONFIG.bhEarlySeat; ok(/reads/.test(note) === !es, 'elite in a spare early seat, first in: ' + (es ? 'the chart (bhEarlySeat, v3-bughunt)' : 'the fallback')); fb++; }
         if (toks === null) offTree++;
         else {
           checked++;
