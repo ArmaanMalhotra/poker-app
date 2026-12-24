@@ -38,6 +38,18 @@ a = run(o, { bhJamCallers: false }); b = run(o);
 ok(a.pFold > 0.99 && p(b, 'call') > 0.98, 'bhJamCallers: AA over a jam and two calls ' + pct(p(a, 'call')) + ' -> ' + pct(p(b, 'call')));
 o.hole = '7h2d'; b = run(o); ok(b.pFold > 0.95, 'bhJamCallers: 72o folds (' + pct(b.pFold) + ')');
 
+// bhMwEq: equity against three calling ranges (55: 24.2% by Monte Carlo, the shared approximation says 14.7%)
+var R = P.Ranges, w3 = [R.topOf(R.uniform169(), 0.28, false), R.topOf(R.uniform169(), 0.15, false), R.topOf(R.uniform169(), 0.2, false)];
+[['5h5d', 0.242], ['7h6h', 0.235], ['AhAd', 0.655], ['Kh7d', 0.157]].forEach(function (x) {
+  var c = BH.cards(x[0]), e = P.Elite.mwEq(P.Cards.classOf(c[0], c[1]), w3), old = R.multiwayEq(P.Cards.classOf(c[0], c[1]), w3);
+  ok(Math.abs(e - x[1]) < 0.045, 'bhMwEq: ' + x[0] + ' vs three ranges ' + pct(old) + ' -> ' + pct(e) + ' (Monte Carlo ' + pct(x[1]) + ')');
+});
+
+// bhCallers, on-tree but no overcall: 55 on the button behind an open and a cold call
+o = { n: 6, stacks: all(100), hero: 'BTN', hole: '5h5d', line: [['LJ', 'f'], ['HJ', 2.2], ['CO', 'c']] };
+a = run(o, { bhCallers: false }); b = run(o);
+ok(a.pFold > 0.9 && p(b, 'call') > 0.8, 'bhCallers: 55 on the button behind an open and a call folds ' + pct(a.pFold) + ' -> ' + pct(b.pFold));
+
 // bhEarlySeat: first in from the 10th seat
 [['QhQd', 25], ['AhAd', 25], ['QhQd', 50]].forEach(function (x) {
   function first(conf, hole) {

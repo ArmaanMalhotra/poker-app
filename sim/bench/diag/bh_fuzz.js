@@ -1,5 +1,5 @@
 /* Fuzz for the v3 bug hunt: whole hands at random tables (2-10 players, uneven 1-300bb stacks, antes, odd blinds, tournaments), Elite in
-   some seats, random / tier opponents who also make random legal actions. jsc sim/bench/diag/bh_fuzz.js -- seed=1 hands=300 [equal=1] [conf=k:v;k:v] [dump=path substring]
+   some seats, random / tier opponents who also make random legal actions. jsc sim/bench/diag/bh_fuzz.js -- seed=1 hands=300 [equal=1] [conf=k:v;k:v] [dump=path substring] [mono=share of preflop decisions]
    Checks every Elite decision (invariants) and prints how often each path fires. */
 var A = {}; Array.prototype.slice.call(globalThis.arguments || []).forEach(function (a) { var kv = a.split('='); A[kv[0]] = kv.slice(1).join('='); });
 load('sim/bench/diag/bh_lib.js');
@@ -18,6 +18,7 @@ P.Solver.solve3 = function (spec) {
   tr.forEach(function (x) { var n = x[0], Hh = s.H[n.p], st = P.Solver.regMatch(n.sum, Hh.n, n.acts.length), Am = n.acts.length; if (n.p === N.p) { own *= st[Hh.pos[combo] * Am + x[1]]; return; } var w = 0, m = 0; for (var h = 0; h < Hh.n; h++) { w += Hh.w[h]; m += Hh.w[h] * st[h * Am + x[1]]; } opp = Math.min(opp, m / w); });
   r3.push([tr.length, own, opp]); return s;
 };
+var nMono = 0, LADDERS = [['2h2d', '5h5d', '8h8d', 'ThTd', 'QhQd', 'KhKd', 'AhAd'], ['Ah8h', 'AhTh', 'AhJh', 'AhQh', 'AhKh'], ['Ah9d', 'AhTd', 'AhJd', 'AhQd', 'AhKd'], ['Kh9d', 'KhTd', 'KhJd', 'KhQd'], ['Kh8h', 'KhTh', 'KhQh']];
 var T = ['beginner', 'intermediate', 'advanced', 'elite', 'elite'];
 for (var k = 0; k < H; k++) {
   var n = 2 + rng.int(9), bb = rng.pick([10, 20, 50, 100, 200]), tour = rng.next() < 0.25, tiers = [], i;
@@ -39,6 +40,18 @@ for (var k = 0; k < H; k++) {
           var pa = d.meta.path; paths[pa] = (paths[pa] || 0) + 1;
           if (A.dump && pa && pa.indexOf(A.dump) >= 0) print('DUMP ' + pa + ' ' + desc(g, seat) + ' ' + JSON.stringify(d.meta.probs, function (k, v) { return typeof v === 'number' ? +v.toFixed(2) : v; }));
           var pr = d.meta.probs || {}, sum = 0, q; for (q in pr) { sum += pr[q]; if (!(pr[q] >= -1e-9 && pr[q] <= 1 + 1e-9)) flag('prob-range', desc(g, seat) + ' ' + JSON.stringify(pr)); }
+          if (A.mono && h.street === 0 && L.toCall > 0 && g.aiRng.next() < +(A.mono)) { // a dominating hand must not fold where the dominated one plays
+            var keep = h.holes[seat], bot0 = g.bots[seat];
+            LADDERS.forEach(function (ld) {
+              var pv = -1, ph = '', pp = '';
+              ld.forEach(function (hh) {
+                h.holes[seat] = BH.cards(hh); P.EliteDiag = {}; var dm = P.Elite.decide(bot0, g.eliteView(seat)).meta; P.EliteDiag = undefined; var f1 = dm.probs.fold || 0; nMono++;
+                if (pv >= 0 && f1 > pv + 0.3) flag('mono', hh + ' folds ' + f1.toFixed(2) + ', ' + ph + ' ' + pv.toFixed(2) + ' ' + dm.path + ' ' + desc(g, seat) + ' ' + dm.notes.join('|'));
+                pv = f1; ph = hh;
+              });
+            });
+            h.holes[seat] = keep;
+          }
           if (Math.abs(sum - 1) > 0.02) flag('prob-sum', desc(g, seat) + ' ' + pa + JSON.stringify(pr));
           var pf = pr.fold || 0;
           if (L.toCall === 0 && (act.type === 'fold' || pf > 0)) flag('fold-free', desc(g, seat) + ' ' + pa + JSON.stringify(pr));

@@ -154,10 +154,12 @@
        bhMwEq      preflop equity against several ranges: Ranges.multiwayEq (the shared approximation, untouched for the other tiers)
                    is 3 to 8 points too low against real calling ranges (55 against three: 15% for a true 24%), so Elite folded
                    too much in every multiway all-in. mwEq is refitted to 1560 Monte Carlo spots (sim/bench/diag/bh_mweq.js) (held-out error 1.4 points)
+       bhBfRatio   tournaments: the bubble-factor correction of a chart call-off scales the chart's probability by the change of the
+                   exact one (before, it was a difference: where the two disagreed 55 kept half its calls and 88 none)
        bhUneven3   3-way postflop solve with a shortest stack below bhUneven3 x the second deepest (or a bet above it): the n-way
                    solver with real stacks and side pots; decide3 gives everyone the shortest stack, so a 12bb bet with a 5bb
                    player in the pot was priced as a 5bb call. 0 = off */
-  CONFIG.bhJamCallers = true; CONFIG.bhEarlySeat = true; CONFIG.bhCallers = true; CONFIG.bhMwEq = true; CONFIG.bhUneven3 = 0.6;
+  CONFIG.bhJamCallers = true; CONFIG.bhEarlySeat = true; CONFIG.bhCallers = true; CONFIG.bhMwEq = true; CONFIG.bhBfRatio = true; CONFIG.bhUneven3 = 0.6;
   CONFIG.bhExcess = true; CONFIG.bhJamDepth = true; CONFIG.bhEffRaise = true; CONFIG.bhLimpFold = true; CONFIG.bhNoRaise = true;
 
   /* ------------------------------------------------------------------ preflop chart lookup */
@@ -1840,7 +1842,7 @@
       for (c = 0; c < 169; c++) model[c] = J.w0[c] + ext[c];
     } else if (fUse < J.f0 - 1e-9) model = R.topOf(J.w0, fUse / J.f0, true); // tighter: the weakest jams go first
     var shift = 0, s0 = model || bf !== 1 ? soft(J.w0, 1) : 0, sb = bf !== 1 ? soft(J.w0, bf) : s0;
-    if (bf !== 1) shift = sb - s0; // bubble pressure: always
+    if (bf !== 1) shift = !CONFIG.bhBfRatio ? sb - s0 : sb < s0 ? p0 * (sb / s0 - 1) : (1 - p0) * (1 - (1 - sb) / Math.max(1e-9, 1 - s0)); // bubble pressure: always; (v3-bughunt) as a ratio
     if (model) {
       var dx = lam * (soft(model, bf) - sb);
       // budget (pfx): what the extra calls (folds) would lose against the equilibrium jam range
@@ -2876,5 +2878,5 @@
     }
   }
 
-  P.Elite = { CONFIG: CONFIG, decide: decide, coachSpot: coachSpot, thinkPlan: thinkPlan, preAct: preAct, postAct: postAct, afterHand: afterHand, chart: chart, pfHistory: pfHistory, extraSeats: extraSeats, pfRangeOf: pfRangeOf, pfStrategyAt: pfStrategyAt, deepTree: deepTree, harmonic: harmonic, prof: prof , pfx: { delta: pfxDelta, Q: pfxQ, stat: pfxStat, record: pfxRecord, tilt: pfxTilt }};
+  P.Elite = { mwEq: mwEq, CONFIG: CONFIG, decide: decide, coachSpot: coachSpot, thinkPlan: thinkPlan, preAct: preAct, postAct: postAct, afterHand: afterHand, chart: chart, pfHistory: pfHistory, extraSeats: extraSeats, pfRangeOf: pfRangeOf, pfStrategyAt: pfStrategyAt, deepTree: deepTree, harmonic: harmonic, prof: prof , pfx: { delta: pfxDelta, Q: pfxQ, stat: pfxStat, record: pfxRecord, tilt: pfxTilt }};
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));
