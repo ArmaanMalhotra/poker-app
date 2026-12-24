@@ -36,7 +36,14 @@ var SB_OPEN = S <= 15 ? 2.5 : 3.0, ISO = S <= 15 ? 3.0 : 3.5;
 if (args.sbopen) SB_OPEN = +args.sbopen;
 if (args.iso) ISO = +args.iso;
 var RAISE_CAP = 0.42;
+// v3-preflop: ip= (in-position bonus at full SPR, default 0.07), kip= (realisation slope of the last player to act, default
+// kappa), hf= (weight of the class playability term HF - 1, default 1), hv=<json file of 169 values replacing HF - 1>. See
+// research/v3/preflop.md
+// fit=1 = the model shipped with P.PreSolver (js/ai/solver.js FIT) incl. its multiway share correction: what the v3 charts use
+var FITM = null; if (+args.fit) { load('js/ai/ranges.js'); load('js/ai/solver.js'); FITM = P.PreSolver.model(); ['ip', 'kappa', 'kip', 'sprd'].forEach(function (k) { args[k] = FITM[k]; }); OOP = FITM.oop; }
+var IPB = args.ip !== undefined ? +args.ip : 0.07, HFW = +(args.hf || 1);
 var KAPPA = +(args.kappa || 1.15), SPRD = +(args.sprd || 3.5); // how strongly realisation tracks equity // non-all-in raises allowed while raise-to < 42% of stack
+var KIP = args.kip !== undefined ? +args.kip : KAPPA;
 var SBi = NP - 2, BBi = NP - 1;
 // postflop order: SB, BB, UTG, CO, BTN
 var POST = []; for (var ps = 0; ps < NP; ps++) POST.push(ps < SBi ? ps + 2 : ps - SBi); // POST[seat] = postflop acting index (higher = later = more in position); n=5: [2,3,4,0,1]
@@ -54,8 +61,10 @@ for (var c = 0; c < 169; c++) {
     if (!C.CLASS_SUITED[c] && gap >= 4 && hi < 11) f -= 0.05;
     if (hi >= 10 && lo >= 9) f += 0.02; // broadways make top pairs with good kickers
   }
-  HF[c] = f;
+  HF[c] = 1 + HFW * (f - 1);
 }
+if (FITM) FITM.hv.forEach(function (v, i) { HF[i] = 1 + v; });
+else if (args.hv) JSON.parse(read(args.hv)).forEach(function (v, i) { HF[i] = 1 + v; });
 
 // ---- tree
 var nodes = [], NA = 4;
@@ -137,6 +146,7 @@ function eqShares(players, cl) {
     ls.push(Math.exp(s / (k - 1) * 0.9)); tot += ls[a];
   }
   for (a = 0; a < k; a++) out[a] = ls[a] / tot;
+  if (FITM) { tot = 0; for (a = 0; a < k; a++) { out[a] = P.PreSolver.mwShare(out[a], k); tot += out[a]; } for (a = 0; a < k; a++) out[a] /= tot; }
   return out;
 }
 function util(t, i, cl) {
@@ -155,8 +165,8 @@ function util(t, i, cl) {
     var lastPos = -1; pl.forEach(function (x) { if (POST[x] > lastPos) lastPos = POST[x]; });
     var w = 0, mine = 0;
     pl.forEach(function (x, k) {
-      var pos = POST[x] === lastPos ? 1 + 0.07 * d : (1 - OOP * d) * mw;
-      var R = pos * Math.max(0.3, 1 + d * (KAPPA * (sh[k] - eAvg) + (HF[cl[x]] - 1)));
+      var pos = POST[x] === lastPos ? 1 + IPB * d : (1 - OOP * d) * mw;
+      var R = pos * Math.max(0.3, 1 + d * ((POST[x] === lastPos ? KIP : KAPPA) * (sh[k] - eAvg) + (HF[cl[x]] - 1)));
       var v = sh[k] * R; w += v; if (x === i) mine = v;
     });
     return pot * mine / w - cost;
@@ -224,6 +234,7 @@ var reach = new Float64Array(NN);
 var DIG = '0123456789abcdefghijklmnopqrstuvwxyz';
 var out = { n: NP, stack: S, ante: ANTE, open: OPEN, sbOpen: SB_OPEN, iso: ISO, iters: ITERS, secs: Math.round(secs), nodes: {} };
 if (OC || OOP !== 0.12) { out.oc = OC; out.oop = OOP; }
+if (IPB !== 0.07 || KIP !== 1.15 || HFW !== 1 || args.hv) { out.oc = OC; out.oop = OOP; out.ip = IPB; out.kappa = KAPPA; out.kip = KIP; out.sprd = SPRD; out.hf = HFW; }
 var kept = 0;
 nodes.forEach(function (node) {
   if (reach[node.id] < 0.0004) return;

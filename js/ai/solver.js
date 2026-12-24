@@ -1643,6 +1643,21 @@
     }
     return shareCache[key] = m;
   }
+  /* The Bradley-Terry share of a K-way pot is far too steep: against an open, a cold call and Monte Carlo with real cards
+     (sim/bench/diag/pfmw_eq.js) it gave 72o 12% for a true 20%, K9o 17% for 25%, AA 87% for 74%. The correction is linear in log-odds. */
+  function mwShare(x, K) { x = x < 0.002 ? 0.002 : x > 0.998 ? 0.998 : x; var f = -Math.log(K - 1), l = f + 0.64 * (Math.log(x / (1 - x)) - f) + 0.12; return 1 / (1 + Math.exp(-l)); }
+  /* class playability term (spec.hv) from a few features of the hand; FIT = fitted on half of GTO Wizard's real heads-up 200bb
+     decisions, checked on the other half (sim/bench/diag/pfhu_hv.js), with the realisation parameters found together with it */
+  var FIT = { q: { pr: 0.044, s: 0.4352, g1: 0.316, g2: 0.2465, g3: 0.0859, g4: -0.0766, g6: -0.1563, low: 0.2352, bw: -0.06 }, oop: 0.0716, ip: 0.25, kappa: 1.4853, kip: 1.0207, sprd: 3.8219 };
+  function playability(q) {
+    var v = new Float64Array(169);
+    for (var c = 0; c < 169; c++) {
+      var hi = C.CLASS_HI[c], lo = C.CLASS_LO[c], g = Math.min(hi - lo, hi === 12 ? lo + 1 : 99), s = C.CLASS_SUITED[c];
+      v[c] = C.CLASS_PAIR[c] ? q.pr : (s ? q.s : 0) + (g <= 1 ? q.g1 : g === 2 ? q.g2 : g === 3 ? q.g3 : g === 4 ? q.g4 : g >= 6 ? q.g6 : 0) * (s ? 0.7 : 1) + q.low * Math.max(0, 8 - hi) / 6 + (lo >= 8 ? q.bw : 0);
+    }
+    v.tag = JSON.stringify(q); return v;
+  }
+  function model(o) { o = o || {}; var m = { oop: FIT.oop, ip: FIT.ip, kappa: FIT.kappa, kip: FIT.kip, sprd: FIT.sprd, hf: 1, hv: model.hv || (model.hv = playability(FIT.q)) }; for (var k in o) m[k] = o[k]; return m; }
   function solve(spec) {
     if (!CR) init();
     var pl = spec.p, n = pl.length, i, j, c, OOP = spec.oop === undefined ? 0.1 : spec.oop, MAXN = spec.maxNodes || 160, KA = spec.kappa || 1.15, KI = spec.kip === undefined ? KA : spec.kip, HS = spec.hf === undefined ? 1 : spec.hf, HV = spec.hv || HF, IPB = spec.ip === undefined ? 0.07 : spec.ip, SPRD = spec.sprd || 3.5, SZ = spec.sizes || {};
@@ -1798,10 +1813,10 @@
           x = ix[k]; var mine = 0, tot = 0, ls = [];
           for (r = 0; r < K - 1; r++) { var i2 = T.seq[ot[r]], b0 = mass(i2)[x], e = b0 > 1e-12 ? emass(i2)[x] / b0 : 0.5, l = lg(e); mine += l; ls.push(Math.exp((cross[r] - l) / (K - 1) * 0.9)); }
           mine = Math.exp(mine / (K - 1) * 0.9); tot = mine; for (r = 0; r < K - 1; r++) tot += ls[r];
-          var sm = mine / tot;
+          var sm = mwShare(mine / tot, K), sc = (1 - sm) / Math.max(1e-9, 1 - mine / tot);
           if (T.d > 0) { // realisation, against the average holding of the others
             var y0 = sm * T.pos[me] * Math.max(0.3, 1 + T.d * ((me === T.last ? KI : KA) * (sm - 1 / K) + HS * HV[x])), yt = y0;
-            for (r = 0; r < K - 1; r++) { z = ls[r] / tot; yt += z * T.pos[ot[r]] * Math.max(0.3, 1 + T.d * (ot[r] === T.last ? KI : KA) * (z - 1 / K)); }
+            for (r = 0; r < K - 1; r++) { z = sc * ls[r] / tot; yt += z * T.pos[ot[r]] * Math.max(0.3, 1 + T.d * (ot[r] === T.last ? KI : KA) * (z - 1 / K)); }
             sm = y0 / yt;
           }
           o[x] += pt.amt * sm;
@@ -1843,5 +1858,5 @@
     for (c = 0; c < 169; c++) for (j = 0; j < A; j++) ev[c * A + j] = M0[c] > 1e-12 ? evRoot[j][c] / M0[c] - base : 0;
     return { acts: root.acts, pr: root.sig, ev: ev, nodes: nodes.length, terms: terms.length, iters: IT, tree: spec.full ? nodes : null, V: spec.full ? V : null };
   }
-  P.PreSolver = { solve: solve };
+  P.PreSolver = { solve: solve, model: model, playability: playability, mwShare: mwShare };
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));
