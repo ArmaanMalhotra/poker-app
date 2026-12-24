@@ -809,7 +809,7 @@
   /* anytime run: iterations accumulate across calls; stops at `iters`, after msBudget ms, or when spec.cancel() */
   Solver.prototype.run = function (iters, msBudget, cancel) {
     var t0 = Date.now(), H = this.H, top = this.tree.top, stop = cancel || this.spec.cancel;
-    if (this.we && iters > 0) this.wUp();
+    if (this.we && iters > 0) { try { this.wUp(); } catch (e) { if (this.t > 0) throw e; this.wFail(e); top = this.tree.top; H = this.H; } }
     for (var it = 0; it < iters; it++) {
       this.t++;
       if (this.we) this.wIter();
@@ -1015,6 +1015,13 @@
     c.s = null; c.top = W_HEAP; c.used = ++WZ.tick;
     return c;
   }
+  /* the tree does not fit (memory refused): become a plain JS solver before the first iteration */
+  Solver.prototype.wFail = function (e) {
+    var sp = {}, k, js; for (k in this.spec) sp[k] = this.spec[k];
+    if (this.wc) { this.wc.s = null; this.wc.top = W_HEAP; } // (half loaded: nothing to save)
+    WZ.why = String((e && e.message) || e); sp.eng = null; js = new Solver(sp);
+    for (k in js) if (Object.prototype.hasOwnProperty.call(js, k)) this[k] = js[k];
+  };
   /* the exploit lock of a node as a flat record (Solver.locked / locked0): [k1, base, lor, pq, lorp, abF, aw, rm] or null */
   function lockRec(L, node) {
     if (node.t !== 'a' || node.p !== L.p) return null;

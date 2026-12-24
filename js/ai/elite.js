@@ -531,7 +531,12 @@
      v3ExactRo flop check-down / all-in equities over all 1,176 run-outs instead of 49 sampled ones (wasm only)
      v3Turn    turn solves play the river out (every river card, coarse river tree) instead of valuing the end of the turn
                with the k4 leaf (wasm only); v3TurnBet / v3TurnRaises = river bet sizes (x pot, all-in is added) and raises,
-               v3TurnCards = river cards sampled (0 = all), v3TurnIters = iteration caps (decision, observation) */
+               v3TurnCards = river cards sampled (0 = all: 12 or 24 sampled cards lose most of the gain), v3TurnIters = iteration
+               caps (decision, observation). Trees above v3TurnNodes [decision, observation] nodes keep the k4 leaf: they would
+               not converge in the browser's budget (about 0.008 ms per node and iteration on an M-series laptop); on a slower
+               machine that limit falls by itself whenever such a solve ends with fewer than v3TurnMin iterations. Stacks above
+               v3TurnSPR x pot keep the k4 leaf too. (Street-strategy loss vs k4: better at 100 iterations on 23 of 23 spots;
+               at 40 better on 10 of 12, worse on both spots with SPR > 25; at 25 worse than k4) */
   CONFIG.v3Wasm = true;
   CONFIG.v3Alg = 'dcfr4';
   CONFIG.v3ExactRo = true;
@@ -539,8 +544,9 @@
      residue of an unconverged average strategy; HU, 3-way and n-way solves). Measured at the browser's iteration counts, the
      opponent's best response gains 0.004 / 0.004 / 0.020% of the pot (flop / turn / river, 62 spots) at 0.02: free. 0 = off */
   CONFIG.v3Thresh = 0.02;
-  CONFIG.v3Turn = false;
+  CONFIG.v3Turn = true;
   CONFIG.v3TurnBet = [0.75]; CONFIG.v3TurnRaises = 2; CONFIG.v3TurnCards = 0; CONFIG.v3TurnIters = [100, 60];
+  CONFIG.v3TurnNodes = [2000, 1000]; CONFIG.v3TurnMin = 45; CONFIG.v3TurnSPR = 25;
   /* ------------------------------------------------------------------ overnight ov-multi: n-way postflop solves
      (research/overnight/multi.md). The postflop pots that fell back to brain.js: 4+ live players, and 3 live with
      someone all-in (Solver3 equalises stacks, so it cannot take a short all-in). decideN solves them with
@@ -1041,13 +1047,25 @@
   function v3Spec(spec, obs) { // (v3-solver: engine and depth of a heads-up solve; after the leaf and tree options are set)
     if (!v3Engine()) return;
     spec.eng = 'wasm'; spec.alg = CONFIG.v3Alg || 'dcfr'; spec.exactRo = !!CONFIG.v3ExactRo;
-    if (CONFIG.v3Turn && spec.board.length === 4) {
-      spec.depth = 1; spec.leaf = 'eq';
-      var by = {}, k; for (k in spec.sizesBy || {}) by[k] = spec.sizesBy[k];
-      by[3] = { bet: [].concat(CONFIG.v3TurnBet), raise: P.Solver.SIZES[3].raise }; spec.sizesBy = by; spec.mrBy = { 3: +CONFIG.v3TurnRaises };
-      if (CONFIG.v3TurnCards > 0) spec.chanceN = { 3: +CONFIG.v3TurnCards };
-      spec.iters = Math.max(1, Math.round(CONFIG.v3TurnIters[obs ? 1 : 0] * (spec.iters / SEARCH.iterCap[obs ? 'obs' : 'decide'][2])));
-    }
+    if (!CONFIG.v3Turn || spec.board.length !== 4 || Math.min(spec.stacks[0], spec.stacks[1]) > CONFIG.v3TurnSPR * spec.pot) return;
+    var q = obs ? 1 : 0, sp = {}, by = {}, k, n;
+    for (k in spec) sp[k] = spec[k];
+    for (k in spec.sizesBy || {}) by[k] = spec.sizesBy[k];
+    by[3] = { bet: [].concat(CONFIG.v3TurnBet), raise: P.Solver.SIZES[3].raise };
+    sp.depth = 1; sp.leaf = 'eq'; sp.sizesBy = by; sp.mrBy = { 3: +CONFIG.v3TurnRaises };
+    if (CONFIG.v3TurnCards > 0) sp.chanceN = { 3: +CONFIG.v3TurnCards };
+    n = P.Solver.buildTree(sp).nodes;
+    if (n > Math.min(CONFIG.v3TurnNodes[q], v3Cap[q])) return;
+    ['depth', 'leaf', 'sizesBy', 'mrBy', 'chanceN'].forEach(function (f) { if (sp[f] !== undefined) spec[f] = sp[f]; });
+    spec.v3n = n;
+    var it = CONFIG.v3TurnIters[q] * (spec.iters / SEARCH.iterCap[obs ? 'obs' : 'decide'][2]);
+    // det mode (no clock): no more iterations than the browser's budget allows for a tree of this size
+    spec.iters = Math.max(1, Math.round(spec.msBudget ? Math.min(CONFIG.v3TurnIters[q], it) : Math.min(it, (obs ? 52000 : 100000) / n)));
+  }
+  var v3Cap = [Infinity, Infinity];
+  function v3Done(sol, spec, obs) { // (v3-solver: too few iterations on this machine -> smaller trees only from now on)
+    if (spec.v3n && spec.msBudget && sol && !sol.empty && sol.t < Math.min(CONFIG.v3TurnMin, spec.iters)) v3Cap[obs ? 1 : 0] = Math.min(v3Cap[obs ? 1 : 0], spec.v3n * Math.max(1, sol.t) / CONFIG.v3TurnMin);
+    return sol;
   }
   function setLeaf(mode, spec, game) {
     deepTree(spec, game);
@@ -1194,7 +1212,7 @@
       spec.msBudget = 0;
       sol = P.Solver.search(spec, [{ iters: iters, frac: 0.35 }, { depth: 1, leaf: 'k4', chanceN: { 2: SEARCH.deepTurns }, sizesBy: { 2: { bet: [0.5, 1.0], raise: [3.0] } }, maxHands: SEARCH.deepHands,
         resid: Math.round(SEARCH.deepHands / 10), iters: B && B.iterCap ? Math.round(SEARCH.deepIters[1] * (B.capScale || 1)) : 100000, min: SEARCH.deepMin }]).run(B && B.iterCap ? 0 : ms0 * SEARCH.msMul);
-    } else sol = P.Solver.solve(spec);
+    } else sol = v3Done(P.Solver.solve(spec), spec, false);
     sol.me = me; sol.seats = oi; sol.actionIndex = h.actions.length; sol.forced = !!forceOwn; sol.safe = !!spec.gadget;
     return sol;
   }
@@ -1309,7 +1327,7 @@
     setLeaf(SEARCH.obsLeaf, spec, game);
     bbAggr(spec, game, actor, me, L);
     v3Spec(spec, true);
-    return P.Solver.solve(spec);
+    return v3Done(P.Solver.solve(spec), spec, true);
   }
   function scale(game) { return Math.max(0.15, Math.min(1, game.trialScale || 1)); }
   /* iterations and wall-clock budget of a solve: kind 'decide' | 'obs', street 1..3 */
