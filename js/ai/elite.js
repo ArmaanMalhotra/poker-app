@@ -1125,8 +1125,8 @@
        lik     beliefs: likelihood of an opponent's action = (1 - c) equilibrium + c model (replaces the HUD-tracker blend)
        gad     safe gadget: weight of the model as the bettor's entering decision (x the same confidence)
        pmax    cap of p. noq (bench only): ignore the model-vs-equilibrium posterior q
-     Bench: tgtconf=rmBench:on=1/pmax=0.7 */
-  var RMC = CONFIG.rm = { on: false, use: true, lik: true, gad: 1, pmax: 0.6, likMax: 0.7, noq: false, n0: 15, nohud: true };
+     Bench: tgtconf=rmBench:on=1/pmax=0.5 */
+  var RMC = CONFIG.rm = { on: false, use: true, lik: true, gad: 1, pmax: 0.5, likMax: 0.7, noq: false, n0: 15, nohud: true };
   function rmCfg() {
     var s = CONFIG.rmBench; if (!s) return RMC;
     if (rmCfg.s === s) return rmCfg.o;
@@ -1139,7 +1139,9 @@
   function rmCtx(h, seat, chk) { var i = -1, nx = -1; h.actions.forEach(function (a) { if (a.type === 'deal') { if (nx >= 0) i = nx; nx = -1; } else if (a.seat >= 0 && (a.type === 'bet' || a.type === 'raise')) nx = a.seat; }); return i === seat ? 0 : chk ? 1 : 2; }
   function rmLock(game, opp, oppIP) {
     var pr = prof(game.world(), opp), h = game.state.hand;
-    return P.RespModel.lockFor(P.RespModel.get(pr), h.street, rmCtx(h, opp, oppIP), rmCfg(), pr.rmAdj || null);
+    var rm = P.RespModel.get(pr), L = P.RespModel.lockFor(rm, h.street, rmCtx(h, opp, oppIP), rmCfg(), pr.rmAdj || null);
+    if (h.street === 2) L.nx = P.RespModel.lockFor(rm, 3, oppIP ? 1 : 2, rmCfg(), pr.rmAdj || null); // turn solves that play the river out (v3Turn)
+    return L;
   }
   /* before an opponent's heads-up postflop action: the model's per-combo likelihood of it and the live model-vs-equilibrium score */
   function rmPre(game, sol, action, L, h, actor) {

@@ -43,5 +43,12 @@ load('sim/bench/lib.js');
   function sm(s) { var r = s.rootRangeStrategy(), t = 0; for (var k = 0; k < r.st.length; k++) t += r.st[k] * (k % 97 + 1); return t; }
   var L = RM.lockFor(a, 3, 1, { pmax: 0.6, n0: 15 }, null), L0 = JSON.parse(JSON.stringify(L)); L0.p1 = L0.p2 = L0.pB = 0;
   var s0 = sm(run(null)); ok(sm(run({ player: 1, shift: 0, mdl: L0 })) === s0, 'lock with p = 0 is bit-identical to no lock'); ok(Math.abs(sm(run({ player: 1, shift: 0, mdl: JSON.parse(JSON.stringify(L)) })) - s0) > 1e-3, 'lock with p > 0 changes the strategy');
+  // both engines, on a turn tree that plays the river out (the model has its own river curves, mdl.nx)
+  function turn(eng, lock) { return P.Solver.solve({ board: [0, 17, 34, 23], pot: 400, bets: [0, 0], stacks: [800, 800], toAct: 0, lastRaise: 0, raises: 0, checked: false, ranges: [u, u], iters: 20, maxHands: 80, resid: 8, bb: 50, leaf: 'eq', depth: 1, chanceN: { 3: 6 }, sizesBy: { 3: { bet: [0.75], raise: [3] } }, mrBy: { 3: 2 }, eng: eng, alg: 'dcfr4', exactRo: true, lock: lock, rng: new P.RNG(3) }); }
+  function first(s) { return Array.prototype.slice.call(s.rootRangeStrategy().st); }
+  function gap(x, y) { var g = 0; for (var k = 0; k < x.length; k++) g = Math.max(g, Math.abs(x[k] - y[k])); return g; }
+  var T = RM.lockFor(a, 2, 1, { pmax: 0.6, n0: 15 }, null); T.nx = RM.lockFor(a, 3, 1, { pmax: 0.6, n0: 15 }, null);
+  var j1 = first(turn(null, { player: 1, shift: 0, mdl: T })), w1 = first(turn('wasm', { player: 1, shift: 0, mdl: T })), w0 = first(turn('wasm', null)), T2 = JSON.parse(JSON.stringify(T)); T2.nx = null; var w2 = first(turn('wasm', { player: 1, shift: 0, mdl: T2 }));
+  ok(gap(j1, w1) < 0.02, 'JS and wasm engines agree under the lock (max gap ' + gap(j1, w1).toFixed(4) + ')'); ok(gap(w1, w0) > 0.05, 'the wasm engine applies it (max change ' + gap(w1, w0).toFixed(2) + ')'); ok(gap(w1, w2) > 1e-3, 'river curves matter on the turn');
   if (bad) { print(bad + ' FAILED'); quit(1); } print('test_rm: all passed');
 })();
