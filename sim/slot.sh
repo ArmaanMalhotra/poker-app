@@ -1,12 +1,12 @@
 #!/bin/bash
-# sim/slot.sh <command...>: run a command in one of SLOTS (default 8) machine-wide CPU slots, waiting for a free one.
+# sim/slot.sh <command...>: run a command in one of SLOTS (default 5, at most 7: 16 GB of memory) machine-wide CPU slots, waiting for a free one.
 # Every long jsc job of a parallel work session goes through this, so many agents can share one laptop.
 # Waiting costs almost nothing (bash builtins only, one check every 2-4 s) and is roughly first come, first served.
-D=/tmp/poker-slots; N=${SLOTS:-8}; Q=/tmp/poker-queue; mkdir -p "$D" "$Q"
+D=/tmp/poker-slots; N=${SLOTS:-5}; [ "$N" -gt 7 ] && N=7; Q=/tmp/poker-queue; mkdir -p "$D" "$Q"
 T="$Q/$(date +%s)-$$"; : > "$T"
 trap 'rm -f "$T"' EXIT; trap 'exit 130' INT TERM
-first() { # is this ticket among the 3 oldest live ones? (extra slots, SLOTS > 8, skip the queue)
-  [ "$N" -gt 8 ] && return 0
+first() { # is this ticket among the 3 oldest live ones? (extra slots, SLOTS > 5, skip the queue)
+  [ "$N" -gt 5 ] && return 0
   local f p k=0
   for f in "$Q"/*; do
     [ "$f" = "$T" ] && return 0
