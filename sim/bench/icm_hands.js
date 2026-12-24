@@ -46,7 +46,7 @@ load('sim/bench/lib.js');
     for (var kk in memo) { var o = kk.split(',').map(Number), f = I.settle(start, tot, bets, dead, o, o), e = I.equity(f, start, pz); for (q = 0; q < n; q++) out[q] += e[q] * memo[kk] / RUNS; }
     return out;
   }
-  function playHand(g, seed, paths, hero) {
+  function playHand(g, seed, paths, hero, log) {
     var st = g.state; st.rng = mix(seed >>> 0, 0x7d1 + st.handNo) || 1;
     g.startHand();
     var h = st.hand, guard = 0, ord = {};
@@ -55,22 +55,24 @@ load('sim/bench/lib.js');
       g.aiRng = new P.RNG(mix(mix(mix(seed >>> 0, st.handNo), 0x5ea7 + seat), ord[seat]) || 7);
       var d = g.decideBot();
       if (paths && seat === hero && d.meta && d.meta.path) paths[d.meta.path] = (paths[d.meta.path] || 0) + 1;
+      if (log) log.push((seat === hero ? '*' : '') + seat + (h.street ? 'abcd'[h.street] : '') + ' ' + d.action.type[0] + (d.action.to || ''));
       g.apply(d.action);
     }
+    if (log) log.hole = h.holes.map(function (x) { return x ? P.Cards.CLASS_LABEL[P.Cards.classOf(x[0], x[1])] : '-'; });
     g.dayLog.length = 0;
     return value(g, seed);
   }
   function snapOf(st) { var o = JSON.parse(JSON.stringify(st, function (k, v) { return k === 'hand' ? undefined : v; })); return o; }
   function restore(g, s) { var c = JSON.parse(JSON.stringify(s)), k; for (k in c) g.state[k] = c[k]; }
-  var t0 = Date.now(), per = [], cells = {}, hands = 0, diff = 0, pathsT = {}, pathsB = {}, realB = 0;
+  var t0 = Date.now(), per = [], cells = {}, hands = 0, diff = 0, pathsT = {}, pathsB = {}, realB = 0, big = [];
   function cell(k, d) { var c = cells[k] || (cells[k] = []); c.push(d); }
   for (var d = 0; d < N; d++) {
     var seed = SEED * 100003 + d, heroes = [], q;
     if (OPP === 'elite') for (q = 0; q < NP; q++) heroes.push(q); else heroes.push(d % NP);
     var ctl = game(seed, heroes[0], false), snaps = [], guardH = 0;
     while (ctl.liveCount() > 1 && guardH++ < HMAX) {
-      var sn = snapOf(ctl.state), v = playHand(ctl, seed, OPP === 'elite' ? null : pathsB, heroes[0]);
-      snaps.push({ s: sn, v: v, start: ctl.state.hand.startStacks.slice(), bb: ctl.state.bb });
+      var sn = snapOf(ctl.state), lb = [], v = playHand(ctl, seed, OPP === 'elite' ? null : pathsB, heroes[0], lb);
+      snaps.push({ s: sn, v: v, start: ctl.state.hand.startStacks.slice(), bb: ctl.state.bb, log: lb });
     }
     if (OPP !== 'elite') realB += ctl.prizeOf(heroes[0]);
     var sum = 0; if (I) I.clear();
@@ -81,7 +83,8 @@ load('sim/bench/lib.js');
         var nl = x.start.filter(function (y) { return y > 0; }).length, mx = 0; x.start.forEach(function (y, i) { if (i !== hs) mx = Math.max(mx, y); });
         var eff = Math.min(mx, x.start[hs]) / x.bb; if (eff > MAXBB) return;
         restore(g, x.s);
-        var val = playHand(g, seed, pathsT, hs)[hs], dv = val - x.v[hs];
+        var lt = [], val = playHand(g, seed, pathsT, hs, lt)[hs], dv = val - x.v[hs];
+        big.push([dv, 'seat ' + hs + ' stacks ' + x.start.map(function (y) { return (y / x.bb).toFixed(1); }).join('/') + ' ' + lt.hole.join(' ') + ' | new: ' + lt.join(', ') + ' | old: ' + x.log.join(', ')]);
         hands++; if (Math.abs(dv) > 1e-6) diff++;
         sum += dv; cell('left ' + nl, dv); cell('eff ' + (eff < 6 ? '00-06' : eff < 12 ? '06-12' : eff < 20 ? '12-20' : eff < 26 ? '20-26' : '26+  '), dv);
       });
@@ -96,6 +99,7 @@ load('sim/bench/lib.js');
   print('target ' + (A.tgtconf || '') + '  vs base ' + (A.base || ''));
   print('prize equity per tournament: ' + fmt(c, 1) + '  (' + fmt({ mean: c.mean / 10, hw: c.hw / 10 }, 2) + ' % of the buy-in)');
   Object.keys(cells).sort().forEach(function (k) { var x = ci(cells[k]); print('  ' + k + '  n=' + x.n + '  per hand ' + fmt(x, 2)); });
+  if (A.show) big.sort(function (a, b) { return Math.abs(b[0]) - Math.abs(a[0]); }).slice(0, +A.show).forEach(function (x) { print('  $' + x[0].toFixed(0) + ' ' + x[1]); });
   if (A.paths) { print('hero paths (target): ' + JSON.stringify(pathsT)); print('hero paths (base): ' + JSON.stringify(pathsB)); }
   print('JSON ' + JSON.stringify({ per: per.map(function (x) { return +x.toFixed(2); }), hands: hands, cells: Object.keys(cells).reduce(function (o, k) { var x = ci(cells[k]); o[k] = [x.n, +x.mean.toFixed(3), +x.hw.toFixed(3)]; return o; }, {}) }));
 })();

@@ -462,7 +462,9 @@
     return out;
   }
   var icmUid = 0;
-  function icmJob(game) { return game && game.state.hand && game.state.hand.street === 0 && icmScope(game.state, game.seat) ? P.IcmPf.job(game.state, { open: CONFIG.icm.open }) : null; } // (compute.js)
+  // (compute.js) the next solve this hand still needs, as a job to run in slices. Any seat in scope counts: a deep seat on the
+  // charts still needs a short opponent's range after the flop
+  function icmJob(game) { var st = game && game.state, h = st && st.hand; return h && icmGame(st) && seatOrder(h).some(function (s) { return icmScope(st, s); }) ? P.IcmPf.job(st, { open: CONFIG.icm.open }) : null; }
   function icmCtx(game, D) { return { D: D, W: game.world(), st: game.state, me: game.seat, c: {}, dl: {}, n: 0, moved: false }; }
   function icmModelReach(ctx, i) { // seat index i's range under its role model (combo-share weights)
     var r = P.IcmPf.fullReach();
