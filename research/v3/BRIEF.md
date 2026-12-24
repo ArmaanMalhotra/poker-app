@@ -9,7 +9,7 @@
 **Rules that always hold**
 - No cheating: bots use only public information (seat view). No collusion between bots.
 - Other tiers unchanged: `sim/bench/diag/tier_hash.js` must print `99d31d41`.
-- **No network play:** no GTO Wizard, no Slumbot. Old logs for offline mining: `/Users/armaanmalhotra/astro205_claude/poker/sim/archive/` (`measure2/out/gtow/bbfix.jsonl` = 12k hands with GTO Wizard's real cards). Web research (WebSearch / web-fetch) is fine. Never put project or personal details in outside requests.
+- **No network play:** no GTO Wizard, no Slumbot. Old logs for offline mining: `sim/archive/ (local only)` (`measure2/out/gtow/bbfix.jsonl` = 12k hands with GTO Wizard's real cards). Web research (WebSearch / web-fetch) is fine. Never put project or personal details in outside requests.
 - The repo is PUBLIC. Never commit keys, raw human hands, names or emails. Do not copy code from AGPL or unlicensed repos.
 - It runs in a browser: no new heavy downloads (> ~1 MB) and no think time the app can't afford.
 - Every change sits behind a CONFIG switch with a comment saying what and why. Keep your new CONFIG keys in ONE block tagged with your branch name, and avoid reformatting shared code: about ten branches will be merged.

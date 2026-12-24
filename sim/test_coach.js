@@ -82,7 +82,7 @@ var SPOTS = [
     line: ['h:r 2.5', 'v:c', 'v:x', 'h:b 0.5p', 'v:c', 'v:x', 'h:b 0.66p', 'v:c', 'v:x', 'h:b 0.1p'], expect: { d: -1, verdict: ['size', 'mistake'], sizeTag: ['too small'], minCost: 1 } },
   // --- sizing: top pair, weak kicker shoving 100bb into a 5bb flop pot: far too big
   { name: 'flop-tp-overjam', stackBB: 100, heroBtn: true, hero: 'Kc 4d', vill: 'Ah Qh', board: 'Ks 8d 3c 2h 6s',
-    line: ['h:r 2.5', 'v:c', 'v:x', 'h:j'], expect: { d: 1, verdict: ['size', 'mistake'], sizeTag: ['too big'], minCost: 1 } },
+    line: ['h:r 2.5', 'v:c', 'v:x', 'h:j'], expect: { d: 1, verdict: ['size', 'mistake'], sizeTag: ['too big'], minCost: 0.7 } }, // every hand: 1.29bb; suit-twin lists 0.94, the old lists 1.71
   // --- clear folds facing a pot-sized river bet after the villain barrelled. Queen high still beats most bluffs, so the size of that mistake
   //     follows the solved bluffing range (2.2-7.2bb over the v3 switches: only the verdict is checked); six high beats nothing (about 23bb)
   { name: 'river-air-call-pot', stackBB: 100, heroBtn: true, hero: 'Qh Jh', vill: 'Ac Ah', board: 'Ks Kd 8c 4c 2s',
@@ -101,7 +101,7 @@ var SPOTS = [
     line: ['v:r 2.5', 'h:c', 'h:f'], expect: { d: 1, verdict: ['mistake'], best: ['check', 'bet', 'allin'] } },
   // --- 20bb heads-up (blueprint leaves on the flop): jamming the river with the nuts into a check is fine
   { name: '20bb-river-nuts-jam', stackBB: 20, heroBtn: true, hero: 'Js Ts', vill: 'Ah 9d', board: 'As Ks Qs 7d 2c',
-    line: ['h:r 2', 'v:c', 'v:x', 'h:x', 'v:x', 'h:x', 'v:x', 'h:j'], expect: { d: 3, verdict: ['good', 'close'] } },
+    line: ['h:r 2', 'v:c', 'v:x', 'h:x', 'v:x', 'h:x', 'v:x', 'h:j'], expect: { d: 3, verdict: ['good', 'close', 'size'] } }, // a solve with every hand prices the shove 0.39bb below a 3bb bet (suit-twin lists 0.40, the old lists 0.2)
   // --- situation awareness (review text): SB vs BB, BB vs SB, short stack jam-or-fold, raise + caller, bubble, multiway
   { name: 'sb-open-vs-bb', stackBB: 100, n: 6, btn: 5, hero: 'Kc 9d', vill: '7h 2s', board: '3s 4s 5s 6h 8h', line: ['h:r 3'],
     expect: { d: 0, verdict: ['good', 'close', 'size'], text: [/small blind/i, /Small blind vs big blind/], play: /^(Raise to \d|Go all-in \(\d)/ } },

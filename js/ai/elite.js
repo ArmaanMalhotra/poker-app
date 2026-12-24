@@ -1062,6 +1062,7 @@
                   spots at equal iterations, -0.006 +- 0.015 at equal time. */
   CONFIG.openStyle = { pressurer: [0.2, 0.3], predator: [0, 0.1], ghost: [-0.1, 0], showman: [0, 0.1, 0.2, 0.3] }; // bb added to a first-in open, by personality ('machine' never varies); null = off
   CONFIG.twin = true; // a hand outside the solved list plays its suit-twin's strategy (P.Solver.twinPos); false = always a second solve with it forced in
+  CONFIG.twinMw = false; // the same lists in pots with 3+ players: no gain on 48 real spots (-0.02 +- 0.36% of the pot), and the bot's own hand is always in those solves anyway
   CONFIG.raisePot = 0.6; CONFIG.jamBet = { 1: 2.5 }; CONFIG.jamBetMw = 1.5; // (3+ players: the check-down leaf overrates jams, so tighter)
   CONFIG.sizeMenu = null;
   CONFIG.v3TurnBet = [0.75]; CONFIG.v3TurnRaises = 2; CONFIG.v3TurnCards = 0; CONFIG.v3TurnIters = [100, 60];
@@ -3256,7 +3257,7 @@
     must[me] = combo;
     var bd = budget(game, 'decide3', h.street);
     var spec = { board: h.board.slice(), pot: pot0, bets: [0, 0, 0], stacks: [eff, eff, eff], toAct: 0, ranges: ranges, must: must, path: path,
-      maxHands: SEARCH.threeHands, resid: SEARCH.threeResid, twin: !!CONFIG.twin, leaf: SEARCH.threeLeaf === 'k4' && (h.street !== 1 || eff >= SEARCH.k4FlopMinBB * st.bb) ? 'k4' : 'eq', flopRunouts: SEARCH.threeRunouts, rivers: SEARCH.threeRivers, bb: st.bb,
+      maxHands: SEARCH.threeHands, resid: SEARCH.threeResid, twin: !!(CONFIG.twin && CONFIG.twinMw), leaf: SEARCH.threeLeaf === 'k4' && (h.street !== 1 || eff >= SEARCH.k4FlopMinBB * st.bb) ? 'k4' : 'eq', flopRunouts: SEARCH.threeRunouts, rivers: SEARCH.threeRivers, bb: st.bb,
       iters: bd.iters, msBudget: bd.ms, rng: new P.RNG((game.botSeed ^ (h.id * 2654435761) ^ (h.actions.length * 193)) >>> 0) };
     if (P.EliteDiag) { P.EliteDiag.kind = 'decide3'; P.EliteDiag.combo = combo; }
     jamLimit(spec, true);
@@ -3333,7 +3334,7 @@
     must[me] = combo;
     var bd = mwnBudget(game, h.street, n);
     var spec = { nway: true, board: h.board.slice(), pot: pc, bets: bets, stacks: stacks, contrib: contrib, dead: dead, extraDead: extra, toAct: 0, ranges: ranges, must: must, path: path,
-      maxHands: M.hands[n] || 30, resid: M.resid, twin: !!CONFIG.twin, flopRunouts: M.runouts, rivers: M.rivers[n] || 8, maxRaises: M.maxRaises[n] || 1, jamRaise: !!M.jamRaise[n], maxRunouts: M.maxRunouts[n] || 12, bb: st.bb,
+      maxHands: M.hands[n] || 30, resid: M.resid, twin: !!(CONFIG.twin && CONFIG.twinMw), flopRunouts: M.runouts, rivers: M.rivers[n] || 8, maxRaises: M.maxRaises[n] || 1, jamRaise: !!M.jamRaise[n], maxRunouts: M.maxRunouts[n] || 12, bb: st.bb,
       iters: bd.iters, msBudget: bd.ms, rng: new P.RNG((game.botSeed ^ (h.id * 2654435761) ^ (h.actions.length * 193)) >>> 0) };
     if (P.EliteDiag) { P.EliteDiag.kind = 'decideN'; P.EliteDiag.combo = combo; }
     jamLimit(spec, true);
@@ -3552,7 +3553,7 @@
     must[me] = combo;
     var bd3 = budget(game, 'decide3', h.street);
     var spec = { board: h.board.slice(), pot: pot0, bets: [0, 0, 0], stacks: [eff, eff, eff], toAct: 0, ranges: ranges, must: must, path: path,
-      maxHands: SEARCH.threeHands, resid: SEARCH.threeResid, twin: !!CONFIG.twin, leaf: SEARCH.threeLeaf === 'k4' && (h.street !== 1 || eff >= SEARCH.k4FlopMinBB * st.bb) ? 'k4' : 'eq', flopRunouts: SEARCH.threeRunouts, rivers: SEARCH.threeRivers, bb: st.bb,
+      maxHands: SEARCH.threeHands, resid: SEARCH.threeResid, twin: !!(CONFIG.twin && CONFIG.twinMw), leaf: SEARCH.threeLeaf === 'k4' && (h.street !== 1 || eff >= SEARCH.k4FlopMinBB * st.bb) ? 'k4' : 'eq', flopRunouts: SEARCH.threeRunouts, rivers: SEARCH.threeRivers, bb: st.bb,
       iters: bd3.iters, msBudget: bd3.ms, extraTo: extra, rng: new P.RNG((game.botSeed ^ (h.id * 2654435761) ^ (h.actions.length * 193)) >>> 0) };
     var sol3 = P.Solver.solve3(spec), cur = sol3.tree.cur;
     if (!cur || cur.p !== me) return null;

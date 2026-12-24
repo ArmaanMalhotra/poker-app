@@ -1,0 +1,14 @@
+paths [('pre:chart', 1491), ('post:solver', 267), ('post:solver:safe', 141), ('post:solver:forced', 135), ('pre:allin-chart', 107), ('post:solver:forced:safe', 64), ('pre:solve:callers', 60), ('post:solver3', 53), ('pre:solve:all-in-after-a-call-players-behind', 11), ('post:fallback:multiway-allin', 6), ('pre:solve:all-in-players-behind', 6), ('pre:allin-call', 5), ('pre:solve:raise-size', 5), ('post:fallback:multiway4', 3), ('pre:solve:pruned', 1)]
+postflop decisions 669 | actions the strategy gave < 2%: 0
+flop {'checked to / first in': 225, 'bet': 89, 'bet > 2x pot': 9}
+turn {'checked to / first in': 140, 'bet': 56, 'bet > 2x pot': 0}
+river {'checked to / first in': 71, 'bet': 26, 'bet > 2x pot': 0}
+facing flop medium 16 folds of 46
+facing flop over 8 folds of 11
+facing flop small (<=40%) 34 folds of 70
+facing river medium 4 folds of 18
+facing river over 3 folds of 4
+facing river small (<=40%) 1 folds of 9
+facing turn medium 31 folds of 68
+facing turn over 1 folds of 2
+facing turn small (<=40%) 0 folds of 5

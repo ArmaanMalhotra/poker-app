@@ -13,7 +13,7 @@
 | Item | Switch | State | Evidence |
 |---|---|---|---|
 | Raises as a share of the pot after the call | `raisePot: 0.6` | **ON** | below |
-| First-bet all-in limit | `jamBet: null` | off | neutral on the flop, below |
+| First-bet all-in limit | `jamBet: {1: 2.5}`, `jamBetMw: 1.5` | **ON**, set after the Claude matches | neutral on the flop, below, so it costs nothing and removes the giant shoves |
 | Other root menus (blocks, overbets, 1-3 sizes) | `sizeMenu: null` | off | nothing clearly better, below |
 | Covering overbets counted at their full size | `bhExcess` (v3-bughunt) | on | my `capExcess` found the same bug and was dropped in the merge |
 | Pick 2-3 sizes per spot by a short wide solve | removed | - | no gain on river, turn or flop |
