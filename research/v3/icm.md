@@ -60,7 +60,7 @@ So the defaults rest on the validated solver and on the bug fix, not on a proven
 
 **Speed.** One solve takes about 0.5 s (5 players, 20bb) or 0.2 s (10bb). In the browser it runs in slices inside the normal think time. Three autotest tournaments in headless Chrome finished with no errors and no long tasks. An earlier build froze the page for 1.2 s once; that is fixed.
 
-**Tests.** TESTS_PLACEHOLDER
+**Tests.** Every test in `sim/partest.sh` passes and the other tiers are unchanged (hash `99d31d41`). They were run one after another in two CPU slots, not through `partest.sh` itself. `test_tinyallin` failed at first: it checked which code path decided a hand, and it expected an old folding bug to come back with its switch off. Its original checks now run with `icm.pf` off, and the same tournament spots were added with it on. No decision in it was wrong.
 
 ## Not verified
 
