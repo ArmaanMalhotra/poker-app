@@ -2,7 +2,7 @@
    1. Solver: all-in is a bet/raise option only at a sensible size (solver.js JAM_MAX): never a 50x-pot shove at 200bb,
       still offered at a low stack-to-pot ratio, as the natural size of a big raise, and calling an all-in always works.
    2. Heads-up charts: a 200bb (and 100bb) heads-up hand uses the HU chart (pfHistory K = 2, notes "chart HU 200bb");
-      20bb heads-up keeps the 5-max chart; CONFIG.pfHU = false restores the 5-max chart; the HU 200bb file is not the
+      20bb heads-up keeps the 5-max chart without the v3 charts (CONFIG.pfV3); CONFIG.pfHU = false restores the 5-max chart; the HU 200bb file is not the
       100bb one; the chart notes name the chart actually used.
    3. Path tags without P.EliteDiag: chart decisions are tagged pre:chart, not pre:fallback:other. */
 var FILES = ['js/core/rng.js', 'js/core/cards.js', 'js/core/evaluator.js', 'js/core/equity.js', 'js/core/engine.js', 'js/tourney.js', 'js/ai/preflop_data.js',
@@ -69,7 +69,8 @@ function huHand(depth, cfgHU) {
 var r200 = huHand(200, true), r100 = huHand(100, true), r20 = huHand(20, true), r200off = huHand(200, false);
 ok(r200.K.every(function (k) { return k === 2; }), 'HU 200bb uses the HU chart: ' + r200.K.join(','));
 ok(r100.K.every(function (k) { return k === 2; }), 'HU 100bb uses the HU chart');
-ok(r20.K.every(function (k) { return k === 5; }), 'HU 20bb keeps the 5-max chart');
+ok(r20.K.every(function (k) { return k === 2; }), 'HU 20bb uses the v3 heads-up chart');
+P.Elite.CONFIG.pfV3 = false; ok(huHand(20, true).K.every(function (k) { return k === 5; }), 'HU 20bb keeps the 5-max chart without pfV3'); P.Elite.CONFIG.pfV3 = true;
 ok(r200off.K.every(function (k) { return k === 5; }), 'pfHU false: 5-max chart');
 ok(r200.notes.some(function (n) { return /chart HU 200bb/.test(n); }), 'notes name the HU 200bb chart: ' + r200.notes.filter(function (n) { return /chart/.test(n); })[0]);
 ok(!r200off.notes.some(function (n) { return /chart 200bb/.test(n); }) && r200off.notes.some(function (n) { return /chart 100bb \(200bb deep\)/.test(n); }), '5-max chart at 200bb is labelled as the 100bb chart: ' + r200off.notes.filter(function (n) { return /chart/.test(n); })[0]);

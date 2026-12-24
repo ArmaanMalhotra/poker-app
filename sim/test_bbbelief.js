@@ -10,7 +10,7 @@ var FILES = ['js/core/rng.js', 'js/core/cards.js', 'js/core/evaluator.js', 'js/c
   'js/ai/ranges.js', 'js/ai/opponentModel.js', 'js/ai/psyche.js', 'js/ai/tourneyPsyche.js', 'js/ai/archetypes.js', 'js/ai/leaks.js', 'js/ai/timing.js',
   'js/ai/chat.js', 'js/ai/brain.js', 'js/ai/solver.js', 'js/ai/elite_preflop.js', 'js/ai/elite.js', 'js/game.js'];
 FILES.forEach(function (f) { load(f); });
-var P = globalThis.Poker, C = P.Cards, CFG = P.Elite.CONFIG, fails = 0, t0 = Date.now();
+var P = globalThis.Poker, C = P.Cards, CFG = P.Elite.CONFIG, fails = 0, t0 = Date.now(); CFG.pfV3 = false; // (v3-preflop) these checks pin decisions of the old heads-up charts
 P.EliteBench = { iterCap: true, capScale: 0.25 };
 function ok(c, msg) { if (!c) { fails++; print('FAIL ' + msg); } else print('ok   ' + msg); }
 var OFF = { bbLikTemper: 1, bbLikTremble: 0, bbGadPg: 0, bbLikPassive: 1, bbPfTemper: 1 };
