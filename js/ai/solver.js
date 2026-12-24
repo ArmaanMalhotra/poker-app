@@ -568,7 +568,7 @@
     return o;
   };
   Solver.prototype.mdlLocked = function (node, st) {
-    var m = this.mdlStrat(node), q = m.p, s = m.st, n = s.length; if (!(q > 0)) return st;
+    var m = this.mdlStrat(node), q = m.p, s = m.st; if (!(q > 0)) return st; var n = s.length;
     if (!node.bm) node.bm = new Float64Array(n);
     for (var k = 0, o = node.bm; k < n; k++) o[k] = q * s[k] + (1 - q) * st[k];
     return node.bm;
