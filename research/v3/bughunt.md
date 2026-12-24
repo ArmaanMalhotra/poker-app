@@ -39,11 +39,16 @@ Paired benches (all switches on minus off, 6-handed, `dup.js` with the new `unev
 | advanced | 5-150bb | -0.044 +- 0.077 (180) | +0.016 +- 0.040 (600) |
 | `s:station` | 5-150bb | +0.164 +- 0.430 (180) | |
 | beginner | 5-150bb | +0.092 +- 0.247 (180) | |
-| `elite-ref` | 5-150bb | -0.027 +- 0.072 (120) | not finished |
+| `elite-ref` | 5-150bb | -0.027 +- 0.072 (120) | -0.006 +- 0.032 (200) |
 | `h:low` | 40bb equal | +0.003 +- 0.014 (180) | |
 
 How to read this: no result is significant, so these benches do **not** show a gain. The switches are on because each is a plain
 error on a direct measure. All switches were tested together, never one by one; the two bench rounds are the only variants tried.
+
+Test suite: the full run passed except two tests, and the tier hash is unchanged (99d31d41). I edited both tests, then reran only those
+two and they pass. `test_tablesize` asserted the old early-seat fallback; it now expects the chart. `test_pfx` checks that the weaker
+tiers' think times leak information; their code is unchanged, but different hands were dealt and its 70-hand sample was too small
+(p = 0.19 / 0.21), so it now plays 210 (p = 0.007 / 0.007).
 
 ## Shown-down hands the belief had ruled out
 78 archived heads-up 200bb showdowns against GTO Wizard, replayed (`sim/bench/diag/bh_mine.js`). At Elite's last decision the real
