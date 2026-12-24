@@ -2103,7 +2103,10 @@
     return best;
   }
 
-  P.Solver = { twinPos: twinPos, solve: solve, Solver: Solver, utilAt: utilAt, regMatch: regMatch, SIZES: SIZES, CONT: CONT, JAM_MAX: JAM_MAX, buildTree: buildTree, buildRunouts: buildRunouts, eachNode: eachNode, search: search, FIT: FIT,
+  /* will elite.js need a second solve for this hand? (compute.js leaves it a share of the time) */
+  function noOwn(s, own, spec) { var H = s.H[s.tree.root.p]; return H.pos[own] < 0 && !(spec.twin && twinPos(H, own, spec.board) >= 0); }
+
+  P.Solver = { noOwn: noOwn, twinPos: twinPos, solve: solve, Solver: Solver, utilAt: utilAt, regMatch: regMatch, SIZES: SIZES, CONT: CONT, JAM_MAX: JAM_MAX, buildTree: buildTree, buildRunouts: buildRunouts, eachNode: eachNode, search: search, FIT: FIT,
     wasmReady: wasmReady, WASM: WZ, solve3: solve3, Solver3: Solver3, SIZES3: SIZES3, CONT3: CONT3, buildTree3: buildTree3,
     SolverN: SolverN, buildTreeN: buildTreeN };
 })(typeof globalThis !== 'undefined' ? (globalThis.Poker = globalThis.Poker || {}) : (this.Poker = this.Poker || {}));

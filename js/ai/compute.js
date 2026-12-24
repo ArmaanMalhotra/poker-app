@@ -165,7 +165,7 @@
           var sp = e.m.spec; if (e.m.rng !== null) sp.rng = new P.RNG(e.m.rng);
           e.s = e.m.three ? new P.Solver.Solver3(sp) : new P.Solver.Solver(sp); e.build = Date.now() - tc;
           if (e.m.three && !e.s.tree.cur) delete pc[bk]; // off its tree: the live call finds out by itself
-          else if (e.m.own >= 0 && e.s.H[e.s.tree.root.p].pos[e.m.own] < 0) self.postMessage({ pondered: bk, noOwn: true }); // a forced re-solve will follow
+          else if (e.m.own >= 0 && P.Solver.noOwn(e.s, e.m.own, sp)) self.postMessage({ pondered: bk, noOwn: true }); // a forced re-solve will follow
         } else {
           while (e.s.t < e.m.iters && Date.now() - tc < e.m.chunk) e.s.run(1, 0);
           e.runMs += Date.now() - tc;
@@ -214,7 +214,7 @@
       real++;
       var deadline = m.deadline, est = 0, runnable = !m.three || !!s.tree.cur;
       // the bot's own hand is not in this (public) solve's list: a forced re-solve follows, leave it its share
-      if (m.own >= 0 && !m.three && s.H[s.tree.root.p].pos[m.own] < 0) deadline = t0 + (deadline - t0) * m.ownFrac;
+      if (m.own >= 0 && !m.three && P.Solver.noOwn(s, m.own, spec)) deadline = t0 + (deadline - t0) * m.ownFrac;
       function step() {
         var tc = Date.now();
         while (runnable && !job.stop && s.t < m.iters) {
@@ -402,7 +402,7 @@
       yieldMain(function () { // the construction is one task of its own (measured 1-25 ms)
         var t0 = now(), s = three ? new P.Solver.Solver3(spec) : new P.Solver.Solver(spec), build = now() - t0;
         var deadline = j.deadline, est = 0, runnable = !three || !!s.tree.cur;
-        if (j.own >= 0 && !three && s.H[s.tree.root.p].pos[j.own] < 0) deadline = t0 + (deadline - t0) * CFG.ownFrac;
+        if (j.own >= 0 && !three && P.Solver.noOwn(s, j.own, spec)) deadline = t0 + (deadline - t0) * CFG.ownFrac;
         s.buildMs = build;
         function step() {
           var tc = now();
