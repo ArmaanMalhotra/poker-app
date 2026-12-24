@@ -371,13 +371,17 @@
     if (board.length === 4) deck.forEach(function (c) { outs.push([c]); });
     else for (q = 0; q < 3; q++) for (i = 0; i < deck.length; i++) outs.push([deck[i], deck[(i + 1 + (i * 7 + q * 17) % (deck.length - 1)) % deck.length]]);
     var m = new Float64Array(NC), m2 = new Float64Array(NC), ct = new Float64Array(NC), keys = new Float64Array(NC);
+    var wc = wasmReady() ? WZ.pool[0] : null, top0, pc1, pc2, pb, po; // (the engine's evaluator is about 10x faster; scratch above its heap top)
+    if (wc) { top0 = wc.top; pc1 = wc.u8(CA); pc2 = wc.u8(CB); pb = wc.al(16); po = wc.al(NC * 4); }
     outs.forEach(function (ex) {
       var n = 0, g = 0, B = board.concat(ex); buf = B.slice(); buf.length = 7; ex.forEach(function (c) { dead[c] = 1; });
-      for (k = 0; k < NC; k++) { if (dead[CA[k]] || dead[CB[k]]) continue; buf[5] = CA[k]; buf[6] = CB[k]; keys[n++] = E.evaluate(buf, 7) * 2048 + k; }
+      if (wc) { wc.U.set(B, pb); wc.x.evals(pb, pc1, pc2, NC, po); var I = wc.I, o4 = po >> 2; for (k = 0; k < NC; k++) if (I[o4 + k] >= 0) keys[n++] = I[o4 + k] * 2048 + k; }
+      else for (k = 0; k < NC; k++) { if (dead[CA[k]] || dead[CB[k]]) continue; buf[5] = CA[k]; buf[6] = CB[k]; keys[n++] = E.evaluate(buf, 7) * 2048 + k; }
       ex.forEach(function (c) { dead[c] = 0; });
       var srt = keys.subarray(0, n).sort();
       while (g < n) { var r = Math.floor(srt[g] / 2048), g2 = g + 1; while (g2 < n && Math.floor(srt[g2] / 2048) === r) g2++; var pc = (g + g2) / 2 / n; for (q = g; q < g2; q++) { k = srt[q] - r * 2048; m[k] += pc; m2[k] += pc * pc; ct[k]++; } g = g2; }
     });
+    if (wc) wc.top = top0;
     var lo = new Uint8Array(NC), w = new Float32Array(NC), sd = new Float32Array(NC), N = xk.length;
     for (k = 0; k < NC; k++) {
       if (!ct[k]) continue; var x = m[k] / ct[k], v = m2[k] / ct[k] - x * x, j = 0;

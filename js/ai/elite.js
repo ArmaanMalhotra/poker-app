@@ -525,6 +525,7 @@
     iterCap: { decide: { 1: 180, 2: 220, 3: 260 }, obs: { 1: 110, 2: 140, 3: 150 }, decide3: { 1: 30, 2: 60, 3: 260 } }
   };
   /* ---- v3-postflop (research/v3/postflop.md): leaves of heads-up pots at 6-max stack depths -----------------------------
+     CONFIG.v3Post  false = the whole block off (top-level so that dup.js tgtconf=v3Post:false can pair it)
      fitFlop    flop solves of a hand whose effective starting stack is at most fitMaxBB value a flop that ends with chips
                 behind by the fitted leaf (solver.js FIT: check-down equity + a betting correction learned from full turn and
                 river solves of 6-max heads-up pots) instead of check-down equity / k4. The blueprint leaf of 20bb
@@ -536,6 +537,7 @@
                 river too (fitRiverCards per turn); 0 = the fitted leaf at the end of the flop. fitIters = iteration caps
                 (decision, observation), fitHands = hands per side (0 = CONFIG.maxHands)
      bpBigTable bench only: the 20bb heads-up blueprint leaves also in heads-up pots of bigger tables */
+  CONFIG.v3Post = true;
   SEARCH.fitFlop = true; SEARCH.fitTurn = true; SEARCH.fitMaxBB = 45; SEARCH.bpBigTable = false;
   SEARCH.fitDepth = 1; SEARCH.fitTurnCards = 12; SEARCH.fitRiverCards = 8; SEARCH.fitTurnBet = [0.75]; SEARCH.fitTurnRaises = 2; SEARCH.fitIters = [60, 40]; SEARCH.fitHands = 200;
   function fitDeep(spec, obs) { // (called by v3Spec: the engine is wasm)
@@ -550,7 +552,7 @@
     spec.iters = Math.max(1, Math.round(SEARCH.fitIters[obs ? 1 : 0] * (spec.iters / SEARCH.iterCap[obs ? 'obs' : 'decide'][1])));
   }
   function fitOn(game, street) {
-    if (!(street === 1 ? SEARCH.fitFlop : street === 2 ? SEARCH.fitTurn : false) || !(P.Solver.FIT && P.Solver.FIT[street])) return false;
+    if (!CONFIG.v3Post || !(street === 1 ? SEARCH.fitFlop : street === 2 ? SEARCH.fitTurn : false) || !(P.Solver.FIT && P.Solver.FIT[street])) return false;
     var st = game && game.state, h = st && st.hand, two = h && h.startStacks && hu(h);
     return !!two && Math.min(h.startStacks[two[0]], h.startStacks[two[1]]) <= SEARCH.fitMaxBB * st.bb;
   }
