@@ -54,7 +54,7 @@ load('sim/bench/ext/bridge.js');
         var sol = ls.sol, rr = sol.rootRangeStrategy(), Hh = rr.H, fr = {}, tw = 0;
         for (var i2 = 0; i2 < Hh.n; i2++) tw += Hh.w[i2];
         rr.acts.forEach(function (a, j) { var s = 0; for (var i3 = 0; i3 < Hh.n; i3++) s += Hh.w[i3] * rr.st[i3 * rr.A + j]; fr[a.kind + (a.to ? ' ' + a.to : '')] = +(s / tw).toFixed(3); });
-        rec.freq = fr; rec.safe = !!sol.safe; rec.it = sol.t; rec.leaf = sol.spec && sol.spec.leaf;
+        rec.freq = fr; rec.safe = !!sol.safe; rec.it = sol.t; rec.leaf = sol.spec && sol.spec.leaf; rec.depth = sol.spec && sol.spec.depth || 0; rec.eng = sol.spec && sol.spec.eng || 'js'; rec.spr = sol.spec ? +(Math.min(sol.spec.stacks[0], sol.spec.stacks[1]) / sol.spec.pot).toFixed(1) : 0;
         if (A.dump === '1') {
           var sp = sol.spec, o = {}; for (var q2 in sp) if (q2 !== 'rng' && q2 !== 'ranges' && q2 !== 'gadget' && q2 !== 'lock' && q2 !== 'cancel') o[q2] = sp[q2];
           o.ranges = sp.ranges.map(function (w) { var a = []; for (var c = 0; c < w.length; c++) if (w[c] > 1e-6) a.push([c, +w[c].toPrecision(4)]); return a; });

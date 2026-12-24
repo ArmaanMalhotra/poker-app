@@ -1,0 +1,3 @@
+var NOSHOW=1; load('sim/bench/diag/icm_dev.js');
+function cnt(name,g){ var t0=Date.now(), T=new I.Tree(g.G,g.s0,g.G.start.map(I.fullReach)); var ty={}; (function r(N){ if(N.T){var k=N.T+N.live.length+(N.d>0?'flop':''); ty[k]=(ty[k]||0)+1; return;} N.kids.forEach(r);})(T.root); print(name,T.nodes.length,JSON.stringify(ty),(Date.now()-t0)+'ms'); t0=Date.now(); T.run(3); print(' 3 it '+(Date.now()-t0)); }
+cnt('3h',G([1000,1000,1000],100,0,null)); cnt('4h',G([1000,1000,1000,1000],100,0,null)); cnt('5h 10bb',G([1000,1000,1000,1000,1000],100,0,null)); cnt('5h 20bb',G([1000,1000,1000,1000,1000],50,0,null));
