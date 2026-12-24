@@ -53,7 +53,7 @@ function pspot(o) {
   var d, bfv = P.Tourney.bubbleFactor(g.state, hero, h.lastAggressor);
   try { P.EliteDiag = {}; d = P.Elite.decide(g.bots[hero], g.eliteView(hero)); d.path = P.EliteDiag.path; } finally { for (k in save) { if (had[k]) CFG[k] = save[k]; else delete CFG[k]; } P.EliteDiag = undefined; }
   var pc = d.probs && d.probs.call !== undefined ? d.probs.call : (d.meta && d.meta.probs && d.meta.probs.call !== undefined ? d.meta.probs.call : (d.action.type === 'call' ? 1 : 0));
-  return { pCall: pc, act: d.action.type, path: d.path || (d.meta && d.meta.path), notes: (d.meta && d.meta.notes || []).join(' | '), bf: bfv };
+  return { pCall: pc, pFold: +(d.meta && d.meta.probs && d.meta.probs.fold || 0), act: d.action.type, path: d.path || (d.meta && d.meta.path), notes: (d.meta && d.meta.notes || []).join(' | '), bf: bfv };
 }
 var HU = ['elite', 'elite'];
 function rspot(depth, line, elite, conf) { // root spec sizes of Elite's decision solves (from test_bbaggr.js)
@@ -97,6 +97,14 @@ function rspot(depth, line, elite, conf) { // root spec sizes of Elite's decisio
   ok(ja.pCall === jb.pCall && ja.path === jb.path, '... a 5-bet JAM: unchanged (' + ja.path + ' ' + ja.pCall.toFixed(2) + ')');
   var t20a = v5(20, 'AhKs', [['SB', 2], ['BB', 6]], 0.03), t20b = v5(20, 'AhKs', [['SB', 2], ['BB', 6]], 0);
   ok(t20a.pCall === t20b.pCall && t20a.act === t20b.act, '20bb SB facing a 3-bet: identical');
+  // the same spots as Elite plays them now (v3 charts and the on-the-fly solve): no strong hand folds, trash does
+  function now(hero, hole, line) { return pspot({ n: 2, cash: true, depth: 200, stacks: { SB: 200, BB: 200 }, hero: hero, hole: hole, line: line, conf: { pfV3: true, pfRS: true, sbV5F: 0.03 } }); }
+  ['AhKs', 'KhKd', 'QhQd'].forEach(function (x) { var z = now('SB', x, L5); ok(z.pFold < 0.02, '... v3: ' + x + ' continues vs the 5-bet (' + z.path + ', folds ' + z.pFold.toFixed(2) + ')'); });
+  ['7h2d', 'Jh4d', '9h3s'].forEach(function (x) { var z = now('SB', x, L5); ok(z.pFold > 0.95, '... v3: ' + x + ' folds, though it never takes this line (' + z.path + ', folds ' + z.pFold.toFixed(2) + ')'); });
+  print('for the record, v3: 99 vs the 5-bet calls ' + now('SB', '9d9c', L5).pCall.toFixed(2) + ', 66 ' + now('SB', '6d6c', L5).pCall.toFixed(2) + ', AJo ' + now('SB', 'AhJd', L5).pCall.toFixed(2));
+  var L4 = [['SB', 2.25], ['BB', 8.35], ['SB', 25.05]];
+  ['AhAd', 'KhKd', 'QhQd', 'AhKd'].forEach(function (x) { var z = now('BB', x, L4); ok(z.pFold < 0.02, 'v3: ' + x + ' in the BB vs a 4-bet to 25bb never folds (' + z.path + ')'); });
+  ok(now('BB', '7h2d', L4).pFold > 0.95, 'v3: 72o folds to it');
   // 3. sbFlopSizes
   var C1 = { type: 'call' }, K1 = { type: 'check' }, R1 = function (to) { return { type: 'raise', to: to }; };
   var a = rspot(200, [R1(2.5), C1, K1], 'sb', { sbFlopSizes: [0.33] }), b = rspot(200, [R1(2.5), C1, K1], 'sb', { sbFlopSizes: null });
