@@ -18,6 +18,7 @@ var PSYBOTS = (function () {
   function make(spec, P, seat, game, seed, opts) {
     var q0 = spec.split(':'), kind = q0[0], s = +(q0[1] || 0.6), En = P.Engine, Eq = P.Equity;
     var KS = kind === 'human' ? { steam: s / 2, spite: s / 2, vshot: s / 2, stuck: s / 2, timer: s / 2, sizer: s / 2 } : {}; if (kind !== 'human') KS[kind] = s;
+    if (kind === 'steamall') { KS = { steam: s }; opts = { always: 1 }; } // permanently in the after-loss state: what is the read worth?
     var base = SCRIPTED.make('baseline', P, seat, game, seed, opts), me = { kind: 'psy:' + spec, rng: base.rng, counts: {}, handsPlayed: 0, active: {}, log: [] };
     var sl = 999, tl = 0, bl = {}, ag = {};
     function bump(k) { me.counts[k] = (me.counts[k] || 0) + 1; }
@@ -45,7 +46,7 @@ var PSYBOTS = (function () {
         }
         if (KS.sizer && a.type === 'raise' && L.toCall === 0 && r.chance(KS.sizer)) { e = strength(h); a = toBet(L, st, e >= 0.72 ? 1.1 : 0.33); }
       }
-      else if (KS.steam && sl <= 10 && a.type === 'fold' && P.Ranges.classPercentile[P.Cards.classOf(h.holes[seat][0], h.holes[seat][1])] < 0.6 && r.chance(KS.steam)) { // tilted preflop
+      else if (KS.steam && (sl <= 10 || opts && opts.always) && a.type === 'fold' && P.Ranges.classPercentile[P.Cards.classOf(h.holes[seat][0], h.holes[seat][1])] < 0.6 && r.chance(KS.steam)) { // tilted preflop
         bump('tiltEntry'); a = L.canRaise && r.chance(0.33) ? { type: 'raise', to: Math.min(L.maxTo, Math.max(L.minTo, Math.round(Math.max(2.5 * st.bb, 3 * L.currentBet)))) } : { type: 'call' };
       }
       // think time (public): lognormal around 3 s; 'timer' ties it to strength on postflop bets and checks

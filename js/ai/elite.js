@@ -1135,9 +1135,17 @@
     o.split('/').forEach(function (kv) { var q = kv.split('='); v[q[0]] = q[0] === 'who' ? q[1] : +q[1]; });
     psyCfg.k = o; psyCfg.v = v; return v;
   }
+  function psyWarm(c) { // bench only (psyBench wl= / wb=): what is a read worth once it is known? wl: always in the after-loss state, wb: bluff log-odds
+    if (psyWarm.k === c) return psyWarm.y;
+    var y = P.PsyRead.fresh(); y.hu = 1; y.sl = 1;
+    if (c.wl) { y.E.m[1] = c.wl; y.E.V[4] = 0.02; }
+    if (c.wb) { y.B.m[0] = c.wb; y.B.V[0] = 0.04; }
+    psyWarm.k = c; psyWarm.y = y; return y;
+  }
   function psyOf(world, seat, key) { // the reads of this opponent if signal `key` applies to it, or null
     var c = psyCfg();
     if (!c[key] || CONFIG.noExploit || !P.PsyRead) return null;
+    if (c.wl || c.wb) return psyWarm(c); // bench only
     var y = prof(world, seat).psy;
     return y && (c.who === 'all' || y.hu) ? y : null;
   }

@@ -35,7 +35,7 @@ def cellrate(c, y):
 eff = {}
 T = [('3-bet after a big loss (<=10)', 3, 3, lambda x: x[:, 6] <= 10), ('3-bet after a big loss (<=3)', 3, 3, lambda x: x[:, 6] <= 3), ('fold to open after a big loss', 3, 2, lambda x: x[:, 6] <= 10), ('open / raise first decision after a big loss', 0, 3, lambda x: x[:, 6] <= 10), ('fold vs postflop bet after a big loss', 1, 2, lambda x: x[:, 6] <= 10), ('bet when it could, after a big loss', 2, 2, lambda x: x[:, 6] <= 10),
      ('3-bet after a big win', 3, 3, lambda x: x[:, 7] <= 10), ('fold vs postflop bet, up > 100bb', 1, 2, lambda x: x[:, 13] > 100), ('3-bet, down > 100bb', 3, 3, lambda x: x[:, 13] < -100)]
-for nm, k, yc, fw in T:
+for nm, k, yc, fw in ([] if 'river' in sys.argv else T):
     R = {}
     for g in D: x = D[g][0]; x = x[x[:, 0] == k]; y = x[:, yc]; e = cellrate(x[:, 1], y); w = fw(x).astype(float); R[g] = (x[:, 4].astype(int), y, e, w); eff[g] = lor(y, e, w > 0) - lor(y, e, w == 0)
     for g, o in (('lo', 'hi'), ('hi', 'lo')):
@@ -47,4 +47,5 @@ def cell(z): return z[:, 7] * 5 + np.digitize(z[:, 2], (.4, .7, 1.0, 1.6))
 for g, o in (('lo', 'hi'), ('hi', 'lo')):
     z = D[g][1]; q = D[o][1]; pl = z[:, 0].astype(int); y = z[:, 3]; e0 = zz(z); c = cell(z).astype(int); r = np.array([np.clip((q[cell(q) == j, 3].sum() + 5 * .2) / ((cell(q) == j).sum() + 5), .02, .5) for j in range(10)]); ep = r[c]; one = np.ones(len(y)); x = np.clip(np.log(np.maximum(.05, z[:, 2]) / .6) / .6, -1.5, 1.5)
     ll = lambda p: -np.where(y > 0, np.log(p), np.log(1 - p)); L0 = ll(e0)
+    rep(f'[{g}] vs equilibrium share, own only', pl, one, L0, {'from neutral: base': ekf(pl, y, e0, one * 0, 0., 0., sb=.5), 'base + size': ekf(pl, y, e0, np.log(np.maximum(.05, z[:, 2]) / .6) / .6, 0., .4, sb=.5)})
     rep(f'[{g}] vs equilibrium share', pl, one, L0, {'pop table': ll(ep), 'pop + own base': ekf(pl, y, ep, one * 0, 0., 0., sb=.5), '+ own size slope': ekf(pl, y, ep, x, 0., .4, sb=.5)})
